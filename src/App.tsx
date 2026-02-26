@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { PlanningView } from "@/views/PlanningView";
 
 export type AppView = "planning" | "today" | "cycles" | "detail";
 
@@ -19,14 +20,24 @@ export default function App() {
 
   return (
     <AppLayout activeView={view} onNavigate={(v) => setView(v as AppView)}>
-      <div className="flex h-full items-center justify-center text-muted-foreground">
-        {view === "planning" && <p>Planning View (coming soon)</p>}
-        {view === "today" && <p>Today View (coming soon)</p>}
-        {view === "cycles" && <p>Cycles View (coming soon)</p>}
-        {view === "detail" && (
+      {view === "planning" && (
+        <PlanningView onTodoClick={navigateToDetail} />
+      )}
+      {view === "today" && (
+        <div className="flex h-full items-center justify-center text-muted-foreground">
+          <p>Today View (coming soon)</p>
+        </div>
+      )}
+      {view === "cycles" && (
+        <div className="flex h-full items-center justify-center text-muted-foreground">
+          <p>Cycles View (coming soon)</p>
+        </div>
+      )}
+      {view === "detail" && (
+        <div className="flex h-full items-center justify-center text-muted-foreground">
           <p>Detail View for {selectedTodoId} (coming soon)</p>
-        )}
-      </div>
+        </div>
+      )}
     </AppLayout>
   );
 }

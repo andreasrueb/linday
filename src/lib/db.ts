@@ -309,7 +309,7 @@ const todos = {
    */
   async move(
     id: string,
-    body: { status: TodoStatus; cycleId?: string; position?: number },
+    body: { status: TodoStatus; cycleId?: string | null; position?: number },
   ): Promise<void> {
     const d = await getDb();
     const now = nowISO();
