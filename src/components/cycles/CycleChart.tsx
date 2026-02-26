@@ -187,6 +187,12 @@ function CycleChartInner({
     return `${Math.round(v / 60)}h`;
   }
 
+  // Explicit y-axis ticks at every 2h, always including the 8h target
+  const yTickValues: number[] = [];
+  for (let m = 0; m <= maxMinutes; m += 120) {
+    yTickValues.push(m);
+  }
+
   const patternId = `off-hours-stripes-${cycleId}`;
   // Non-core zones: before CORE_START and after CORE_END
   const offLeftX1 = 0;
@@ -235,22 +241,31 @@ function CycleChartInner({
           width={innerWidth}
           stroke="#E8E8E8"
           strokeWidth={0.5}
-          numTicks={5}
+          tickValues={yTickValues}
         />
 
         {/* 8h target dashed line */}
-        {TARGET_HOURS * 60 <= maxMinutes && (
-          <line
-            x1={0}
-            y1={yScale(TARGET_HOURS * 60)}
-            x2={innerWidth}
-            y2={yScale(TARGET_HOURS * 60)}
-            stroke="#6B6B6B"
-            strokeWidth={1}
-            strokeDasharray="6 4"
-            opacity={0.4}
-          />
-        )}
+        <line
+          x1={0}
+          y1={yScale(TARGET_HOURS * 60)}
+          x2={innerWidth}
+          y2={yScale(TARGET_HOURS * 60)}
+          stroke="#6B6B6B"
+          strokeWidth={1}
+          strokeDasharray="6 4"
+          opacity={0.4}
+        />
+
+        {/* Ideal pace line: 1h elapsed = 1h worked, 9am→5pm */}
+        <line
+          x1={xScale(CORE_START)}
+          y1={yScale(0)}
+          x2={xScale(CORE_END)}
+          y2={yScale(TARGET_HOURS * 60)}
+          stroke="#D4D4D4"
+          strokeWidth={1}
+          strokeDasharray="4 3"
+        />
 
         {/* 7-day average line */}
         {avgCurve.length > 1 && (
@@ -334,7 +349,7 @@ function CycleChartInner({
             dx: -4,
             dy: 3,
           }}
-          numTicks={5}
+          tickValues={yTickValues}
           hideTicks={false}
           tickLength={4}
         />
@@ -363,7 +378,9 @@ export function CycleChart({ cycleId }: CycleChartProps) {
     const min = DAY_START;
     const max = DAY_END;
 
-    let maxMin = TARGET_HOURS * 60;
+    // Always show at least 10h to leave room for overtime above the 8h target
+    const OVERTIME_HEADROOM = 10 * 60;
+    let maxMin = OVERTIME_HEADROOM;
     for (const p of todayCurve) maxMin = Math.max(maxMin, p.y);
     for (const p of avgCurve) maxMin = Math.max(maxMin, p.y);
     maxMin = Math.ceil(maxMin / 60) * 60;
