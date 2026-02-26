@@ -8,3 +8,24 @@ devenv.local.yaml
 
 # pre-commit
 .pre-commit-config.yaml
+
+# Dependencies
+node_modules
+
+# Build output
+dist
+dist-ssr
+
+# Logs
+*.log
+
+# Editor
+.DS_Store
+*.local
+
+# Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# Claude Code
+skills-lock.json
