@@ -37,11 +37,11 @@ export function CyclesView() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="border-b px-4 py-2.5">
+      <div className="border-b px-6 py-2.5">
         <h1 className="text-[13px] font-semibold">Cycles</h1>
       </div>
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-2xl px-4 py-4">
+        <div className="px-6 pt-6 pb-8">
           {sorted.map((stat, i) => {
             const isCurrent = isToday(parseISO(stat.cycleId));
             return (

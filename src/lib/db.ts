@@ -64,6 +64,7 @@ interface CycleStatRow {
   cycle_id: string;
   total_todos: number;
   completed_todos: number;
+  in_progress_todos: number;
   total_estimate_minutes: number;
   total_tracked_seconds: number;
 }
@@ -652,10 +653,11 @@ const stats = {
     let query = `
       SELECT
         t.cycle_id,
-        COUNT(*)                                          AS total_todos,
-        SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END)  AS completed_todos,
-        COALESCE(SUM(t.estimate_minutes), 0)              AS total_estimate_minutes,
-        COALESCE(SUM(te.total_seconds), 0)                AS total_tracked_seconds
+        COUNT(*)                                                  AS total_todos,
+        SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END)       AS completed_todos,
+        SUM(CASE WHEN t.status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress_todos,
+        COALESCE(SUM(t.estimate_minutes), 0)                      AS total_estimate_minutes,
+        COALESCE(SUM(te.total_seconds), 0)                        AS total_tracked_seconds
       FROM todos t
       LEFT JOIN (
         SELECT todo_id, SUM(duration_seconds) AS total_seconds
@@ -689,6 +691,7 @@ const stats = {
       cycleId: row.cycle_id,
       totalTodos: row.total_todos,
       completedTodos: row.completed_todos,
+      inProgressTodos: row.in_progress_todos,
       totalEstimateMinutes: row.total_estimate_minutes,
       totalTrackedSeconds: row.total_tracked_seconds,
     }));
@@ -715,6 +718,52 @@ const stats = {
       WHERE t.cycle_id = $1
       ORDER BY te.started_at ASC`,
       [cycleId],
+    );
+
+    return rows.map((row) => ({
+      id: row.id,
+      todoId: row.todo_id,
+      todoTitle: row.todo_title,
+      todoStatus: row.todo_status,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      durationSeconds: row.duration_seconds,
+    }));
+  },
+
+  /**
+   * Fetch time entries from the last N cycles that have time entry data,
+   * excluding a given cycle. Used to compute the 7-day average work curve.
+   */
+  async recentCycleTimeEntries(
+    excludeCycleId: string,
+    limit: number = 7,
+  ): Promise<CycleTimeEntry[]> {
+    const d = await getDb();
+
+    const rows = await d.select<CycleTimeEntryRow[]>(
+      `SELECT
+        te.id,
+        te.todo_id,
+        t.title AS todo_title,
+        t.status AS todo_status,
+        te.started_at,
+        te.ended_at,
+        te.duration_seconds
+      FROM time_entries te
+      JOIN todos t ON t.id = te.todo_id
+      WHERE t.cycle_id IS NOT NULL
+        AND t.cycle_id != $1
+        AND t.cycle_id IN (
+          SELECT DISTINCT t2.cycle_id
+          FROM todos t2
+          JOIN time_entries te2 ON te2.todo_id = t2.id
+          WHERE t2.cycle_id IS NOT NULL AND t2.cycle_id != $1
+          ORDER BY t2.cycle_id DESC
+          LIMIT $2
+        )
+      ORDER BY te.started_at ASC`,
+      [excludeCycleId, limit],
     );
 
     return rows.map((row) => ({

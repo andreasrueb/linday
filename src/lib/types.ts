@@ -40,6 +40,7 @@ export interface CycleStat {
   cycleId: string;
   totalTodos: number;
   completedTodos: number;
+  inProgressTodos: number;
   totalEstimateMinutes: number;
   totalTrackedSeconds: number;
 }
