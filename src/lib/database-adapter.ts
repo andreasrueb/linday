@@ -5,7 +5,7 @@
  * Then:  db.select<Row[]>(sql, params) and db.execute(sql, params)
  */
 
-import type { BindParams, SqlJsStatic } from "sql.js";
+import type { BindParams } from "sql.js";
 
 export interface DatabaseAdapter {
   select<T>(sql: string, params?: unknown[]): Promise<T>;
@@ -127,7 +127,7 @@ async function createBrowserAdapter(): Promise<DatabaseAdapter> {
   const migrationSql = (
     await import("../../migrations/0001_create_tables.sql?raw")
   ).default;
-  db.run(migrationSql);
+  db.exec(migrationSql);
 
   // Enable foreign keys
   db.run("PRAGMA foreign_keys = ON");
@@ -138,23 +138,18 @@ async function createBrowserAdapter(): Promise<DatabaseAdapter> {
   return {
     async select<T>(sql: string, params?: unknown[]): Promise<T> {
       const converted = convertPlaceholders(sql);
-      const results = db.exec(converted, params as BindParams);
-
-      if (results.length === 0) {
-        return [] as unknown as T;
+      // Always use prepared statements — db.exec() returns minified
+      // property names (e.g. "lc" instead of "columns") which breaks
+      // column mapping. stmt.getAsObject() works reliably.
+      const stmt = db.prepare(converted);
+      if (params && params.length > 0) {
+        stmt.bind(params as BindParams);
       }
-
-      // Convert [{columns, values}] into array of row objects
-      const first = results[0]!;
-      const { columns, values } = first;
-      const rows = values.map((row: unknown[]) => {
-        const obj: Record<string, unknown> = {};
-        for (let i = 0; i < columns.length; i++) {
-          obj[columns[i]!] = row[i];
-        }
-        return obj;
-      });
-
+      const rows: Record<string, unknown>[] = [];
+      while (stmt.step()) {
+        rows.push(stmt.getAsObject() as Record<string, unknown>);
+      }
+      stmt.free();
       return rows as unknown as T;
     },
 
@@ -163,7 +158,15 @@ async function createBrowserAdapter(): Promise<DatabaseAdapter> {
       params?: unknown[],
     ): Promise<{ rowsAffected: number }> {
       const converted = convertPlaceholders(sql);
-      db.run(converted, params as BindParams);
+      if (params && params.length > 0) {
+        // Use prepared statement for parameterized queries
+        const stmt = db.prepare(converted);
+        stmt.bind(params as BindParams);
+        stmt.step();
+        stmt.free();
+      } else {
+        db.run(converted);
+      }
       const rowsAffected = db.getRowsModified();
 
       // Persist to IndexedDB after each mutation
