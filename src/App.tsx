@@ -3,6 +3,7 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { PlanningView } from "@/views/PlanningView";
 import { TodayView } from "@/views/TodayView";
 import { CyclesView } from "@/views/CyclesView";
+import { TodoDetailView } from "@/views/TodoDetailView";
 
 export type AppView = "planning" | "today" | "cycles" | "detail";
 
@@ -27,10 +28,12 @@ export default function App() {
       )}
       {view === "today" && <TodayView onTodoClick={navigateToDetail} />}
       {view === "cycles" && <CyclesView />}
-      {view === "detail" && (
-        <div className="flex h-full items-center justify-center text-muted-foreground">
-          <p>Detail View for {selectedTodoId} (coming soon)</p>
-        </div>
+      {view === "detail" && selectedTodoId && (
+        <TodoDetailView
+          todoId={selectedTodoId}
+          onBack={navigateBack}
+          onTodoClick={navigateToDetail}
+        />
       )}
     </AppLayout>
   );
