@@ -6,6 +6,7 @@ import {
   Draggable,
   type DropResult,
 } from "@hello-pangea/dnd";
+import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { StatusBadge } from "@/components/todo/StatusBadge";
@@ -18,7 +19,6 @@ import type { Todo, TodoStatus } from "@/lib/types";
 interface TodayViewProps {
   /** Optional date to open the board on (e.g. a future cycle from sidebar) */
   initialDate?: string | null;
-  onTodoClick: (todoId: string) => void;
 }
 
 const STATUS_COLUMNS: { id: TodoStatus; label: string }[] = [
@@ -62,7 +62,9 @@ function totalTrackedSeconds(todos: Todo[]): number {
   return total;
 }
 
-export function TodayView({ initialDate, onTodoClick }: TodayViewProps) {
+export function TodayView({ initialDate }: TodayViewProps) {
+  const navigate = useNavigate();
+  const onTodoClick = (todoId: string) => navigate({ to: "/todo/$id", params: { id: todoId } });
   const [currentDate, setCurrentDate] = useState(() =>
     initialDate ?? format(startOfToday(), "yyyy-MM-dd"),
   );

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -21,11 +22,12 @@ import type { Todo, TodoStatus } from "@/lib/types";
 
 interface TodoDetailViewProps {
   todoId: string;
-  onBack: () => void;
-  onTodoClick: (todoId: string) => void;
 }
 
-export function TodoDetailView({ todoId, onBack }: TodoDetailViewProps) {
+export function TodoDetailView({ todoId }: TodoDetailViewProps) {
+  const router = useRouter();
+  const navigate = useNavigate();
+  const onBack = () => router.history.back();
   const { todos, refresh } = useTodos();
   const [todo, setTodo] = useState<Todo | null>(null);
   const [title, setTitle] = useState("");

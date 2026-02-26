@@ -6,6 +6,7 @@ import {
   Draggable,
   type DropResult,
 } from "@hello-pangea/dnd";
+import { useNavigate } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { StatusBadge } from "@/components/todo/StatusBadge";
@@ -15,10 +16,6 @@ import { db } from "@/lib/db";
 import { formatCycleDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Todo, TodoStatus } from "@/lib/types";
-
-interface PlanningViewProps {
-  onTodoClick: (todoId: string) => void;
-}
 
 const BACKLOG_DROPPABLE = "backlog";
 const DAY_COUNT = 10;
@@ -42,7 +39,9 @@ function calcPosition(items: Todo[], destIndex: number): number {
   return (prev.position + next.position) / 2;
 }
 
-export function PlanningView({ onTodoClick }: PlanningViewProps) {
+export function PlanningView() {
+  const navigate = useNavigate();
+  const onTodoClick = (todoId: string) => navigate({ to: "/todo/$id", params: { id: todoId } });
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
 
   // Generate day column IDs (today + 9 future days)

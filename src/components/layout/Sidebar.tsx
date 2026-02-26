@@ -1,4 +1,5 @@
 import { isFuture, parseISO } from "date-fns";
+import { Link, useLocation } from "@tanstack/react-router";
 import {
   LayoutGrid,
   BarChart3,
@@ -9,13 +10,10 @@ import { cn } from "@/lib/utils";
 import { useCycleStats } from "@/hooks/useCycleStats";
 import { formatCycleDate } from "@/lib/format";
 
-interface SidebarProps {
-  activeView: string;
-  onNavigate: (view: string) => void;
-}
-
-export function Sidebar({ activeView, onNavigate }: SidebarProps) {
+export function Sidebar() {
   const { stats } = useCycleStats();
+  const location = useLocation();
+  const pathname = location.pathname;
 
   // Future cycles that have assigned todos
   const futureCycles = stats
@@ -56,44 +54,50 @@ export function Sidebar({ activeView, onNavigate }: SidebarProps) {
           Workspace
         </p>
         <nav className="flex flex-col gap-px">
-          <SidebarItem
+          <SidebarLink
             icon={LayoutGrid}
             label="Issues"
-            active={activeView === "planning"}
-            onClick={() => onNavigate("planning")}
+            to="/planning"
+            active={pathname === "/planning"}
           />
           {/* Cycles with sub-items */}
           <div>
-            <SidebarItem
+            <SidebarLink
               icon={BarChart3}
               label="Cycles"
-              active={activeView === "cycles"}
-              onClick={() => onNavigate("cycles")}
+              to="/cycles"
+              active={pathname === "/cycles"}
             />
 
             <div className="ml-5 flex flex-col gap-px border-l border-sidebar-border pl-2">
               {/* "Current" — always shown, navigates to Today view */}
-              <button
-                onClick={() => onNavigate("today")}
+              <Link
+                to="/today"
                 className={cn(
                   "rounded px-2 py-0.5 text-left text-[12px] hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
-                  activeView === "today"
+                  pathname === "/today"
                     ? "text-sidebar-foreground font-medium"
                     : "text-sidebar-foreground/60",
                 )}
               >
                 Current
-              </button>
+              </Link>
 
               {/* Future cycle dates with assigned todos */}
               {futureCycles.map((stat) => (
-                <button
+                <Link
                   key={stat.cycleId}
-                  onClick={() => onNavigate(`today:${stat.cycleId}`)}
-                  className="rounded px-2 py-0.5 text-left text-[12px] text-sidebar-foreground/60 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
+                  to="/today/$date"
+                  params={{ date: stat.cycleId }}
+                  className={cn(
+                    "rounded px-2 py-0.5 text-left text-[12px] hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+                    pathname === `/today/${stat.cycleId}`
+                      ? "text-sidebar-foreground font-medium"
+                      : "text-sidebar-foreground/60",
+                  )}
                 >
                   {formatCycleDate(stat.cycleId)}
-                </button>
+                </Link>
               ))}
             </div>
           </div>
@@ -103,20 +107,20 @@ export function Sidebar({ activeView, onNavigate }: SidebarProps) {
   );
 }
 
-function SidebarItem({
+function SidebarLink({
   icon: Icon,
   label,
+  to,
   active,
-  onClick,
 }: {
   icon: React.ComponentType<{ className?: string }>;
   label: string;
+  to: string;
   active: boolean;
-  onClick: () => void;
 }) {
   return (
-    <button
-      onClick={onClick}
+    <Link
+      to={to}
       className={cn(
         "flex items-center gap-2 rounded px-2 py-1 text-[13px] font-medium transition-colors",
         active
@@ -126,6 +130,6 @@ function SidebarItem({
     >
       <Icon className="size-[14px]" />
       {label}
-    </button>
+    </Link>
   );
 }
