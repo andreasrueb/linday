@@ -6,7 +6,6 @@ import {
   Draggable,
   type DropResult,
 } from "@hello-pangea/dnd";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { AddTodoInput } from "@/components/todo/AddTodoInput";
 import { useTodos } from "@/hooks/useTodos";
@@ -240,7 +239,7 @@ export function PlanningView({ onTodoClick }: PlanningViewProps) {
         </div>
 
         {/* Horizontally scrollable day columns */}
-        <ScrollArea className="flex-1">
+        <div className="flex-1 overflow-x-auto">
           <div className="flex h-full">
             {dayColumns.map((col) => {
               const dayTodos = dayTodosMap.get(col.id) ?? [];
@@ -317,8 +316,7 @@ export function PlanningView({ onTodoClick }: PlanningViewProps) {
               );
             })}
           </div>
-          <ScrollBar orientation="horizontal" />
-        </ScrollArea>
+        </div>
       </div>
     </DragDropContext>
   );
