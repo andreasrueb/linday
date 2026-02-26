@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { format, isToday, parseISO, isFuture } from "date-fns";
 import { Badge } from "@/components/ui/badge";
 import { ProgressRing } from "./ProgressRing";
@@ -10,18 +9,19 @@ import type { CycleStat } from "@/lib/types";
 
 interface CycleRowProps {
   stat: CycleStat;
-  defaultExpanded?: boolean;
+  expanded?: boolean;
+  onToggle?: () => void;
   isFirst?: boolean;
   isLast?: boolean;
 }
 
 export function CycleRow({
   stat,
-  defaultExpanded = false,
+  expanded = false,
+  onToggle,
   isFirst = false,
   isLast = false,
 }: CycleRowProps) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
   const date = parseISO(stat.cycleId);
   const isCurrent = isToday(date);
   const isFutureDay = isFuture(date);
@@ -84,7 +84,7 @@ export function CycleRow({
       <div className="min-w-0 flex-1 pb-6 pl-3">
         {/* Clickable header row */}
         <button
-          onClick={() => setExpanded((v) => !v)}
+          onClick={onToggle}
           className="flex w-full items-center gap-3 py-0.5 transition-colors hover:opacity-80"
         >
           {/* Cycle icon + name */}

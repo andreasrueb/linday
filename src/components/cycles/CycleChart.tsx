@@ -19,6 +19,8 @@ interface CycleChartProps {
 // Constants
 // ---------------------------------------------------------------------------
 
+const DAY_START = 6;
+const DAY_END = 23;
 const CORE_START = 9;
 const CORE_END = 17;
 const TARGET_HOURS = 8;
@@ -185,9 +187,12 @@ function CycleChartInner({
     return `${Math.round(v / 60)}h`;
   }
 
-  const coreX1 = xScale(Math.max(CORE_START, minHour));
-  const coreX2 = xScale(Math.min(CORE_END, maxHour));
-  const patternId = `core-stripes-${cycleId}`;
+  const patternId = `off-hours-stripes-${cycleId}`;
+  // Non-core zones: before CORE_START and after CORE_END
+  const offLeftX1 = 0;
+  const offLeftX2 = xScale(CORE_START);
+  const offRightX1 = xScale(CORE_END);
+  const offRightX2 = innerWidth;
 
   return (
     <svg width={width} height={height}>
@@ -201,12 +206,23 @@ function CycleChartInner({
       />
 
       <Group left={MARGIN.left} top={MARGIN.top}>
-        {/* Core hours hatched background */}
-        {CORE_START < maxHour && CORE_END > minHour && (
+        {/* Off-hours hatched background (before 9am) */}
+        {offLeftX2 > offLeftX1 && (
           <rect
-            x={coreX1}
+            x={offLeftX1}
             y={0}
-            width={Math.max(0, coreX2 - coreX1)}
+            width={offLeftX2 - offLeftX1}
+            height={innerHeight}
+            fill={`url(#${patternId})`}
+            opacity={0.4}
+          />
+        )}
+        {/* Off-hours hatched background (after 5pm) */}
+        {offRightX2 > offRightX1 && (
+          <rect
+            x={offRightX1}
+            y={0}
+            width={offRightX2 - offRightX1}
             height={innerHeight}
             fill={`url(#${patternId})`}
             opacity={0.4}
@@ -344,17 +360,8 @@ export function CycleChart({ cycleId }: CycleChartProps) {
     const todayCurve = computeCumulativeCurve(entries, isTodayCycle, nowHour);
     const avgCurve = computeAverageCurve(recentEntries);
 
-    let min = CORE_START;
-    let max = CORE_END;
-
-    for (const p of todayCurve) {
-      min = Math.min(min, Math.floor(p.x));
-      max = Math.max(max, Math.ceil(p.x));
-    }
-
-    if (isTodayCycle) {
-      max = Math.max(max, Math.ceil(nowHour));
-    }
+    const min = DAY_START;
+    const max = DAY_END;
 
     let maxMin = TARGET_HOURS * 60;
     for (const p of todayCurve) maxMin = Math.max(maxMin, p.y);

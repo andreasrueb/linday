@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isToday, parseISO } from "date-fns";
 import { CycleRow } from "@/components/cycles/CycleRow";
 import { useCycleStats } from "@/hooks/useCycleStats";
@@ -11,6 +11,17 @@ export function CyclesView() {
   const sorted = [...stats].sort((a, b) =>
     b.cycleId.localeCompare(a.cycleId),
   );
+
+  // Accordion: only one cycle expanded at a time, default to today's
+  const todayCycleId = sorted.find((s) => isToday(parseISO(s.cycleId)))?.cycleId ?? null;
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // Expand today's cycle once data loads
+  useEffect(() => {
+    if (!loading && todayCycleId && expandedId === null) {
+      setExpandedId(todayCycleId);
+    }
+  }, [loading, todayCycleId]);
 
   // Auto-scroll to current day on mount
   useEffect(() => {
@@ -51,7 +62,12 @@ export function CyclesView() {
               >
                 <CycleRow
                   stat={stat}
-                  defaultExpanded={isCurrent}
+                  expanded={expandedId === stat.cycleId}
+                  onToggle={() =>
+                    setExpandedId((prev) =>
+                      prev === stat.cycleId ? null : stat.cycleId,
+                    )
+                  }
                   isFirst={i === 0}
                   isLast={i === sorted.length - 1}
                 />
