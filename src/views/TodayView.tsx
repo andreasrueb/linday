@@ -7,8 +7,8 @@ import {
   type DropResult,
 } from "@hello-pangea/dnd";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { TodoCard } from "@/components/todo/TodoCard";
+import { StatusBadge } from "@/components/todo/StatusBadge";
 import { useTodos } from "@/hooks/useTodos";
 import { db } from "@/lib/db";
 import { formatCycleDate, formatDuration } from "@/lib/format";
@@ -38,7 +38,6 @@ function calcPosition(items: Todo[], destIndex: number): number {
   if (destIndex >= items.length) {
     return last.position + 1000;
   }
-  // Insert between two items
   const prev = items[destIndex - 1]!;
   const next = items[destIndex]!;
   return (prev.position + next.position) / 2;
@@ -52,7 +51,6 @@ function totalTrackedSeconds(todos: Todo[]): number {
       if (entry.durationSeconds !== null) {
         total += entry.durationSeconds;
       } else if (entry.endedAt === null) {
-        // Active entry — count elapsed time up to now
         total += Math.floor(
           (Date.now() - new Date(entry.startedAt).getTime()) / 1000,
         );
@@ -84,12 +82,10 @@ export function TodayView({ onTodoClick }: TodayViewProps) {
       if (bucket) {
         bucket.push(todo);
       } else {
-        // Fallback: backlog items assigned to this cycle go into todo
         groups.todo!.push(todo);
       }
     }
 
-    // Sort each group by position
     for (const list of Object.values(groups)) {
       list.sort((a, b) => a.position - b.position);
     }
@@ -99,8 +95,7 @@ export function TodayView({ onTodoClick }: TodayViewProps) {
 
   // Summary stats
   const totalEstimateMinutes = useMemo(
-    () =>
-      todos.reduce((sum, t) => sum + (t.estimateMinutes ?? 0), 0),
+    () => todos.reduce((sum, t) => sum + (t.estimateMinutes ?? 0), 0),
     [todos],
   );
 
@@ -148,18 +143,15 @@ export function TodayView({ onTodoClick }: TodayViewProps) {
       const newStatus = destination.droppableId as TodoStatus;
       const destIndex = destination.index;
 
-      // Destination list (excluding the dragged item)
       const destItems = (columnTodos[newStatus] ?? []).filter(
         (t) => t.id !== todoId,
       );
 
       const position = calcPosition(destItems, destIndex);
 
-      // Optimistic update
       setTodos((prev) =>
         prev.map((t) => {
           if (t.id !== todoId) {
-            // If moving to in_progress, pause other active tasks
             if (
               newStatus === "in_progress" &&
               t.status === "in_progress"
@@ -172,7 +164,6 @@ export function TodayView({ onTodoClick }: TodayViewProps) {
         }),
       );
 
-      // Persist
       try {
         await db.todos.move(todoId, { status: newStatus, position });
       } finally {
@@ -184,7 +175,7 @@ export function TodayView({ onTodoClick }: TodayViewProps) {
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center text-muted-foreground">
+      <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
         Loading...
       </div>
     );
@@ -192,29 +183,35 @@ export function TodayView({ onTodoClick }: TodayViewProps) {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Summary header */}
-      <div className="flex items-center justify-between border-b px-4 py-3">
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon" onClick={goToPreviousDay}>
+      {/* Header */}
+      <div className="flex items-center justify-between border-b px-4 py-2.5">
+        <div className="flex items-center gap-1">
+          <button
+            onClick={goToPreviousDay}
+            className="rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+          >
             <ChevronLeft className="h-4 w-4" />
-          </Button>
+          </button>
           <button
             onClick={goToToday}
-            className="text-sm font-semibold hover:underline"
+            className="rounded px-2 py-0.5 text-[13px] font-semibold hover:bg-accent/60"
           >
             {formatCycleDate(currentDate)}
           </button>
-          <Button variant="ghost" size="icon" onClick={goToNextDay}>
+          <button
+            onClick={goToNextDay}
+            className="rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+          >
             <ChevronRight className="h-4 w-4" />
-          </Button>
+          </button>
         </div>
 
-        <div className="flex items-center gap-4 text-xs text-muted-foreground">
+        <div className="flex items-center gap-4 text-[11px] text-muted-foreground">
           <span>
-            {completedCount} of {todos.length} completed
+            {completedCount}/{todos.length} done
           </span>
           <span>
-            {formatDuration(totalEstimateMinutes * 60)} estimated /{" "}
+            {formatDuration(totalEstimateMinutes * 60)} est &middot;{" "}
             {formatDuration(totalTracked)} tracked
           </span>
         </div>
@@ -226,12 +223,16 @@ export function TodayView({ onTodoClick }: TodayViewProps) {
           {STATUS_COLUMNS.map((col) => {
             const items = columnTodos[col.id] ?? [];
             return (
-              <div key={col.id} className="flex flex-1 flex-col border-r last:border-r-0">
+              <div
+                key={col.id}
+                className="flex flex-1 flex-col border-r last:border-r-0"
+              >
                 {/* Column header */}
                 <div className="border-b px-3 py-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold">{col.label}</h3>
-                    <span className="text-xs text-muted-foreground">
+                  <div className="flex items-center gap-2">
+                    <StatusBadge status={col.id} size={12} />
+                    <h3 className="text-[13px] font-medium">{col.label}</h3>
+                    <span className="text-[11px] text-muted-foreground">
                       {items.length}
                     </span>
                   </div>
@@ -244,11 +245,11 @@ export function TodayView({ onTodoClick }: TodayViewProps) {
                       ref={provided.innerRef}
                       {...provided.droppableProps}
                       className={cn(
-                        "min-h-0 flex-1 overflow-y-auto p-2",
+                        "min-h-0 flex-1 overflow-y-auto p-1",
                         snapshot.isDraggingOver && "bg-accent/30",
                       )}
                     >
-                      <div className="flex flex-col gap-2">
+                      <div className="flex flex-col">
                         {items.map((todo, index) => (
                           <Draggable
                             key={todo.id}

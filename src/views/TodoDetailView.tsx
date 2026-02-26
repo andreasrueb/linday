@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
 import { ArrowLeft } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
   Breadcrumb,
@@ -32,7 +31,6 @@ export function TodoDetailView({ todoId, onBack }: TodoDetailViewProps) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
 
-  // Find the todo from the list
   useEffect(() => {
     const found = todos.find((t) => t.id === todoId) ?? null;
     if (found) {
@@ -75,7 +73,7 @@ export function TodoDetailView({ todoId, onBack }: TodoDetailViewProps) {
 
   if (!todo) {
     return (
-      <div className="flex h-full items-center justify-center text-muted-foreground">
+      <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
         Loading...
       </div>
     );
@@ -84,17 +82,20 @@ export function TodoDetailView({ todoId, onBack }: TodoDetailViewProps) {
   return (
     <div className="flex h-full flex-col">
       {/* Top bar */}
-      <div className="flex items-center gap-2 border-b px-4 py-3">
-        <Button variant="ghost" size="icon" onClick={onBack}>
+      <div className="flex items-center gap-2 border-b px-4 py-2.5">
+        <button
+          onClick={onBack}
+          className="rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+        >
           <ArrowLeft className="h-4 w-4" />
-        </Button>
+        </button>
         <Breadcrumb>
           <BreadcrumbList>
             {todo.cycleId && (
               <>
                 <BreadcrumbItem>
                   <BreadcrumbLink asChild>
-                    <button onClick={onBack} className="cursor-pointer">
+                    <button onClick={onBack} className="cursor-pointer text-[13px]">
                       {formatCycleDate(todo.cycleId)}
                     </button>
                   </BreadcrumbLink>
@@ -103,7 +104,7 @@ export function TodoDetailView({ todoId, onBack }: TodoDetailViewProps) {
               </>
             )}
             <BreadcrumbItem>
-              <BreadcrumbPage>{todo.title}</BreadcrumbPage>
+              <BreadcrumbPage className="text-[13px]">{todo.title}</BreadcrumbPage>
             </BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>
@@ -121,8 +122,8 @@ export function TodoDetailView({ todoId, onBack }: TodoDetailViewProps) {
             onKeyDown={(e) => {
               if (e.key === "Enter") e.currentTarget.blur();
             }}
-            className="w-full border-none bg-transparent text-2xl font-bold outline-none placeholder:text-muted-foreground"
-            placeholder="Task title..."
+            className="w-full border-none bg-transparent text-xl font-semibold outline-none placeholder:text-muted-foreground/60"
+            placeholder="Issue title..."
           />
 
           {/* Labels display */}
@@ -139,17 +140,17 @@ export function TodoDetailView({ todoId, onBack }: TodoDetailViewProps) {
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             onBlur={handleDescriptionBlur}
-            className="mt-4 min-h-[200px] w-full resize-none border-none bg-transparent text-sm leading-relaxed outline-none placeholder:text-muted-foreground"
+            className="mt-4 min-h-[200px] w-full resize-none border-none bg-transparent text-[13px] leading-relaxed outline-none placeholder:text-muted-foreground/40"
             placeholder="Add a description..."
           />
         </div>
 
         {/* Right properties panel */}
-        <div className="w-72 shrink-0 overflow-y-auto border-l">
-          <div className="flex flex-col gap-4 p-4">
+        <div className="w-64 shrink-0 overflow-y-auto border-l bg-muted/20">
+          <div className="flex flex-col gap-3 p-4">
             {/* Status */}
             <div>
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 Status
               </span>
               <div className="mt-1">
@@ -159,7 +160,7 @@ export function TodoDetailView({ todoId, onBack }: TodoDetailViewProps) {
 
             {/* Estimate */}
             <div>
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 Estimate
               </span>
               <div className="mt-1">
@@ -169,7 +170,7 @@ export function TodoDetailView({ todoId, onBack }: TodoDetailViewProps) {
 
             {/* Labels */}
             <div>
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 Labels
               </span>
               <div className="mt-1">
@@ -183,10 +184,10 @@ export function TodoDetailView({ todoId, onBack }: TodoDetailViewProps) {
 
             {/* Cycle */}
             <div>
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 Cycle
               </span>
-              <div className="mt-1 px-2 py-1.5 text-sm">
+              <div className="mt-1 px-2 py-1.5 text-[13px]">
                 {todo.cycleId ? formatCycleDate(todo.cycleId) : "No cycle"}
               </div>
             </div>
@@ -195,7 +196,7 @@ export function TodoDetailView({ todoId, onBack }: TodoDetailViewProps) {
 
             {/* Time Tracked */}
             <div>
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 Time Tracked
               </span>
               <div className="mt-1">

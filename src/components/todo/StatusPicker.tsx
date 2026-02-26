@@ -6,12 +6,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { StatusBadge } from "./StatusBadge";
 
-const STATUS_OPTIONS: { value: TodoStatus; label: string; color: string }[] = [
-  { value: "backlog", label: "Backlog", color: "bg-muted-foreground" },
-  { value: "todo", label: "Todo", color: "bg-blue-500" },
-  { value: "in_progress", label: "In Progress", color: "bg-amber-500" },
-  { value: "done", label: "Done", color: "bg-green-500" },
+const STATUS_OPTIONS: { value: TodoStatus; label: string }[] = [
+  { value: "backlog", label: "Backlog" },
+  { value: "todo", label: "Todo" },
+  { value: "in_progress", label: "In Progress" },
+  { value: "done", label: "Done" },
 ];
 
 interface StatusPickerProps {
@@ -26,7 +27,7 @@ export function StatusPicker({ status, onChange }: StatusPickerProps) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="sm" className="h-auto justify-start gap-2 px-2 py-1.5 font-normal">
-          <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${current.color}`} />
+          <StatusBadge status={current.value} />
           {current.label}
         </Button>
       </DropdownMenuTrigger>
@@ -37,7 +38,7 @@ export function StatusPicker({ status, onChange }: StatusPickerProps) {
             onClick={() => onChange(option.value)}
             className="gap-2"
           >
-            <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${option.color}`} />
+            <StatusBadge status={option.value} />
             {option.label}
           </DropdownMenuItem>
         ))}
