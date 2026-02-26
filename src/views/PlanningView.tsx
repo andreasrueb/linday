@@ -274,13 +274,13 @@ export function PlanningView({ onTodoClick }: PlanningViewProps) {
                     </div>
                   </div>
 
-                  <Droppable droppableId={col.id}>
+                   <Droppable droppableId={col.id}>
                     {(provided, snapshot) => (
                       <div
                         ref={provided.innerRef}
                         {...provided.droppableProps}
                         className={cn(
-                          "min-h-0 flex-1 overflow-y-auto p-2",
+                          "min-h-0 flex-1 p-2",
                           snapshot.isDraggingOver && "bg-accent/30",
                         )}
                       >

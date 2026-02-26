@@ -11,7 +11,7 @@ export function AppLayout({ children, activeView, onNavigate }: AppLayoutProps) 
   return (
     <div className="flex h-screen">
       <Sidebar activeView={activeView} onNavigate={onNavigate} />
-      <main className="flex-1 overflow-auto">{children}</main>
+      <main className="flex-1 overflow-hidden">{children}</main>
     </div>
   );
 }
