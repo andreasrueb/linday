@@ -1,15 +1,15 @@
-import Database from "@tauri-apps/plugin-sql";
+import { createDatabase, type DatabaseAdapter } from "./database-adapter";
 import type { CycleStat, Label, TimeEntry, Todo, TodoStatus } from "./types";
 
 // ---------------------------------------------------------------------------
 // Singleton connection
 // ---------------------------------------------------------------------------
 
-let instance: Database | null = null;
+let instance: DatabaseAdapter | null = null;
 
-async function getDb(): Promise<Database> {
+async function getDb(): Promise<DatabaseAdapter> {
   if (!instance) {
-    instance = await Database.load("sqlite:linday.db");
+    instance = await createDatabase();
     await instance.execute("PRAGMA foreign_keys = ON");
   }
   return instance;
