@@ -1,11 +1,13 @@
+import { isFuture, parseISO } from "date-fns";
 import {
   LayoutGrid,
-  CalendarDays,
   BarChart3,
   Search,
   Inbox,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useCycleStats } from "@/hooks/useCycleStats";
+import { formatCycleDate } from "@/lib/format";
 
 interface SidebarProps {
   activeView: string;
@@ -13,6 +15,13 @@ interface SidebarProps {
 }
 
 export function Sidebar({ activeView, onNavigate }: SidebarProps) {
+  const { stats } = useCycleStats();
+
+  // Future cycles that have assigned todos
+  const futureCycles = stats
+    .filter((s) => isFuture(parseISO(s.cycleId)))
+    .sort((a, b) => a.cycleId.localeCompare(b.cycleId));
+
   return (
     <aside className="flex h-full w-52 flex-col border-r border-sidebar-border bg-sidebar">
       {/* Workspace header */}
@@ -53,18 +62,41 @@ export function Sidebar({ activeView, onNavigate }: SidebarProps) {
             active={activeView === "planning"}
             onClick={() => onNavigate("planning")}
           />
-          <SidebarItem
-            icon={CalendarDays}
-            label="Today"
-            active={activeView === "today"}
-            onClick={() => onNavigate("today")}
-          />
-          <SidebarItem
-            icon={BarChart3}
-            label="Cycles"
-            active={activeView === "cycles"}
-            onClick={() => onNavigate("cycles")}
-          />
+          {/* Cycles with sub-items */}
+          <div>
+            <SidebarItem
+              icon={BarChart3}
+              label="Cycles"
+              active={activeView === "cycles"}
+              onClick={() => onNavigate("cycles")}
+            />
+
+            <div className="ml-5 flex flex-col gap-px border-l border-sidebar-border pl-2">
+              {/* "Current" — always shown, navigates to Today view */}
+              <button
+                onClick={() => onNavigate("today")}
+                className={cn(
+                  "rounded px-2 py-0.5 text-left text-[12px] hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+                  activeView === "today"
+                    ? "text-sidebar-foreground font-medium"
+                    : "text-sidebar-foreground/60",
+                )}
+              >
+                Current
+              </button>
+
+              {/* Future cycle dates with assigned todos */}
+              {futureCycles.map((stat) => (
+                <button
+                  key={stat.cycleId}
+                  onClick={() => onNavigate(`today:${stat.cycleId}`)}
+                  className="rounded px-2 py-0.5 text-left text-[12px] text-sidebar-foreground/60 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
+                >
+                  {formatCycleDate(stat.cycleId)}
+                </button>
+              ))}
+            </div>
+          </div>
         </nav>
       </div>
     </aside>

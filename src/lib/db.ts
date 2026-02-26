@@ -1,5 +1,5 @@
 import { createDatabase, type DatabaseAdapter } from "./database-adapter";
-import type { CycleStat, Label, TimeEntry, Todo, TodoStatus } from "./types";
+import type { CycleStat, CycleTimeEntry, Label, TimeEntry, Todo, TodoStatus } from "./types";
 
 // ---------------------------------------------------------------------------
 // Singleton connection
@@ -66,6 +66,16 @@ interface CycleStatRow {
   completed_todos: number;
   total_estimate_minutes: number;
   total_tracked_seconds: number;
+}
+
+interface CycleTimeEntryRow {
+  id: string;
+  todo_id: string;
+  todo_title: string;
+  todo_status: TodoStatus;
+  started_at: string;
+  ended_at: string | null;
+  duration_seconds: number | null;
 }
 
 function todoFromRow(
@@ -681,6 +691,40 @@ const stats = {
       completedTodos: row.completed_todos,
       totalEstimateMinutes: row.total_estimate_minutes,
       totalTrackedSeconds: row.total_tracked_seconds,
+    }));
+  },
+
+  /**
+   * Fetch time entries for a specific cycle, enriched with todo title and status.
+   * Used by the Gantt-style hourly timeline in the expanded CycleRow.
+   */
+  async cycleTimeEntries(cycleId: string): Promise<CycleTimeEntry[]> {
+    const d = await getDb();
+
+    const rows = await d.select<CycleTimeEntryRow[]>(
+      `SELECT
+        te.id,
+        te.todo_id,
+        t.title AS todo_title,
+        t.status AS todo_status,
+        te.started_at,
+        te.ended_at,
+        te.duration_seconds
+      FROM time_entries te
+      JOIN todos t ON t.id = te.todo_id
+      WHERE t.cycle_id = $1
+      ORDER BY te.started_at ASC`,
+      [cycleId],
+    );
+
+    return rows.map((row) => ({
+      id: row.id,
+      todoId: row.todo_id,
+      todoTitle: row.todo_title,
+      todoStatus: row.todo_status,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      durationSeconds: row.duration_seconds,
     }));
   },
 };

@@ -1,12 +1,12 @@
-import { useState, useMemo, useCallback } from "react";
-import { format, addDays, subDays, startOfToday } from "date-fns";
+import { useState, useMemo, useCallback, useRef } from "react";
+import { format, addDays, subDays, startOfToday, isFuture, parseISO } from "date-fns";
 import {
   DragDropContext,
   Droppable,
   Draggable,
   type DropResult,
 } from "@hello-pangea/dnd";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { StatusBadge } from "@/components/todo/StatusBadge";
 import { useTodos } from "@/hooks/useTodos";
@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils";
 import type { Todo, TodoStatus } from "@/lib/types";
 
 interface TodayViewProps {
+  /** Optional date to open the board on (e.g. a future cycle from sidebar) */
+  initialDate?: string | null;
   onTodoClick: (todoId: string) => void;
 }
 
@@ -60,10 +62,20 @@ function totalTrackedSeconds(todos: Todo[]): number {
   return total;
 }
 
-export function TodayView({ onTodoClick }: TodayViewProps) {
+export function TodayView({ initialDate, onTodoClick }: TodayViewProps) {
   const [currentDate, setCurrentDate] = useState(() =>
-    format(startOfToday(), "yyyy-MM-dd"),
+    initialDate ?? format(startOfToday(), "yyyy-MM-dd"),
   );
+
+  // Warning banner state for future-cycle in_progress attempts
+  const [futureCycleWarning, setFutureCycleWarning] = useState(false);
+  const pendingDrop = useRef<{
+    todoId: string;
+    status: TodoStatus;
+    position: number;
+  } | null>(null);
+
+  const isFutureCycle = isFuture(parseISO(currentDate));
 
   const { todos, loading, refresh, setTodos } = useTodos({
     cycleId: currentDate,
@@ -123,6 +135,33 @@ export function TodayView({ onTodoClick }: TodayViewProps) {
     setCurrentDate(format(startOfToday(), "yyyy-MM-dd"));
   }, []);
 
+  // Execute a move (shared between normal drag-end and confirmed future-cycle move)
+  const executeMove = useCallback(
+    async (todoId: string, newStatus: TodoStatus, position: number) => {
+      setTodos((prev) =>
+        prev.map((t) => {
+          if (t.id !== todoId) {
+            if (
+              newStatus === "in_progress" &&
+              t.status === "in_progress"
+            ) {
+              return { ...t, status: "todo" as const };
+            }
+            return t;
+          }
+          return { ...t, status: newStatus, position };
+        }),
+      );
+
+      try {
+        await db.todos.move(todoId, { status: newStatus, position });
+      } finally {
+        refresh();
+      }
+    },
+    [setTodos, refresh],
+  );
+
   // Drag and drop
   const handleDragEnd = useCallback(
     async (result: DropResult) => {
@@ -149,29 +188,31 @@ export function TodayView({ onTodoClick }: TodayViewProps) {
 
       const position = calcPosition(destItems, destIndex);
 
-      setTodos((prev) =>
-        prev.map((t) => {
-          if (t.id !== todoId) {
-            if (
-              newStatus === "in_progress" &&
-              t.status === "in_progress"
-            ) {
-              return { ...t, status: "todo" as const };
-            }
-            return t;
-          }
-          return { ...t, status: newStatus, position };
-        }),
-      );
-
-      try {
-        await db.todos.move(todoId, { status: newStatus, position });
-      } finally {
-        refresh();
+      // Warn if trying to start work on a future cycle
+      if (newStatus === "in_progress" && isFutureCycle) {
+        pendingDrop.current = { todoId, status: newStatus, position };
+        setFutureCycleWarning(true);
+        return;
       }
+
+      await executeMove(todoId, newStatus, position);
     },
-    [todos, columnTodos, setTodos, refresh],
+    [todos, columnTodos, isFutureCycle, executeMove],
   );
+
+  const confirmFutureCycleMove = useCallback(async () => {
+    if (pendingDrop.current) {
+      const { todoId, status, position } = pendingDrop.current;
+      pendingDrop.current = null;
+      setFutureCycleWarning(false);
+      await executeMove(todoId, status, position);
+    }
+  }, [executeMove]);
+
+  const cancelFutureCycleMove = useCallback(() => {
+    pendingDrop.current = null;
+    setFutureCycleWarning(false);
+  }, []);
 
   if (loading) {
     return (
@@ -283,6 +324,39 @@ export function TodayView({ onTodoClick }: TodayViewProps) {
           })}
         </div>
       </DragDropContext>
+
+      {/* Future cycle warning dialog */}
+      {futureCycleWarning && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="mx-4 w-full max-w-sm rounded-lg border bg-card p-4 shadow-lg">
+            <div className="flex items-start gap-3">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-100">
+                <AlertTriangle className="h-4 w-4 text-amber-600" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-[13px] font-semibold">Future cycle</h3>
+                <p className="text-[12px] text-muted-foreground">
+                  This todo is assigned to a future day ({formatCycleDate(currentDate)}). Starting work on it now will begin tracking time against that cycle.
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                onClick={cancelFutureCycleMove}
+                className="rounded-md border px-3 py-1.5 text-[12px] font-medium hover:bg-accent/60"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmFutureCycleMove}
+                className="rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                Start anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

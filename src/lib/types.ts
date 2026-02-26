@@ -43,3 +43,13 @@ export interface CycleStat {
   totalEstimateMinutes: number;
   totalTrackedSeconds: number;
 }
+
+export interface CycleTimeEntry {
+  id: string;
+  todoId: string;
+  todoTitle: string;
+  todoStatus: TodoStatus;
+  startedAt: string;
+  endedAt: string | null;
+  durationSeconds: number | null;
+}
