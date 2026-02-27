@@ -8,12 +8,14 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCycleStats } from "@/hooks/useCycleStats";
+import { useTodos } from "@/hooks/useTodos";
 import { formatCycleDate } from "@/lib/format";
 
 export function Sidebar() {
   const { stats } = useCycleStats();
   const location = useLocation();
   const pathname = location.pathname;
+  const { todos: backlogTodos } = useTodos({ backlog: true });
 
   // Future cycles that have assigned todos
   const futureCycles = stats
@@ -40,12 +42,23 @@ export function Sidebar() {
           <Search className="size-[14px]" />
           Search
         </button>
-        <button
-          className="flex items-center gap-2 rounded px-2 py-1 text-[13px] text-sidebar-foreground/60 hover:bg-sidebar-accent/60"
+        <Link
+          to="/backlog"
+          className={cn(
+            "flex items-center gap-2 rounded px-2 py-1 text-[13px]",
+            pathname === "/backlog"
+              ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+              : "text-sidebar-foreground/60 hover:bg-sidebar-accent/60",
+          )}
         >
-           <Inbox className="size-[14px]" />
+          <Inbox className="size-[14px]" />
           Backlog
-        </button>
+          {backlogTodos.length > 0 && (
+            <span className="ml-auto text-[11px] tabular-nums text-sidebar-foreground/40">
+              {backlogTodos.length}
+            </span>
+          )}
+        </Link>
       </div>
 
       {/* Main navigation */}

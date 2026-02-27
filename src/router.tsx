@@ -10,6 +10,7 @@ import { PlanningView } from "@/views/PlanningView";
 import { TodayView } from "@/views/TodayView";
 import { CyclesView } from "@/views/CyclesView";
 import { TodoDetailView } from "@/views/TodoDetailView";
+import { BacklogView } from "@/views/BacklogView";
 
 // ---------------------------------------------------------------------------
 // Root layout — sidebar + outlet
@@ -33,6 +34,12 @@ const indexRoute = createRoute({
   beforeLoad: () => {
     throw redirect({ to: "/today" });
   },
+});
+
+const backlogRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/backlog",
+  component: BacklogView,
 });
 
 const todayRoute = createRoute({
@@ -77,6 +84,7 @@ const todoDetailRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  backlogRoute,
   todayRoute,
   todayDateRoute,
   planningRoute,
