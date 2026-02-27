@@ -28,7 +28,7 @@ export function Sidebar() {
           L
         </div>
         <span className="text-[13px] font-semibold text-sidebar-foreground">
-          linday
+          Linday
         </span>
       </div>
 
