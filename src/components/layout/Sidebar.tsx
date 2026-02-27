@@ -3,7 +3,6 @@ import { Link, useLocation } from "@tanstack/react-router";
 import {
   LayoutGrid,
   BarChart3,
-  Search,
   Inbox,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -36,12 +35,6 @@ export function Sidebar() {
 
       {/* Top actions */}
       <div className="flex flex-col gap-px px-2 pb-2">
-        <button
-          className="flex items-center gap-2 rounded px-2 py-1 text-[13px] text-sidebar-foreground/60 hover:bg-sidebar-accent/60"
-        >
-          <Search className="size-[14px]" />
-          Search
-        </button>
         <Link
           to="/backlog"
           className={cn(
