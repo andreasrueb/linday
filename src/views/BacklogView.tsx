@@ -6,10 +6,10 @@ import {
   Draggable,
   type DropResult,
 } from "@hello-pangea/dnd";
-import { useTodos } from "@/hooks/useTodos";
+import { useTasks } from "@/hooks/useTasks";
 import { db } from "@/lib/db";
 import { cn } from "@/lib/utils";
-import type { Todo, TodoStatus, Label } from "@/lib/types";
+import type { Task, TaskStatus, Label } from "@/lib/types";
 
 import { BacklogRow } from "@/components/backlog/BacklogRow";
 import { BacklogGroupHeader } from "@/components/backlog/BacklogGroupHeader";
@@ -19,7 +19,7 @@ import { CreateTodoDialog } from "@/components/todo/CreateTodoDialog";
 const NO_LABEL_DROPPABLE = "__no_label__";
 
 /** Generate position value for inserting at a given index in a list. */
-function calcPosition(items: Todo[], destIndex: number): number {
+function calcPosition(items: { position: number }[], destIndex: number): number {
   if (items.length === 0) return 1000;
   if (destIndex <= 0) return items[0]!.position - 1000;
   if (destIndex >= items.length)
@@ -30,11 +30,11 @@ function calcPosition(items: Todo[], destIndex: number): number {
 interface LabelGroup {
   label: Label | null;
   droppableId: string;
-  todos: Todo[];
+  tasks: Task[];
 }
 
 export function BacklogView() {
-  const { todos, loading, refresh, setTodos } = useTodos({ backlog: true });
+  const { tasks, loading, refresh, setTasks } = useTasks({ backlog: true });
 
   // UI state
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
@@ -42,22 +42,22 @@ export function BacklogView() {
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [createForLabelId, setCreateForLabelId] = useState<string | null>(null);
 
-  // Group todos by their first label
+  // Group tasks by their first label
   const groups: LabelGroup[] = useMemo(() => {
-    const noLabel: Todo[] = [];
-    const byLabelId = new Map<string, { label: Label; todos: Todo[] }>();
+    const noLabel: Task[] = [];
+    const byLabelId = new Map<string, { label: Label; tasks: Task[] }>();
 
-    for (const todo of todos) {
-      if (todo.todoLabels.length === 0) {
-        noLabel.push(todo);
+    for (const task of tasks) {
+      if (task.labels.length === 0) {
+        noLabel.push(task);
       } else {
         // Group by first label
-        const firstLabel = todo.todoLabels[0]!.label;
+        const firstLabel = task.labels[0]!;
         const existing = byLabelId.get(firstLabel.id);
         if (existing) {
-          existing.todos.push(todo);
+          existing.tasks.push(task);
         } else {
-          byLabelId.set(firstLabel.id, { label: firstLabel, todos: [todo] });
+          byLabelId.set(firstLabel.id, { label: firstLabel, tasks: [task] });
         }
       }
     }
@@ -65,7 +65,7 @@ export function BacklogView() {
     // Sort within each group by position
     noLabel.sort((a, b) => a.position - b.position);
     for (const group of byLabelId.values()) {
-      group.todos.sort((a, b) => a.position - b.position);
+      group.tasks.sort((a, b) => a.position - b.position);
     }
 
     // Sort label groups alphabetically by name
@@ -78,7 +78,7 @@ export function BacklogView() {
       {
         label: null,
         droppableId: NO_LABEL_DROPPABLE,
-        todos: noLabel,
+        tasks: noLabel,
       },
     ];
 
@@ -86,12 +86,12 @@ export function BacklogView() {
       result.push({
         label: group.label,
         droppableId: group.label.id,
-        todos: group.todos,
+        tasks: group.tasks,
       });
     }
 
     return result;
-  }, [todos]);
+  }, [tasks]);
 
   const toggleCollapse = useCallback((droppableId: string) => {
     setCollapsedGroups((prev) => {
@@ -106,8 +106,8 @@ export function BacklogView() {
   }, []);
 
   const handleRowClick = useCallback(
-    (todo: Todo) => {
-      navigate({ to: "/todo/$id", params: { id: todo.id } });
+    (task: Task) => {
+      navigate({ to: "/todo/$id", params: { id: task.id } });
     },
     [navigate],
   );
@@ -121,15 +121,15 @@ export function BacklogView() {
     async (data: {
       title: string;
       description?: string;
-      status?: TodoStatus;
+      status?: TaskStatus;
       estimateMinutes?: number;
     }) => {
       const position =
-        todos.length > 0
-          ? todos[todos.length - 1]!.position + 1000
+        tasks.length > 0
+          ? tasks[tasks.length - 1]!.position + 1000
           : 1000;
 
-      const created = await db.todos.create({
+      const created = await db.tasks.create({
         title: data.title,
         description: data.description,
         estimateMinutes: data.estimateMinutes,
@@ -138,12 +138,12 @@ export function BacklogView() {
 
       // If created from a label group, auto-assign that label
       if (createForLabelId) {
-        await db.todos.addLabel(created.id, createForLabelId);
+        await db.tasks.addLabel(created.id, createForLabelId);
       }
 
       refresh();
     },
-    [todos, createForLabelId, refresh],
+    [tasks, createForLabelId, refresh],
   );
 
   const handleDragEnd = useCallback(
@@ -158,32 +158,32 @@ export function BacklogView() {
         return;
       }
 
-      const todoId = draggableId;
-      const todo = todos.find((t) => t.id === todoId);
-      if (!todo) return;
+      const taskId = draggableId;
+      const task = tasks.find((t) => t.id === taskId);
+      if (!task) return;
 
       const targetDroppable = destination.droppableId;
       const destIndex = destination.index;
 
       // Get destination group items (excluding the dragged item)
       const destGroup = groups.find((g) => g.droppableId === targetDroppable);
-      const destItems = (destGroup?.todos ?? []).filter(
-        (t) => t.id !== todoId,
+      const destItems = (destGroup?.tasks ?? []).filter(
+        (t) => t.id !== taskId,
       );
 
       const position = calcPosition(destItems, destIndex);
 
       // Update position optimistically
-      setTodos((prev) =>
+      setTasks((prev) =>
         prev.map((t) => {
-          if (t.id !== todoId) return t;
+          if (t.id !== taskId) return t;
           return { ...t, position };
         }),
       );
 
       try {
         // Update position
-        await db.todos.update(todoId, { position });
+        await db.tasks.update(taskId, { position });
 
         // If moving between different groups, update labels
         if (source.droppableId !== targetDroppable) {
@@ -196,19 +196,19 @@ export function BacklogView() {
 
           // Remove source label (if it had one)
           if (sourceLabel) {
-            await db.todos.removeLabel(todoId, sourceLabel);
+            await db.tasks.removeLabel(taskId, sourceLabel);
           }
 
           // Add target label (if moving to a label group)
           if (targetLabel) {
-            await db.todos.addLabel(todoId, targetLabel);
+            await db.tasks.addLabel(taskId, targetLabel);
           }
         }
       } finally {
         refresh();
       }
     },
-    [todos, groups, setTodos, refresh],
+    [tasks, groups, setTasks, refresh],
   );
 
   if (loading) {
@@ -229,7 +229,7 @@ export function BacklogView() {
               Backlog
             </h1>
             <span className="text-[11px] text-muted-foreground">
-              {todos.length}
+              {tasks.length}
             </span>
           </div>
         </div>
@@ -244,7 +244,7 @@ export function BacklogView() {
                 <div key={group.droppableId}>
                   <BacklogGroupHeader
                     label={group.label}
-                    count={group.todos.length}
+                    count={group.tasks.length}
                     collapsed={isCollapsed}
                     onToggle={() => toggleCollapse(group.droppableId)}
                     onAdd={() => handleOpenCreateDialog(group.label?.id ?? null)}
@@ -261,10 +261,10 @@ export function BacklogView() {
                             snapshot.isDraggingOver && "bg-accent/30",
                           )}
                         >
-                          {group.todos.map((todo, index) => (
+                          {group.tasks.map((task, index) => (
                             <Draggable
-                              key={todo.id}
-                              draggableId={todo.id}
+                              key={task.id}
+                              draggableId={task.id}
                               index={index}
                             >
                               {(dragProvided, dragSnapshot) => (
@@ -277,12 +277,12 @@ export function BacklogView() {
                                   )}
                                 >
                                   <BacklogContextMenu
-                                    todo={todo}
+                                    task={task}
                                     onUpdate={refresh}
                                   >
                                     <BacklogRow
-                                      todo={todo}
-                                      onClick={() => handleRowClick(todo)}
+                                      task={task}
+                                      onClick={() => handleRowClick(task)}
                                     />
                                   </BacklogContextMenu>
                                 </div>
@@ -299,7 +299,7 @@ export function BacklogView() {
             })}
 
             {/* Empty state */}
-            {groups.every((g) => g.todos.length === 0) && (
+            {groups.every((g) => g.tasks.length === 0) && (
               <div className="flex h-48 items-center justify-center text-[13px] text-muted-foreground">
                 No backlog items
               </div>

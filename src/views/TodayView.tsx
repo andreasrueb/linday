@@ -10,25 +10,25 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { StatusBadge } from "@/components/todo/StatusBadge";
-import { useTodos } from "@/hooks/useTodos";
+import { useCycleItems } from "@/hooks/useCycleItems";
 import { db } from "@/lib/db";
 import { formatCycleDate, formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { Todo, TodoStatus } from "@/lib/types";
+import type { CycleItem, CycleItemStatus } from "@/lib/types";
 
 interface TodayViewProps {
   /** Optional date to open the board on (e.g. a future cycle from sidebar) */
   initialDate?: string | null;
 }
 
-const STATUS_COLUMNS: { id: TodoStatus; label: string }[] = [
+const STATUS_COLUMNS: { id: CycleItemStatus; label: string }[] = [
   { id: "todo", label: "Todo" },
   { id: "in_progress", label: "In Progress" },
   { id: "done", label: "Done" },
 ];
 
 /** Generate position value for inserting at a given index in a list. */
-function calcPosition(items: Todo[], destIndex: number): number {
+function calcPosition(items: CycleItem[], destIndex: number): number {
   if (items.length === 0) return 1000;
 
   const first = items[0]!;
@@ -45,11 +45,11 @@ function calcPosition(items: Todo[], destIndex: number): number {
   return (prev.position + next.position) / 2;
 }
 
-/** Sum total tracked seconds across all time entries for a list of todos. */
-function totalTrackedSeconds(todos: Todo[]): number {
+/** Sum total tracked seconds across all time entries for a list of cycle items. */
+function totalTrackedSeconds(items: CycleItem[]): number {
   let total = 0;
-  for (const todo of todos) {
-    for (const entry of todo.timeEntries) {
+  for (const item of items) {
+    for (const entry of item.timeEntries) {
       if (entry.durationSeconds !== null) {
         total += entry.durationSeconds;
       } else if (entry.endedAt === null) {
@@ -64,7 +64,7 @@ function totalTrackedSeconds(todos: Todo[]): number {
 
 export function TodayView({ initialDate }: TodayViewProps) {
   const navigate = useNavigate();
-  const onTodoClick = (todoId: string) => navigate({ to: "/todo/$id", params: { id: todoId } });
+  const onTodoClick = (taskId: string) => navigate({ to: "/todo/$id", params: { id: taskId } });
   const [currentDate, setCurrentDate] = useState(() =>
     initialDate ?? format(startOfToday(), "yyyy-MM-dd"),
   );
@@ -72,31 +72,29 @@ export function TodayView({ initialDate }: TodayViewProps) {
   // Warning banner state for future-cycle in_progress attempts
   const [futureCycleWarning, setFutureCycleWarning] = useState(false);
   const pendingDrop = useRef<{
-    todoId: string;
-    status: TodoStatus;
+    itemId: string;
+    status: CycleItemStatus;
     position: number;
   } | null>(null);
 
   const isFutureCycle = isFuture(parseISO(currentDate));
 
-  const { todos, loading, refresh, setTodos } = useTodos({
-    cycleId: currentDate,
-  });
+  const { items, loading, refresh, setItems } = useCycleItems(currentDate);
 
-  // Split todos into 3 groups by status
-  const columnTodos = useMemo(() => {
-    const groups: Record<string, Todo[]> = {
+  // Split items into 3 groups by status
+  const columnItems = useMemo(() => {
+    const groups: Record<string, CycleItem[]> = {
       todo: [],
       in_progress: [],
       done: [],
     };
 
-    for (const todo of todos) {
-      const bucket = groups[todo.status];
+    for (const item of items) {
+      const bucket = groups[item.status];
       if (bucket) {
-        bucket.push(todo);
+        bucket.push(item);
       } else {
-        groups.todo!.push(todo);
+        groups.todo!.push(item);
       }
     }
 
@@ -105,19 +103,19 @@ export function TodayView({ initialDate }: TodayViewProps) {
     }
 
     return groups;
-  }, [todos]);
+  }, [items]);
 
   // Summary stats
   const totalEstimateMinutes = useMemo(
-    () => todos.reduce((sum, t) => sum + (t.estimateMinutes ?? 0), 0),
-    [todos],
+    () => items.reduce((sum, t) => sum + (t.estimateMinutes ?? 0), 0),
+    [items],
   );
 
-  const totalTracked = useMemo(() => totalTrackedSeconds(todos), [todos]);
+  const totalTracked = useMemo(() => totalTrackedSeconds(items), [items]);
 
   const completedCount = useMemo(
-    () => todos.filter((t) => t.status === "done").length,
-    [todos],
+    () => items.filter((t) => t.status === "done").length,
+    [items],
   );
 
   // Navigation
@@ -139,10 +137,10 @@ export function TodayView({ initialDate }: TodayViewProps) {
 
   // Execute a move (shared between normal drag-end and confirmed future-cycle move)
   const executeMove = useCallback(
-    async (todoId: string, newStatus: TodoStatus, position: number) => {
-      setTodos((prev) =>
+    async (itemId: string, newStatus: CycleItemStatus, position: number) => {
+      setItems((prev) =>
         prev.map((t) => {
-          if (t.id !== todoId) {
+          if (t.id !== itemId) {
             if (
               newStatus === "in_progress" &&
               t.status === "in_progress"
@@ -156,12 +154,12 @@ export function TodayView({ initialDate }: TodayViewProps) {
       );
 
       try {
-        await db.todos.move(todoId, { status: newStatus, position });
+        await db.cycleItems.move(itemId, { status: newStatus, position });
       } finally {
         refresh();
       }
     },
-    [setTodos, refresh],
+    [setItems, refresh],
   );
 
   // Drag and drop
@@ -177,37 +175,37 @@ export function TodayView({ initialDate }: TodayViewProps) {
         return;
       }
 
-      const todoId = draggableId;
-      const todo = todos.find((t) => t.id === todoId);
-      if (!todo) return;
+      const itemId = draggableId;
+      const item = items.find((t) => t.id === itemId);
+      if (!item) return;
 
-      const newStatus = destination.droppableId as TodoStatus;
+      const newStatus = destination.droppableId as CycleItemStatus;
       const destIndex = destination.index;
 
-      const destItems = (columnTodos[newStatus] ?? []).filter(
-        (t) => t.id !== todoId,
+      const destItems = (columnItems[newStatus] ?? []).filter(
+        (t) => t.id !== itemId,
       );
 
       const position = calcPosition(destItems, destIndex);
 
       // Warn if trying to start work on a future cycle
       if (newStatus === "in_progress" && isFutureCycle) {
-        pendingDrop.current = { todoId, status: newStatus, position };
+        pendingDrop.current = { itemId, status: newStatus, position };
         setFutureCycleWarning(true);
         return;
       }
 
-      await executeMove(todoId, newStatus, position);
+      await executeMove(itemId, newStatus, position);
     },
-    [todos, columnTodos, isFutureCycle, executeMove],
+    [items, columnItems, isFutureCycle, executeMove],
   );
 
   const confirmFutureCycleMove = useCallback(async () => {
     if (pendingDrop.current) {
-      const { todoId, status, position } = pendingDrop.current;
+      const { itemId, status, position } = pendingDrop.current;
       pendingDrop.current = null;
       setFutureCycleWarning(false);
-      await executeMove(todoId, status, position);
+      await executeMove(itemId, status, position);
     }
   }, [executeMove]);
 
@@ -251,7 +249,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
 
         <div className="flex items-center gap-4 text-[11px] text-muted-foreground">
           <span>
-            {completedCount}/{todos.length} done
+            {completedCount}/{items.length} done
           </span>
           <span>
             {formatDuration(totalEstimateMinutes * 60)} est &middot;{" "}
@@ -264,7 +262,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
       <DragDropContext onDragEnd={handleDragEnd}>
         <div className="flex min-h-0 flex-1">
           {STATUS_COLUMNS.map((col) => {
-            const items = columnTodos[col.id] ?? [];
+            const colItems = columnItems[col.id] ?? [];
             return (
               <div
                 key={col.id}
@@ -276,7 +274,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
                     <StatusBadge status={col.id} size={12} />
                     <h3 className="text-[13px] font-medium">{col.label}</h3>
                     <span className="text-[11px] text-muted-foreground">
-                      {items.length}
+                      {colItems.length}
                     </span>
                   </div>
                 </div>
@@ -293,10 +291,10 @@ export function TodayView({ initialDate }: TodayViewProps) {
                       )}
                     >
                       <div className="flex flex-col">
-                        {items.map((todo, index) => (
+                        {colItems.map((item, index) => (
                           <Draggable
-                            key={todo.id}
-                            draggableId={todo.id}
+                            key={item.id}
+                            draggableId={item.id}
                             index={index}
                           >
                             {(dragProvided, dragSnapshot) => (
@@ -309,8 +307,13 @@ export function TodayView({ initialDate }: TodayViewProps) {
                                 )}
                               >
                                 <TodoCard
-                                  todo={todo}
-                                  onClick={() => onTodoClick(todo.id)}
+                                  title={item.task.title}
+                                  status={item.status}
+                                  estimateMinutes={item.estimateMinutes}
+                                  labels={item.task.labels}
+                                  timeEntries={item.timeEntries}
+                                  createdAt={item.task.createdAt}
+                                  onClick={() => onTodoClick(item.task.id)}
                                 />
                               </div>
                             )}
