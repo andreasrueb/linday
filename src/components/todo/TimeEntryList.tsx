@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { format, parseISO } from "date-fns";
-import { ChevronDown, ChevronRight, Pencil, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { formatDuration } from "@/lib/format";
 import { useTimer } from "@/hooks/useTimer";
 import { db } from "@/lib/db";
@@ -16,6 +18,14 @@ interface TimeEntryListProps {
 
 function formatTime(iso: string): string {
   return format(parseISO(iso), "HH:mm");
+}
+
+/** Build a UTC ISO string from a date string (YYYY-MM-DD) and local HH:mm. */
+function localTimeToISO(dateStr: string, hhmm: string): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  const d = new Date(dateStr);
+  d.setHours(h, m, 0, 0);
+  return d.toISOString();
 }
 
 function entryDuration(entry: TimeEntry): number {
@@ -43,9 +53,9 @@ export function TimeEntryList({ todoId, timeEntries, onUpdate }: TimeEntryListPr
   };
 
   const saveEdit = async (entry: TimeEntry) => {
-    const baseDate = entry.startedAt.split("T")[0];
-    const startedAt = `${baseDate}T${editStart}:00.000Z`;
-    const endedAt = editEnd ? `${baseDate}T${editEnd}:00.000Z` : null;
+    const baseDate = format(parseISO(entry.startedAt), "yyyy-MM-dd");
+    const startedAt = localTimeToISO(baseDate, editStart);
+    const endedAt = editEnd ? localTimeToISO(baseDate, editEnd) : null;
     const durationSeconds = endedAt
       ? Math.round((new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 1000)
       : null;
@@ -59,11 +69,16 @@ export function TimeEntryList({ todoId, timeEntries, onUpdate }: TimeEntryListPr
     onUpdate();
   };
 
+  const deleteEntry = async (entryId: string) => {
+    await db.timeEntries.delete(todoId, entryId);
+    onUpdate();
+  };
+
   const addEntry = async () => {
     if (!addStart || !addEnd) return;
-    const today = new Date().toISOString().split("T")[0];
-    const startedAt = `${today}T${addStart}:00.000Z`;
-    const endedAt = `${today}T${addEnd}:00.000Z`;
+    const today = format(new Date(), "yyyy-MM-dd");
+    const startedAt = localTimeToISO(today, addStart);
+    const endedAt = localTimeToISO(today, addEnd);
     const durationSeconds = Math.round(
       (new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 1000,
     );
@@ -137,14 +152,45 @@ export function TimeEntryList({ todoId, timeEntries, onUpdate }: TimeEntryListPr
                     {entry.endedAt ? formatTime(entry.endedAt) : "Running"}
                   </span>
                   <span className="font-medium">{formatDuration(entryDuration(entry))}</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="ml-auto h-5 w-5 p-0"
-                    onClick={() => startEditing(entry)}
-                  >
-                    <Pencil className="h-3 w-3" />
-                  </Button>
+                  <div className="ml-auto flex items-center gap-0.5">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-5 w-5 p-0"
+                      onClick={() => startEditing(entry)}
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </Button>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-5 w-5 p-0 text-muted-foreground hover:text-destructive"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-auto p-3" side="top" align="end">
+                        <p className="text-xs mb-2">Delete this time entry?</p>
+                        <div className="flex justify-end gap-1.5">
+                          <PopoverPrimitive.Close asChild>
+                            <Button variant="ghost" size="sm" className="h-6 px-2 text-xs">
+                              Cancel
+                            </Button>
+                          </PopoverPrimitive.Close>
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            className="h-6 px-2 text-xs"
+                            onClick={() => deleteEntry(entry.id)}
+                          >
+                            Delete
+                          </Button>
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  </div>
                 </>
               )}
             </div>

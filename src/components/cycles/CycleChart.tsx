@@ -116,6 +116,91 @@ function computeAverageCurve(entries: CycleTimeEntry[]): Point[] {
   return samplePoints;
 }
 
+/**
+ * Compute the "earned value" curve. For each completed todo with an estimate,
+ * credit the full estimate at the moment the todo's last time entry ended.
+ * This creates a staircase that jumps by the estimate amount when a task finishes.
+ * If a task is finished faster than estimated, the line will be above the real
+ * working time line, showing the user is ahead of schedule.
+ */
+function computeEarnedValueCurve(
+  entries: CycleTimeEntry[],
+  isTodayCycle: boolean,
+  nowHour: number,
+): Point[] {
+  if (entries.length === 0) return [];
+
+  // Group entries by todoId to find the completion time for each todo
+  const byTodo = new Map<
+    string,
+    { entries: CycleTimeEntry[]; status: string; estimateMinutes: number | null }
+  >();
+  for (const entry of entries) {
+    const existing = byTodo.get(entry.todoId);
+    if (existing) {
+      existing.entries.push(entry);
+    } else {
+      byTodo.set(entry.todoId, {
+        entries: [entry],
+        status: entry.todoStatus,
+        estimateMinutes: entry.estimateMinutes,
+      });
+    }
+  }
+
+  // Build events: each completed todo with an estimate produces a "credit" event
+  // at the time its last time entry ended
+  const events: { hour: number; earnedMinutes: number }[] = [];
+
+  for (const [, todo] of byTodo) {
+    if (todo.estimateMinutes == null || todo.estimateMinutes <= 0) continue;
+    if (todo.status !== "done") continue;
+
+    // Find the last ended time entry for this todo
+    const endedEntries = todo.entries
+      .filter((e) => e.endedAt != null)
+      .sort(
+        (a, b) =>
+          new Date(b.endedAt!).getTime() - new Date(a.endedAt!).getTime(),
+      );
+
+    if (endedEntries.length === 0) continue;
+
+    const completionHour = toFractionalHour(endedEntries[0].endedAt!);
+    events.push({ hour: completionHour, earnedMinutes: todo.estimateMinutes });
+  }
+
+  if (events.length === 0) return [];
+
+  // Sort events by time
+  events.sort((a, b) => a.hour - b.hour);
+
+  // Build the staircase curve
+  const points: Point[] = [];
+  let cumulative = 0;
+
+  // Start at the first event time with 0
+  points.push({ x: events[0].hour, y: 0 });
+
+  for (const event of events) {
+    // Flat line to the event time
+    points.push({ x: event.hour, y: cumulative });
+    // Jump up by the earned amount
+    cumulative += event.earnedMinutes;
+    points.push({ x: event.hour, y: cumulative });
+  }
+
+  // Extend to current time if today
+  if (isTodayCycle && points.length > 0) {
+    const last = points[points.length - 1];
+    if (last.x < nowHour) {
+      points.push({ x: nowHour, y: cumulative });
+    }
+  }
+
+  return points;
+}
+
 function interpolateCurve(curve: Point[], xVal: number): number {
   if (curve.length === 0) return 0;
   if (xVal <= curve[0].x) return curve[0].y;
@@ -143,6 +228,7 @@ function CycleChartInner({
   height,
   cycleId,
   todayCurve,
+  earnedCurve,
   avgCurve,
   minHour,
   maxHour,
@@ -154,6 +240,7 @@ function CycleChartInner({
   height: number;
   cycleId: string;
   todayCurve: Point[];
+  earnedCurve: Point[];
   avgCurve: Point[];
   minHour: number;
   maxHour: number;
@@ -280,6 +367,29 @@ function CycleChartInner({
           />
         )}
 
+        {/* Earned value line (estimate credit on task completion) */}
+        {earnedCurve.length > 1 && (
+          <LinePath
+            data={earnedCurve}
+            x={(d) => xScale(d.x)}
+            y={(d) => yScale(d.y)}
+            stroke="#F59E0B"
+            strokeWidth={2}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        )}
+
+        {/* Dot at end of earned value line */}
+        {earnedCurve.length > 0 && (
+          <circle
+            cx={xScale(earnedCurve[earnedCurve.length - 1].x)}
+            cy={yScale(earnedCurve[earnedCurve.length - 1].y)}
+            r={3.5}
+            fill="#F59E0B"
+          />
+        )}
+
         {/* Today's cumulative line */}
         {todayCurve.length > 1 && (
           <LinePath
@@ -371,8 +481,9 @@ export function CycleChart({ cycleId }: CycleChartProps) {
   const now = new Date();
   const nowHour = now.getHours() + now.getMinutes() / 60;
 
-  const { todayCurve, avgCurve, minHour, maxHour, maxMinutes } = useMemo(() => {
+  const { todayCurve, earnedCurve, avgCurve, minHour, maxHour, maxMinutes } = useMemo(() => {
     const todayCurve = computeCumulativeCurve(entries, isTodayCycle, nowHour);
+    const earnedCurve = computeEarnedValueCurve(entries, isTodayCycle, nowHour);
     const avgCurve = computeAverageCurve(recentEntries);
 
     const min = DAY_START;
@@ -382,10 +493,11 @@ export function CycleChart({ cycleId }: CycleChartProps) {
     const OVERTIME_HEADROOM = 10 * 60;
     let maxMin = OVERTIME_HEADROOM;
     for (const p of todayCurve) maxMin = Math.max(maxMin, p.y);
+    for (const p of earnedCurve) maxMin = Math.max(maxMin, p.y);
     for (const p of avgCurve) maxMin = Math.max(maxMin, p.y);
     maxMin = Math.ceil(maxMin / 60) * 60;
 
-    return { todayCurve, avgCurve, minHour: min, maxHour: max, maxMinutes: maxMin };
+    return { todayCurve, earnedCurve, avgCurve, minHour: min, maxHour: max, maxMinutes: maxMin };
   }, [entries, recentEntries, isTodayCycle, nowHour]);
 
   if (loadingCurrent || loadingRecent) {
@@ -412,6 +524,7 @@ export function CycleChart({ cycleId }: CycleChartProps) {
           height={208}
           cycleId={cycleId}
           todayCurve={todayCurve}
+          earnedCurve={earnedCurve}
           avgCurve={avgCurve}
           minHour={minHour}
           maxHour={maxHour}

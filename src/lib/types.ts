@@ -50,6 +50,7 @@ export interface CycleTimeEntry {
   todoId: string;
   todoTitle: string;
   todoStatus: TodoStatus;
+  estimateMinutes: number | null;
   startedAt: string;
   endedAt: string | null;
   durationSeconds: number | null;

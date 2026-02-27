@@ -74,6 +74,7 @@ interface CycleTimeEntryRow {
   todo_id: string;
   todo_title: string;
   todo_status: TodoStatus;
+  estimate_minutes: number | null;
   started_at: string;
   ended_at: string | null;
   duration_seconds: number | null;
@@ -634,6 +635,17 @@ const timeEntries = {
       values,
     );
   },
+
+  /**
+   * Delete a time entry.
+   */
+  async delete(todoId: string, id: string): Promise<void> {
+    const d = await getDb();
+    await d.execute(
+      "DELETE FROM time_entries WHERE todo_id = $1 AND id = $2",
+      [todoId, id],
+    );
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -710,6 +722,7 @@ const stats = {
         te.todo_id,
         t.title AS todo_title,
         t.status AS todo_status,
+        t.estimate_minutes,
         te.started_at,
         te.ended_at,
         te.duration_seconds
@@ -725,6 +738,7 @@ const stats = {
       todoId: row.todo_id,
       todoTitle: row.todo_title,
       todoStatus: row.todo_status,
+      estimateMinutes: row.estimate_minutes,
       startedAt: row.started_at,
       endedAt: row.ended_at,
       durationSeconds: row.duration_seconds,
@@ -747,6 +761,7 @@ const stats = {
         te.todo_id,
         t.title AS todo_title,
         t.status AS todo_status,
+        t.estimate_minutes,
         te.started_at,
         te.ended_at,
         te.duration_seconds
@@ -758,12 +773,12 @@ const stats = {
           SELECT DISTINCT t2.cycle_id
           FROM todos t2
           JOIN time_entries te2 ON te2.todo_id = t2.id
-          WHERE t2.cycle_id IS NOT NULL AND t2.cycle_id != $1
+          WHERE t2.cycle_id IS NOT NULL AND t2.cycle_id != $2
           ORDER BY t2.cycle_id DESC
-          LIMIT $2
+          LIMIT $3
         )
       ORDER BY te.started_at ASC`,
-      [excludeCycleId, limit],
+      [excludeCycleId, excludeCycleId, limit],
     );
 
     return rows.map((row) => ({
@@ -771,6 +786,7 @@ const stats = {
       todoId: row.todo_id,
       todoTitle: row.todo_title,
       todoStatus: row.todo_status,
+      estimateMinutes: row.estimate_minutes,
       startedAt: row.started_at,
       endedAt: row.ended_at,
       durationSeconds: row.duration_seconds,
