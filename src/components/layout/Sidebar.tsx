@@ -43,8 +43,8 @@ export function Sidebar() {
         <button
           className="flex items-center gap-2 rounded px-2 py-1 text-[13px] text-sidebar-foreground/60 hover:bg-sidebar-accent/60"
         >
-          <Inbox className="size-[14px]" />
-          Inbox
+           <Inbox className="size-[14px]" />
+          Backlog
         </button>
       </div>
 
@@ -56,7 +56,7 @@ export function Sidebar() {
         <nav className="flex flex-col gap-px">
           <SidebarLink
             icon={LayoutGrid}
-            label="Issues"
+            label="Planning"
             to="/planning"
             active={pathname === "/planning"}
           />
