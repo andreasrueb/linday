@@ -11,7 +11,7 @@ import { db } from "@/lib/db";
 import type { TimeEntry } from "@/lib/types";
 
 interface TimeEntryListProps {
-  todoId: string;
+  cycleItemId: string;
   timeEntries: TimeEntry[];
   onUpdate: () => void;
 }
@@ -36,7 +36,7 @@ function entryDuration(entry: TimeEntry): number {
   return 0;
 }
 
-export function TimeEntryList({ todoId, timeEntries, onUpdate }: TimeEntryListProps) {
+export function TimeEntryList({ cycleItemId, timeEntries, onUpdate }: TimeEntryListProps) {
   const elapsed = useTimer(timeEntries);
   const [expanded, setExpanded] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -60,7 +60,7 @@ export function TimeEntryList({ todoId, timeEntries, onUpdate }: TimeEntryListPr
       ? Math.round((new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 1000)
       : null;
 
-    await db.timeEntries.update(todoId, entry.id, {
+    await db.timeEntries.update(cycleItemId, entry.id, {
       startedAt,
       endedAt,
       durationSeconds,
@@ -70,7 +70,7 @@ export function TimeEntryList({ todoId, timeEntries, onUpdate }: TimeEntryListPr
   };
 
   const deleteEntry = async (entryId: string) => {
-    await db.timeEntries.delete(todoId, entryId);
+    await db.timeEntries.delete(cycleItemId, entryId);
     onUpdate();
   };
 
@@ -83,7 +83,7 @@ export function TimeEntryList({ todoId, timeEntries, onUpdate }: TimeEntryListPr
       (new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 1000,
     );
 
-    await db.timeEntries.create(todoId, { startedAt, endedAt, durationSeconds });
+    await db.timeEntries.create(cycleItemId, { startedAt, endedAt, durationSeconds });
     setAdding(false);
     setAddStart("");
     setAddEnd("");

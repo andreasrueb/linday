@@ -6,21 +6,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { StatusBadge } from "./StatusBadge";
-import type { TodoStatus } from "@/lib/types";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-
-const STATUS_OPTIONS: { value: TodoStatus; label: string }[] = [
-  { value: "backlog", label: "Backlog" },
-  { value: "todo", label: "Todo" },
-  { value: "in_progress", label: "In Progress" },
-  { value: "done", label: "Done" },
-];
 
 const ESTIMATE_OPTIONS: { label: string; value: number | null }[] = [
   { label: "None", value: null },
@@ -38,7 +29,6 @@ interface CreateTodoDialogProps {
   onSubmit: (data: {
     title: string;
     description?: string;
-    status?: TodoStatus;
     estimateMinutes?: number;
   }) => void;
 }
@@ -50,13 +40,11 @@ export function CreateTodoDialog({
 }: CreateTodoDialogProps) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [status, setStatus] = useState<TodoStatus>("todo");
   const [estimate, setEstimate] = useState<number | null>(null);
 
   const reset = useCallback(() => {
     setTitle("");
     setDescription("");
-    setStatus("todo");
     setEstimate(null);
   }, []);
 
@@ -66,12 +54,11 @@ export function CreateTodoDialog({
     onSubmit({
       title: trimmed,
       description: description.trim() || undefined,
-      status,
       estimateMinutes: estimate ?? undefined,
     });
     reset();
     onOpenChange(false);
-  }, [title, description, status, estimate, onSubmit, onOpenChange, reset]);
+  }, [title, description, estimate, onSubmit, onOpenChange, reset]);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -83,7 +70,6 @@ export function CreateTodoDialog({
     [handleSubmit],
   );
 
-  const currentStatus = STATUS_OPTIONS.find((o) => o.value === status)!;
   const currentEstimate = ESTIMATE_OPTIONS.find((o) => o.value === estimate);
 
   return (
@@ -122,28 +108,6 @@ export function CreateTodoDialog({
         {/* Bottom toolbar */}
         <div className="flex items-center justify-between border-t bg-muted/30 px-4 py-2.5">
           <div className="flex items-center gap-1">
-            {/* Status picker */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-[12px] font-medium text-foreground hover:bg-accent/50">
-                  <StatusBadge status={currentStatus.value} size={12} />
-                  {currentStatus.label}
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                {STATUS_OPTIONS.map((option) => (
-                  <DropdownMenuItem
-                    key={option.value}
-                    onClick={() => setStatus(option.value)}
-                    className="gap-2"
-                  >
-                    <StatusBadge status={option.value} size={12} />
-                    {option.label}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-
             {/* Estimate picker */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

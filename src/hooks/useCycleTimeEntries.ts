@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import type { CycleTimeEntry } from "@/lib/types";
 
 /**
- * Lazily fetch time entries for a cycle (enriched with todo title/status).
+ * Lazily fetch time entries for a cycle (enriched with task title/status).
  * Does nothing when cycleId is null — used to defer loading until a CycleRow
  * is expanded.
  */

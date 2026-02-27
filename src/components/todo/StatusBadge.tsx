@@ -1,8 +1,8 @@
 import { cn } from "@/lib/utils";
-import type { TodoStatus } from "@/lib/types";
+import type { CycleItemStatus, TaskStatus } from "@/lib/types";
 
 interface StatusBadgeProps {
-  status: TodoStatus;
+  status: CycleItemStatus | TaskStatus;
   className?: string;
   size?: number;
 }
@@ -10,6 +10,7 @@ interface StatusBadgeProps {
 /**
  * Linear-style status icons.
  * - Backlog: dashed circle
+ * - Planned: dotted circle (slightly different from backlog)
  * - Todo: empty circle
  * - In Progress: half-filled circle (amber)
  * - Done: filled circle with checkmark (green)
@@ -35,6 +36,17 @@ export function StatusBadge({ status, className, size = 14 }: StatusBadgeProps) 
             stroke="#9CA3AF"
             strokeWidth="1.5"
             strokeDasharray="3 2"
+          />
+        )}
+
+        {status === "planned" && (
+          <circle
+            cx="7"
+            cy="7"
+            r="5.5"
+            stroke="#60A5FA"
+            strokeWidth="1.5"
+            strokeDasharray="2 2"
           />
         )}
 

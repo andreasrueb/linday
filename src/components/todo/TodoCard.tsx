@@ -2,24 +2,41 @@ import { Timer, Triangle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatDuration, formatEstimate } from "@/lib/format";
 import { useTimer } from "@/hooks/useTimer";
-import type { Todo } from "@/lib/types";
+import type { CycleItemStatus, TaskStatus, Label, TimeEntry } from "@/lib/types";
 import { StatusBadge } from "./StatusBadge";
 import { LabelBadge } from "./LabelBadge";
 import { format, parseISO } from "date-fns";
 
 interface TodoCardProps {
-  todo: Todo;
+  title: string;
+  status: CycleItemStatus | TaskStatus;
+  estimateMinutes: number | null;
+  labels: Label[];
+  timeEntries: TimeEntry[];
+  createdAt: string;
   onClick?: () => void;
   className?: string;
+  /** Optional badge text like "Day 2" for continuations */
+  badge?: string;
 }
 
-export function TodoCard({ todo, onClick, className }: TodoCardProps) {
-  const elapsed = useTimer(todo.timeEntries);
-  const isActive = todo.status === "in_progress";
-  const hasLabels = todo.todoLabels.length > 0;
-  const hasEstimate = todo.estimateMinutes !== null;
+export function TodoCard({
+  title,
+  status,
+  estimateMinutes,
+  labels,
+  timeEntries,
+  createdAt,
+  onClick,
+  className,
+  badge,
+}: TodoCardProps) {
+  const elapsed = useTimer(timeEntries);
+  const isActive = status === "in_progress";
+  const hasLabels = labels.length > 0;
+  const hasEstimate = estimateMinutes !== null;
   const hasTime = elapsed > 0;
-  const hasMeta = hasEstimate || hasLabels || hasTime;
+  const hasMeta = hasEstimate || hasLabels || hasTime || !!badge;
 
   return (
     <div
@@ -31,19 +48,24 @@ export function TodoCard({ todo, onClick, className }: TodoCardProps) {
     >
       {/* Title row: status icon + title */}
       <div className="flex items-start gap-2">
-        <StatusBadge status={todo.status} className="mt-0.5" />
+        <StatusBadge status={status} className="mt-0.5" />
         <span className="min-w-0 flex-1 text-[13px] font-medium leading-snug text-foreground">
-          {todo.title}
+          {title}
         </span>
       </div>
 
       {/* Metadata row */}
       {hasMeta && (
         <div className="mt-2 flex items-center gap-2 pl-[22px]">
+          {badge && (
+            <span className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+              {badge}
+            </span>
+          )}
           {hasEstimate && (
             <span className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground">
               <Triangle className="h-3 w-3" />
-              {formatEstimate(todo.estimateMinutes)}
+              {formatEstimate(estimateMinutes)}
             </span>
           )}
           {hasTime && (
@@ -58,7 +80,7 @@ export function TodoCard({ todo, onClick, className }: TodoCardProps) {
             </span>
           )}
           {hasLabels &&
-            todo.todoLabels.map(({ label }) => (
+            labels.map((label) => (
               <LabelBadge key={label.id} label={label} />
             ))}
         </div>
@@ -66,7 +88,7 @@ export function TodoCard({ todo, onClick, className }: TodoCardProps) {
 
       {/* Created date */}
       <div className="mt-1.5 pl-[22px] text-[11px] text-muted-foreground/60">
-        Created {format(parseISO(todo.createdAt), "MMM d")}
+        Created {format(parseISO(createdAt), "MMM d")}
       </div>
     </div>
   );

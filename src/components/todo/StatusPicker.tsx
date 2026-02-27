@@ -1,4 +1,4 @@
-import type { TodoStatus } from "@/lib/types";
+import type { CycleItemStatus, TaskStatus } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -8,20 +8,45 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { StatusBadge } from "./StatusBadge";
 
-const STATUS_OPTIONS: { value: TodoStatus; label: string }[] = [
+type AnyStatus = CycleItemStatus | TaskStatus;
+
+const CYCLE_ITEM_OPTIONS: { value: CycleItemStatus; label: string }[] = [
+  { value: "todo", label: "Todo" },
+  { value: "in_progress", label: "In Progress" },
+  { value: "done", label: "Done" },
+];
+
+const TASK_OPTIONS: { value: TaskStatus; label: string }[] = [
   { value: "backlog", label: "Backlog" },
+  { value: "planned", label: "Planned" },
+  { value: "in_progress", label: "In Progress" },
+  { value: "done", label: "Done" },
+];
+
+const ALL_OPTIONS: { value: AnyStatus; label: string }[] = [
+  { value: "backlog", label: "Backlog" },
+  { value: "planned", label: "Planned" },
   { value: "todo", label: "Todo" },
   { value: "in_progress", label: "In Progress" },
   { value: "done", label: "Done" },
 ];
 
 interface StatusPickerProps {
-  status: TodoStatus;
-  onChange: (status: TodoStatus) => void;
+  status: AnyStatus;
+  onChange: (status: AnyStatus) => void;
+  /** Which set of options to show. Defaults to showing all. */
+  variant?: "cycle_item" | "task" | "all";
 }
 
-export function StatusPicker({ status, onChange }: StatusPickerProps) {
-  const current = STATUS_OPTIONS.find((o) => o.value === status)!;
+export function StatusPicker({ status, onChange, variant = "all" }: StatusPickerProps) {
+  const options =
+    variant === "cycle_item"
+      ? CYCLE_ITEM_OPTIONS
+      : variant === "task"
+        ? TASK_OPTIONS
+        : ALL_OPTIONS;
+
+  const current = options.find((o) => o.value === status) ?? ALL_OPTIONS.find((o) => o.value === status)!;
 
   return (
     <DropdownMenu>
@@ -32,7 +57,7 @@ export function StatusPicker({ status, onChange }: StatusPickerProps) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        {STATUS_OPTIONS.map((option) => (
+        {options.map((option) => (
           <DropdownMenuItem
             key={option.value}
             onClick={() => onChange(option.value)}

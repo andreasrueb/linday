@@ -13,7 +13,7 @@ import { useLabels } from "@/hooks/useLabels";
 import { useCycleStats } from "@/hooks/useCycleStats";
 import { formatCycleDate } from "@/lib/format";
 import { db } from "@/lib/db";
-import type { Todo } from "@/lib/types";
+import type { Task } from "@/lib/types";
 
 const ESTIMATE_OPTIONS: { label: string; value: number | null }[] = [
   { label: "None", value: null },
@@ -26,20 +26,20 @@ const ESTIMATE_OPTIONS: { label: string; value: number | null }[] = [
 ];
 
 interface BacklogContextMenuProps {
-  todo: Todo;
+  task: Task;
   children: ReactNode;
   onUpdate: () => void;
 }
 
 export function BacklogContextMenu({
-  todo,
+  task,
   children,
   onUpdate,
 }: BacklogContextMenuProps) {
   const { labels: allLabels } = useLabels();
   const { stats } = useCycleStats();
 
-  const assignedLabelIds = new Set(todo.todoLabels.map((tl) => tl.label.id));
+  const assignedLabelIds = new Set(task.labels.map((l) => l.id));
 
   const availableCycles = stats
     .map((s) => s.cycleId)
@@ -47,37 +47,32 @@ export function BacklogContextMenu({
 
   const toggleLabel = async (labelId: string) => {
     if (assignedLabelIds.has(labelId)) {
-      await db.todos.removeLabel(todo.id, labelId);
+      await db.tasks.removeLabel(task.id, labelId);
     } else {
-      await db.todos.addLabel(todo.id, labelId);
+      await db.tasks.addLabel(task.id, labelId);
     }
     onUpdate();
   };
 
   const removeAllLabels = async () => {
     for (const id of assignedLabelIds) {
-      await db.todos.removeLabel(todo.id, id);
+      await db.tasks.removeLabel(task.id, id);
     }
     onUpdate();
   };
 
   const setEstimate = async (minutes: number | null) => {
-    await db.todos.update(todo.id, { estimateMinutes: minutes });
+    await db.tasks.update(task.id, { estimateMinutes: minutes });
     onUpdate();
   };
 
   const assignCycle = async (cycleId: string) => {
-    await db.todos.update(todo.id, { cycleId });
+    await db.cycleItems.assign(task.id, cycleId);
     onUpdate();
   };
 
-  const removeCycle = async () => {
-    await db.todos.update(todo.id, { cycleId: null });
-    onUpdate();
-  };
-
-  const deleteTodo = async () => {
-    await db.todos.delete(todo.id);
+  const deleteTask = async () => {
+    await db.tasks.delete(task.id);
     onUpdate();
   };
 
@@ -125,7 +120,7 @@ export function BacklogContextMenu({
                 onClick={() => setEstimate(opt.value)}
               >
                 {opt.label}
-                {opt.value === todo.estimateMinutes && " *"}
+                {opt.value === task.estimateMinutes && " *"}
               </ContextMenuItem>
             ))}
           </ContextMenuSubContent>
@@ -141,7 +136,6 @@ export function BacklogContextMenu({
                 onClick={() => assignCycle(cycleId)}
               >
                 {formatCycleDate(cycleId)}
-                {cycleId === todo.cycleId && " *"}
               </ContextMenuItem>
             ))}
             {availableCycles.length === 0 && (
@@ -150,18 +144,11 @@ export function BacklogContextMenu({
           </ContextMenuSubContent>
         </ContextMenuSub>
 
-        {/* Remove from Cycle */}
-        {todo.cycleId && (
-          <ContextMenuItem onClick={removeCycle}>
-            Remove from Cycle
-          </ContextMenuItem>
-        )}
-
         <ContextMenuSeparator />
 
         {/* Delete */}
         <ContextMenuItem
-          onClick={deleteTodo}
+          onClick={deleteTask}
           className="text-destructive focus:text-destructive"
         >
           Delete

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { db } from "@/lib/db";
-import type { Todo } from "@/lib/types";
+import type { Task } from "@/lib/types";
 
-export function useTodos(params?: { cycleId?: string; backlog?: boolean }) {
-  const [todos, setTodos] = useState<Todo[]>([]);
+export function useTasks(params?: { backlog?: boolean }) {
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
 
   const key = JSON.stringify(params);
@@ -11,8 +11,8 @@ export function useTodos(params?: { cycleId?: string; backlog?: boolean }) {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await db.todos.list(params);
-      setTodos(data);
+      const data = await db.tasks.list(params);
+      setTasks(data);
     } finally {
       setLoading(false);
     }
@@ -22,5 +22,5 @@ export function useTodos(params?: { cycleId?: string; backlog?: boolean }) {
     refresh();
   }, [refresh]);
 
-  return { todos, loading, refresh, setTodos };
+  return { tasks, loading, refresh, setTasks };
 }

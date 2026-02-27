@@ -14,23 +14,23 @@ const PRESET_COLORS = [
 ];
 
 interface LabelPickerProps {
-  todoId: string;
-  currentLabels: { label: Label }[];
+  taskId: string;
+  currentLabels: Label[];
   onUpdate: () => void;
 }
 
-export function LabelPicker({ todoId, currentLabels, onUpdate }: LabelPickerProps) {
+export function LabelPicker({ taskId, currentLabels, onUpdate }: LabelPickerProps) {
   const { labels: allLabels, refresh: refreshLabels } = useLabels();
   const [newLabelName, setNewLabelName] = useState("");
   const [newLabelColor, setNewLabelColor] = useState(PRESET_COLORS[5]!);
 
-  const assignedIds = new Set(currentLabels.map((tl) => tl.label.id));
+  const assignedIds = new Set(currentLabels.map((l) => l.id));
 
   const toggleLabel = async (labelId: string) => {
     if (assignedIds.has(labelId)) {
-      await db.todos.removeLabel(todoId, labelId);
+      await db.tasks.removeLabel(taskId, labelId);
     } else {
-      await db.todos.addLabel(todoId, labelId);
+      await db.tasks.addLabel(taskId, labelId);
     }
     onUpdate();
   };
@@ -39,7 +39,7 @@ export function LabelPicker({ todoId, currentLabels, onUpdate }: LabelPickerProp
     const name = newLabelName.trim();
     if (!name) return;
     const label = await db.labels.create({ name, color: newLabelColor });
-    await db.todos.addLabel(todoId, label.id);
+    await db.tasks.addLabel(taskId, label.id);
     setNewLabelName("");
     refreshLabels();
     onUpdate();
