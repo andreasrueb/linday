@@ -117,11 +117,13 @@ function computeAverageCurve(entries: CycleTimeEntry[]): Point[] {
 }
 
 /**
- * Compute the "earned value" curve. For each completed todo with an estimate,
- * credit the full estimate at the moment the todo's last time entry ended.
- * This creates a staircase that jumps by the estimate amount when a task finishes.
- * If a task is finished faster than estimated, the line will be above the real
- * working time line, showing the user is ahead of schedule.
+ * Compute the "earned value" curve. Follows the real working time (violet) line
+ * exactly while a task is being worked on. When a completed task's last time
+ * entry ends, the orange line's baseline shifts so the *next* segment starts
+ * from the task's estimate rather than actual time spent.
+ *
+ * Fast work (1h actual on a 2h estimate) → the line jumps UP at completion (stairs).
+ * Slow work (2h actual on a 1h estimate) → the line drops DOWN at completion (sawteeth).
  */
 function computeEarnedValueCurve(
   entries: CycleTimeEntry[],
@@ -130,71 +132,106 @@ function computeEarnedValueCurve(
 ): Point[] {
   if (entries.length === 0) return [];
 
-  // Group entries by todoId to find the completion time for each todo
-  const byTodo = new Map<
+  // Pre-compute per-todo: total actual minutes worked and estimate
+  const todoActual = new Map<string, number>(); // todoId → total actual minutes
+  const todoMeta = new Map<
     string,
-    { entries: CycleTimeEntry[]; status: string; estimateMinutes: number | null }
+    { status: string; estimateMinutes: number | null; lastEndHour: number }
   >();
+
   for (const entry of entries) {
-    const existing = byTodo.get(entry.todoId);
+    const start = toFractionalHour(entry.startedAt);
+    const end = entry.endedAt
+      ? toFractionalHour(entry.endedAt)
+      : isTodayCycle
+        ? nowHour
+        : start;
+    const dur = Math.max(0, (end - start) * 60);
+
+    todoActual.set(entry.todoId, (todoActual.get(entry.todoId) ?? 0) + dur);
+
+    const existing = todoMeta.get(entry.todoId);
     if (existing) {
-      existing.entries.push(entry);
+      if (entry.endedAt) {
+        existing.lastEndHour = Math.max(existing.lastEndHour, end);
+      }
     } else {
-      byTodo.set(entry.todoId, {
-        entries: [entry],
+      todoMeta.set(entry.todoId, {
         status: entry.todoStatus,
         estimateMinutes: entry.estimateMinutes,
+        lastEndHour: entry.endedAt ? end : -1,
       });
     }
   }
 
-  // Build events: each completed todo with an estimate produces a "credit" event
-  // at the time its last time entry ended
-  const events: { hour: number; earnedMinutes: number }[] = [];
-
-  for (const [, todo] of byTodo) {
-    if (todo.estimateMinutes == null || todo.estimateMinutes <= 0) continue;
-    if (todo.status !== "done") continue;
-
-    // Find the last ended time entry for this todo
-    const endedEntries = todo.entries
-      .filter((e) => e.endedAt != null)
-      .sort(
-        (a, b) =>
-          new Date(b.endedAt!).getTime() - new Date(a.endedAt!).getTime(),
-      );
-
-    if (endedEntries.length === 0) continue;
-
-    const completionHour = toFractionalHour(endedEntries[0].endedAt!);
-    events.push({ hour: completionHour, earnedMinutes: todo.estimateMinutes });
+  // Build a set of completion events: at what hour does a todo finish, and
+  // what is the offset adjustment (estimate - actual)?
+  // Only for completed todos with estimates.
+  const completionOffsets = new Map<string, { hour: number; delta: number }>();
+  for (const [todoId, meta] of todoMeta) {
+    if (
+      meta.status !== "done" ||
+      meta.estimateMinutes == null ||
+      meta.estimateMinutes <= 0 ||
+      meta.lastEndHour < 0
+    )
+      continue;
+    const actual = todoActual.get(todoId) ?? 0;
+    completionOffsets.set(todoId, {
+      hour: meta.lastEndHour,
+      delta: meta.estimateMinutes - actual,
+    });
   }
 
-  if (events.length === 0) return [];
+  // Process entries chronologically (same order as the violet line).
+  // Track an offset that accumulates whenever a completed todo's last entry ends.
+  const sorted = [...entries].sort(
+    (a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime(),
+  );
 
-  // Sort events by time
-  events.sort((a, b) => a.hour - b.hour);
-
-  // Build the staircase curve
   const points: Point[] = [];
-  let cumulative = 0;
+  let offset = 0; // accumulated (estimate - actual) from finished todos
+  let realCumulative = 0; // same as violet line's cumulative
 
-  // Start at the first event time with 0
-  points.push({ x: events[0].hour, y: 0 });
+  // Track which todos have already had their offset applied
+  const appliedOffsets = new Set<string>();
 
-  for (const event of events) {
-    // Flat line to the event time
-    points.push({ x: event.hour, y: cumulative });
-    // Jump up by the earned amount
-    cumulative += event.earnedMinutes;
-    points.push({ x: event.hour, y: cumulative });
+  for (const entry of sorted) {
+    const start = toFractionalHour(entry.startedAt);
+    const end = entry.endedAt
+      ? toFractionalHour(entry.endedAt)
+      : isTodayCycle
+        ? nowHour
+        : start;
+
+    // Flat segment (idle gap) — orange tracks violet
+    points.push({ x: start, y: realCumulative + offset });
+
+    // Rising segment (working) — orange rises in parallel with violet
+    const durationMinutes = Math.max(0, (end - start) * 60);
+    realCumulative += durationMinutes;
+    points.push({ x: end, y: realCumulative + offset });
+
+    // If this is the last entry for a completed todo, apply the offset
+    const completion = completionOffsets.get(entry.todoId);
+    if (
+      completion &&
+      !appliedOffsets.has(entry.todoId) &&
+      entry.endedAt &&
+      Math.abs(toFractionalHour(entry.endedAt) - completion.hour) < 0.001
+    ) {
+      offset += completion.delta;
+      appliedOffsets.add(entry.todoId);
+      // Add the jump point at the same x
+      points.push({ x: end, y: realCumulative + offset });
+    }
   }
 
-  // Extend to current time if today
+  // Extend to now if today
   if (isTodayCycle && points.length > 0) {
     const last = points[points.length - 1];
     if (last.x < nowHour) {
-      points.push({ x: nowHour, y: cumulative });
+      points.push({ x: nowHour, y: realCumulative + offset });
     }
   }
 
@@ -360,7 +397,7 @@ function CycleChartInner({
             data={avgCurve.filter((p) => p.x >= minHour && p.x <= maxHour)}
             x={(d) => xScale(d.x)}
             y={(d) => yScale(d.y)}
-            stroke="#9CA3AF"
+            stroke="#5E6AD2"
             strokeWidth={1.5}
             strokeDasharray="5 3"
             strokeOpacity={0.5}
