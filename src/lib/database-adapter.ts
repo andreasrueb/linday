@@ -123,16 +123,31 @@ async function createBrowserAdapter(): Promise<DatabaseAdapter> {
   const savedData = await loadFromIndexedDB();
   const db = savedData ? new SQL.Database(savedData) : new SQL.Database();
 
-  // Run migrations (idempotent thanks to IF NOT EXISTS)
-  const migrationSql = (
-    await import("../../migrations/0001_create_tables.sql?raw")
-  ).default;
-  db.exec(migrationSql);
+  // Run migrations. Check if migration 0002 has already been applied by
+  // looking for the 'tasks' table. If it exists, we skip both migrations
+  // (the schema is already up to date). If not, we run migration 0001
+  // (creates old schema) then migration 0002 (migrates to new schema).
+  const checkStmt = db.prepare(
+    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='tasks'",
+  );
+  checkStmt.step();
+  const alreadyMigrated = (checkStmt.get()[0] as number) > 0;
+  checkStmt.free();
 
-  const migration2Sql = (
-    await import("../../migrations/0002_tasks_and_cycle_items.sql?raw")
-  ).default;
-  db.exec(migration2Sql);
+  if (!alreadyMigrated) {
+    // Fresh database: run migration 0001 (creates old schema with todos table),
+    // then migration 0002 (migrates to tasks + cycle_items and drops todos)
+    const migration1Sql = (
+      await import("../../migrations/0001_create_tables.sql?raw")
+    ).default;
+    db.exec(migration1Sql);
+
+    const migration2Sql = (
+      await import("../../migrations/0002_tasks_and_cycle_items.sql?raw")
+    ).default;
+    db.exec(migration2Sql);
+  }
+  // If already migrated, all tables exist with the correct schema — nothing to do.
 
   // Enable foreign keys
   db.run("PRAGMA foreign_keys = ON");

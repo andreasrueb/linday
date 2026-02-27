@@ -1,6 +1,8 @@
 -- ==========================================================
 -- Migration 0002: Split todos into tasks + cycle_items
 -- ==========================================================
+-- NOTE: Idempotency is handled by the database adapter (browser/Tauri).
+-- This migration is only executed if the old 'todos' table exists.
 
 -- 1. Create new tables
 CREATE TABLE IF NOT EXISTS tasks (
