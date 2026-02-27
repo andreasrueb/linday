@@ -1,5 +1,14 @@
 import { format, isToday, parseISO, isFuture } from "date-fns";
+import { useNavigate } from "@tanstack/react-router";
+import { MoreHorizontal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ProgressRing } from "./ProgressRing";
 import { CycleChart } from "./CycleChart";
 import { CycleStatsPanel } from "./CycleStatsPanel";
@@ -22,6 +31,7 @@ export function CycleRow({
   isFirst = false,
   isLast = false,
 }: CycleRowProps) {
+  const navigate = useNavigate();
   const date = parseISO(stat.cycleId);
   const isCurrent = isToday(date);
   const isFutureDay = isFuture(date);
@@ -122,12 +132,32 @@ export function CycleRow({
 
         {/* Expanded: chart + stats panel */}
         {expanded && (
-          <div className="mt-3 flex items-stretch rounded-lg border border-border bg-card">
-            <div className="min-w-0 flex-1 p-4">
-              <CycleChart cycleId={stat.cycleId} />
+          <div className="relative mt-3 rounded-lg border border-border bg-card">
+            {!isCurrent && !isFutureDay && (
+              <div className="absolute right-2 top-2 z-10">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="sm" className="h-6 w-6 p-0">
+                      <MoreHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      onClick={() => navigate({ to: "/today/$date", params: { date: stat.cycleId } })}
+                    >
+                      View Cycle
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            )}
+            <div className="flex items-stretch">
+              <div className="min-w-0 flex-1 p-4">
+                <CycleChart cycleId={stat.cycleId} />
+              </div>
+              <div className="border-l border-border" />
+              <CycleStatsPanel stat={stat} />
             </div>
-            <div className="border-l border-border" />
-            <CycleStatsPanel stat={stat} />
           </div>
         )}
       </div>
