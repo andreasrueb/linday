@@ -1,3 +1,4 @@
+import { isToday, parseISO, isPast } from "date-fns";
 import { ProgressRing } from "./ProgressRing";
 import { formatDuration } from "@/lib/format";
 import type { CycleStat } from "@/lib/types";
@@ -10,12 +11,12 @@ const TARGET_SECONDS = 8 * 3600; // 8h workday
 
 export function CycleStatsPanel({ stat }: CycleStatsPanelProps) {
   const inProgressPct =
-    stat.totalTodos > 0
-      ? Math.round((stat.inProgressTodos / stat.totalTodos) * 100)
+    stat.totalItems > 0
+      ? Math.round((stat.inProgressItems / stat.totalItems) * 100)
       : 0;
   const donePct =
-    stat.totalTodos > 0
-      ? Math.round((stat.completedTodos / stat.totalTodos) * 100)
+    stat.totalItems > 0
+      ? Math.round((stat.completedItems / stat.totalItems) * 100)
       : 0;
   const capacityPct = Math.round(
     (stat.totalTrackedSeconds / TARGET_SECONDS) * 100,
@@ -23,8 +24,22 @@ export function CycleStatsPanel({ stat }: CycleStatsPanelProps) {
 
   const scopeLabel =
     stat.totalEstimateMinutes > 0
-      ? `${formatDuration(stat.totalEstimateMinutes * 60)} (${stat.totalTodos} tasks)`
-      : `\u2014 (${stat.totalTodos} tasks)`;
+      ? `${formatDuration(stat.totalEstimateMinutes * 60)} (${stat.totalItems} tasks)`
+      : `\u2014 (${stat.totalItems} tasks)`;
+
+  const completedLabel = (() => {
+    const countPart =
+      stat.completedItems > 0
+        ? `${stat.completedItems} \u00b7 ${donePct}%`
+        : `0`;
+    if (stat.completedEstimateMinutes > 0) {
+      return `${countPart} (${formatDuration(stat.completedEstimateMinutes * 60)})`;
+    }
+    return countPart;
+  })();
+
+  const isPastCycle =
+    !isToday(parseISO(stat.cycleId)) && isPast(parseISO(stat.cycleId));
 
   return (
     <div className="flex w-[200px] shrink-0 flex-col justify-center gap-3.5 px-5">
@@ -40,8 +55,8 @@ export function CycleStatsPanel({ stat }: CycleStatsPanelProps) {
         color="bg-amber-400"
         label="Started"
         value={
-          stat.inProgressTodos > 0
-            ? `${stat.inProgressTodos} \u00b7 ${inProgressPct}%`
+          stat.inProgressItems > 0
+            ? `${stat.inProgressItems} \u00b7 ${inProgressPct}%`
             : `0`
         }
       />
@@ -50,12 +65,17 @@ export function CycleStatsPanel({ stat }: CycleStatsPanelProps) {
       <StatRow
         color="bg-green-500"
         label="Completed"
-        value={
-          stat.completedTodos > 0
-            ? `${stat.completedTodos} \u00b7 ${donePct}%`
-            : `0`
-        }
+        value={completedLabel}
       />
+
+      {/* Carried Over (past cycles only) */}
+      {isPastCycle && stat.todoItems > 0 && (
+        <StatRow
+          color="bg-red-400"
+          label="Carried Over"
+          value={`${stat.todoItems}`}
+        />
+      )}
 
       {/* Capacity */}
       <div className="flex items-center gap-2.5">

@@ -132,9 +132,9 @@ function computeEarnedValueCurve(
 ): Point[] {
   if (entries.length === 0) return [];
 
-  // Pre-compute per-todo: total actual minutes worked and estimate
-  const todoActual = new Map<string, number>(); // todoId → total actual minutes
-  const todoMeta = new Map<
+  // Pre-compute per-cycleItem: total actual minutes worked and estimate
+  const itemActual = new Map<string, number>(); // cycleItemId → total actual minutes
+  const itemMeta = new Map<
     string,
     { status: string; estimateMinutes: number | null; lastEndHour: number }
   >();
@@ -148,27 +148,27 @@ function computeEarnedValueCurve(
         : start;
     const dur = Math.max(0, (end - start) * 60);
 
-    todoActual.set(entry.todoId, (todoActual.get(entry.todoId) ?? 0) + dur);
+    itemActual.set(entry.cycleItemId, (itemActual.get(entry.cycleItemId) ?? 0) + dur);
 
-    const existing = todoMeta.get(entry.todoId);
+    const existing = itemMeta.get(entry.cycleItemId);
     if (existing) {
       if (entry.endedAt) {
         existing.lastEndHour = Math.max(existing.lastEndHour, end);
       }
     } else {
-      todoMeta.set(entry.todoId, {
-        status: entry.todoStatus,
+      itemMeta.set(entry.cycleItemId, {
+        status: entry.cycleItemStatus,
         estimateMinutes: entry.estimateMinutes,
         lastEndHour: entry.endedAt ? end : -1,
       });
     }
   }
 
-  // Build a set of completion events: at what hour does a todo finish, and
-  // what is the offset adjustment (estimate - actual)?
-  // Only for completed todos with estimates.
+  // Build a set of completion events: at what hour does a cycle item finish,
+  // and what is the offset adjustment (estimate - actual)?
+  // Only for completed items with estimates.
   const completionOffsets = new Map<string, { hour: number; delta: number }>();
-  for (const [todoId, meta] of todoMeta) {
+  for (const [itemId, meta] of itemMeta) {
     if (
       meta.status !== "done" ||
       meta.estimateMinutes == null ||
@@ -176,24 +176,24 @@ function computeEarnedValueCurve(
       meta.lastEndHour < 0
     )
       continue;
-    const actual = todoActual.get(todoId) ?? 0;
-    completionOffsets.set(todoId, {
+    const actual = itemActual.get(itemId) ?? 0;
+    completionOffsets.set(itemId, {
       hour: meta.lastEndHour,
       delta: meta.estimateMinutes - actual,
     });
   }
 
   // Process entries chronologically (same order as the violet line).
-  // Track an offset that accumulates whenever a completed todo's last entry ends.
+  // Track an offset that accumulates whenever a completed item's last entry ends.
   const sorted = [...entries].sort(
     (a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime(),
   );
 
   const points: Point[] = [];
-  let offset = 0; // accumulated (estimate - actual) from finished todos
+  let offset = 0; // accumulated (estimate - actual) from finished items
   let realCumulative = 0; // same as violet line's cumulative
 
-  // Track which todos have already had their offset applied
+  // Track which cycle items have already had their offset applied
   const appliedOffsets = new Set<string>();
 
   for (const entry of sorted) {
@@ -212,16 +212,16 @@ function computeEarnedValueCurve(
     realCumulative += durationMinutes;
     points.push({ x: end, y: realCumulative + offset });
 
-    // If this is the last entry for a completed todo, apply the offset
-    const completion = completionOffsets.get(entry.todoId);
+    // If this is the last entry for a completed item, apply the offset
+    const completion = completionOffsets.get(entry.cycleItemId);
     if (
       completion &&
-      !appliedOffsets.has(entry.todoId) &&
+      !appliedOffsets.has(entry.cycleItemId) &&
       entry.endedAt &&
       Math.abs(toFractionalHour(entry.endedAt) - completion.hour) < 0.001
     ) {
       offset += completion.delta;
-      appliedOffsets.add(entry.todoId);
+      appliedOffsets.add(entry.cycleItemId);
       // Add the jump point at the same x
       points.push({ x: end, y: realCumulative + offset });
     }

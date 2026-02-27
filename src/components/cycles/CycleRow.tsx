@@ -36,11 +36,11 @@ export function CycleRow({
   const isCurrent = isToday(date);
   const isFutureDay = isFuture(date);
   const completionPct =
-    stat.totalTodos > 0
-      ? Math.round((stat.completedTodos / stat.totalTodos) * 100)
+    stat.totalItems > 0
+      ? Math.round((stat.completedItems / stat.totalItems) * 100)
       : 0;
   const isComplete =
-    stat.totalTodos > 0 && stat.completedTodos === stat.totalTodos;
+    stat.totalItems > 0 && stat.completedItems === stat.totalItems;
 
   const dotVariant = isCurrent
     ? "current"
@@ -122,10 +122,10 @@ export function CycleRow({
               variant={ringVariant}
             />
             <span className="text-[11px] tabular-nums text-muted-foreground">
-              {stat.completedTodos} {isComplete ? "completed" : "done"}
+              {stat.completedItems} {isComplete ? "completed" : "done"}
             </span>
             <span className="text-[11px] tabular-nums text-muted-foreground">
-              {stat.totalTodos} scope
+              {stat.totalItems} scope
             </span>
           </div>
         </button>

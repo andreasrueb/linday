@@ -7,16 +7,16 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCycleStats } from "@/hooks/useCycleStats";
-import { useTodos } from "@/hooks/useTodos";
+import { useTasks } from "@/hooks/useTasks";
 import { formatCycleDate } from "@/lib/format";
 
 export function Sidebar() {
   const { stats } = useCycleStats();
   const location = useLocation();
   const pathname = location.pathname;
-  const { todos: backlogTodos } = useTodos({ backlog: true });
+  const { tasks: backlogTasks } = useTasks({ backlog: true });
 
-  // Future cycles that have assigned todos
+  // Future cycles that have assigned items
   const futureCycles = stats
     .filter((s) => isFuture(parseISO(s.cycleId)))
     .sort((a, b) => a.cycleId.localeCompare(b.cycleId));
@@ -46,9 +46,9 @@ export function Sidebar() {
         >
           <Inbox className="size-[14px]" />
           Backlog
-          {backlogTodos.length > 0 && (
+          {backlogTasks.length > 0 && (
             <span className="ml-auto text-[11px] tabular-nums text-sidebar-foreground/40">
-              {backlogTodos.length}
+              {backlogTasks.length}
             </span>
           )}
         </Link>
@@ -89,7 +89,7 @@ export function Sidebar() {
                 Current
               </Link>
 
-              {/* Future cycle dates with assigned todos */}
+              {/* Future cycle dates with assigned items */}
               {futureCycles.map((stat) => (
                 <Link
                   key={stat.cycleId}
