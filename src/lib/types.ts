@@ -1,16 +1,42 @@
-export type TodoStatus = "backlog" | "todo" | "in_progress" | "done";
+// ---------------------------------------------------------------------------
+// Statuses
+// ---------------------------------------------------------------------------
 
-export interface Todo {
+/** Status for a cycle_item within a specific cycle. */
+export type CycleItemStatus = "todo" | "in_progress" | "done";
+
+/** Derived status for a task across all its cycle_items. */
+export type TaskStatus = "backlog" | "planned" | "in_progress" | "done";
+
+// ---------------------------------------------------------------------------
+// Core entities
+// ---------------------------------------------------------------------------
+
+export interface Task {
   id: string;
   title: string;
   description: string | null;
-  status: TodoStatus;
   estimateMinutes: number | null;
-  cycleId: string | null;
   position: number;
   createdAt: string;
   updatedAt: string;
-  todoLabels: { label: Label }[];
+  /** Derived from cycle_items — not stored in DB. */
+  status: TaskStatus;
+  labels: Label[];
+}
+
+export interface CycleItem {
+  id: string;
+  taskId: string;
+  cycleId: string;
+  status: CycleItemStatus;
+  estimateMinutes: number | null;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+  /** Hydrated from the parent task. */
+  task: Task;
+  /** Time entries for this cycle_item. */
   timeEntries: TimeEntry[];
 }
 
@@ -22,7 +48,7 @@ export interface Label {
 
 export interface TimeEntry {
   id: string;
-  todoId: string;
+  cycleItemId: string;
   startedAt: string;
   endedAt: string | null;
   durationSeconds: number | null;
@@ -30,7 +56,7 @@ export interface TimeEntry {
 
 export interface StatusTransition {
   id: string;
-  todoId: string;
+  cycleItemId: string;
   fromStatus: string | null;
   toStatus: string;
   transitionedAt: string;
@@ -38,18 +64,20 @@ export interface StatusTransition {
 
 export interface CycleStat {
   cycleId: string;
-  totalTodos: number;
-  completedTodos: number;
-  inProgressTodos: number;
+  totalItems: number;
+  completedItems: number;
+  inProgressItems: number;
+  todoItems: number;
   totalEstimateMinutes: number;
+  completedEstimateMinutes: number;
   totalTrackedSeconds: number;
 }
 
 export interface CycleTimeEntry {
   id: string;
-  todoId: string;
-  todoTitle: string;
-  todoStatus: TodoStatus;
+  cycleItemId: string;
+  taskTitle: string;
+  cycleItemStatus: CycleItemStatus;
   estimateMinutes: number | null;
   startedAt: string;
   endedAt: string | null;

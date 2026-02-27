@@ -1,5 +1,15 @@
+import { format, startOfToday } from "date-fns";
 import { createDatabase, type DatabaseAdapter } from "./database-adapter";
-import type { CycleStat, CycleTimeEntry, Label, TimeEntry, Todo, TodoStatus } from "./types";
+import type {
+  CycleItem,
+  CycleItemStatus,
+  CycleStat,
+  CycleTimeEntry,
+  Label,
+  Task,
+  TaskStatus,
+  TimeEntry,
+} from "./types";
 
 // ---------------------------------------------------------------------------
 // Singleton connection
@@ -27,15 +37,34 @@ function nowISO(): string {
   return new Date().toISOString();
 }
 
-// Row types (snake_case from SQLite) → camelCase converters
+function inClause(count: number, offset: number): string {
+  return (
+    "(" +
+    Array.from({ length: count }, (_, i) => `$${offset + i}`).join(", ") +
+    ")"
+  );
+}
 
-interface TodoRow {
+// ---------------------------------------------------------------------------
+// Row types (snake_case from SQLite)
+// ---------------------------------------------------------------------------
+
+interface TaskRow {
   id: string;
   title: string;
   description: string | null;
-  status: TodoStatus;
   estimate_minutes: number | null;
-  cycle_id: string | null;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface CycleItemRow {
+  id: string;
+  task_id: string;
+  cycle_id: string;
+  status: CycleItemStatus;
+  estimate_minutes: number | null;
   position: number;
   created_at: string;
   updated_at: string;
@@ -49,56 +78,42 @@ interface LabelRow {
 
 interface TimeEntryRow {
   id: string;
-  todo_id: string;
+  cycle_item_id: string;
   started_at: string;
   ended_at: string | null;
   duration_seconds: number | null;
 }
 
-interface TodoLabelRow {
-  todo_id: string;
+interface TaskLabelRow {
+  task_id: string;
   label_id: string;
 }
 
 interface CycleStatRow {
   cycle_id: string;
-  total_todos: number;
-  completed_todos: number;
-  in_progress_todos: number;
+  total_items: number;
+  completed_items: number;
+  in_progress_items: number;
+  todo_items: number;
   total_estimate_minutes: number;
+  completed_estimate_minutes: number;
   total_tracked_seconds: number;
 }
 
 interface CycleTimeEntryRow {
   id: string;
-  todo_id: string;
-  todo_title: string;
-  todo_status: TodoStatus;
+  cycle_item_id: string;
+  task_title: string;
+  cycle_item_status: CycleItemStatus;
   estimate_minutes: number | null;
   started_at: string;
   ended_at: string | null;
   duration_seconds: number | null;
 }
 
-function todoFromRow(
-  row: TodoRow,
-  labels: { label: Label }[],
-  timeEntries: TimeEntry[],
-): Todo {
-  return {
-    id: row.id,
-    title: row.title,
-    description: row.description,
-    status: row.status,
-    estimateMinutes: row.estimate_minutes,
-    cycleId: row.cycle_id,
-    position: row.position,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    todoLabels: labels,
-    timeEntries,
-  };
-}
+// ---------------------------------------------------------------------------
+// Converters
+// ---------------------------------------------------------------------------
 
 function labelFromRow(row: LabelRow): Label {
   return { id: row.id, name: row.name, color: row.color };
@@ -107,173 +122,207 @@ function labelFromRow(row: LabelRow): Label {
 function timeEntryFromRow(row: TimeEntryRow): TimeEntry {
   return {
     id: row.id,
-    todoId: row.todo_id,
+    cycleItemId: row.cycle_item_id,
     startedAt: row.started_at,
     endedAt: row.ended_at,
     durationSeconds: row.duration_seconds,
   };
 }
 
-// Build a parameterised IN clause: ($1, $2, $3, ...)
-// `offset` is the starting parameter index (1-based).
-function inClause(count: number, offset: number): string {
-  return (
-    "(" +
-    Array.from({ length: count }, (_, i) => `$${offset + i}`).join(", ") +
-    ")"
-  );
+/** Derive a task's overall status from its cycle_items. */
+function deriveTaskStatus(cycleItems: { status: CycleItemStatus }[]): TaskStatus {
+  if (cycleItems.length === 0) return "backlog";
+  // Check latest cycle_item (last in the array, sorted by cycle_id)
+  const latest = cycleItems[cycleItems.length - 1]!;
+  if (latest.status === "done") return "done";
+  if (cycleItems.some((ci) => ci.status === "in_progress")) return "in_progress";
+  return "planned";
+}
+
+function taskFromRow(row: TaskRow, labels: Label[], status: TaskStatus): Task {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    estimateMinutes: row.estimate_minutes,
+    position: row.position,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    status,
+    labels,
+  };
+}
+
+function cycleItemFromRow(
+  row: CycleItemRow,
+  task: Task,
+  timeEntries: TimeEntry[],
+): CycleItem {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    cycleId: row.cycle_id,
+    status: row.status,
+    estimateMinutes: row.estimate_minutes,
+    position: row.position,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    task,
+    timeEntries,
+  };
 }
 
 // ---------------------------------------------------------------------------
-// db.todos
+// db.tasks
 // ---------------------------------------------------------------------------
 
-const todos = {
+const tasks = {
   /**
-   * List todos with optional filters. Returns fully hydrated objects
-   * (with todoLabels and timeEntries populated via batch IN queries).
+   * List tasks. Optionally filter to backlog-only (tasks with no cycle_items).
+   * Returns tasks with derived status and labels.
    */
-  async list(
-    params?: { cycleId?: string; backlog?: boolean },
-  ): Promise<Todo[]> {
+  async list(params?: { backlog?: boolean }): Promise<Task[]> {
     const d = await getDb();
 
-    // Build the base query with optional filters
-    let query = "SELECT * FROM todos";
-    const conditions: string[] = [];
+    let query: string;
     const values: unknown[] = [];
-    let idx = 1;
 
-    if (params?.cycleId !== undefined) {
-      conditions.push(`cycle_id = $${idx}`);
-      values.push(params.cycleId);
-      idx++;
+    if (params?.backlog) {
+      // Tasks with no cycle_items at all
+      query = `
+        SELECT t.* FROM tasks t
+        WHERE NOT EXISTS (SELECT 1 FROM cycle_items ci WHERE ci.task_id = t.id)
+        ORDER BY t.position ASC
+      `;
+    } else {
+      query = "SELECT * FROM tasks ORDER BY position ASC";
     }
 
-    if (params?.backlog === true) {
-      conditions.push("status = 'backlog'");
-    } else if (params?.backlog === false) {
-      conditions.push("status != 'backlog'");
-    }
-
-    if (conditions.length > 0) {
-      query += " WHERE " + conditions.join(" AND ");
-    }
-
-    query += " ORDER BY position ASC";
-
-    const rows = await d.select<TodoRow[]>(query, values);
-
+    const rows = await d.select<TaskRow[]>(query, values);
     if (rows.length === 0) return [];
 
-    const todoIds = rows.map((r) => r.id);
+    const taskIds = rows.map((r) => r.id);
 
-    // Batch-fetch todo_labels + labels
+    // Batch-fetch labels
     const tlQuery = `
-      SELECT tl.todo_id, tl.label_id, l.id, l.name, l.color
-      FROM todo_labels tl
+      SELECT tl.task_id, l.id, l.name, l.color
+      FROM task_labels tl
       JOIN labels l ON l.id = tl.label_id
-      WHERE tl.todo_id IN ${inClause(todoIds.length, 1)}
+      WHERE tl.task_id IN ${inClause(taskIds.length, 1)}
     `;
-    const tlRows = await d.select<
-      (TodoLabelRow & LabelRow)[]
-    >(tlQuery, todoIds);
+    const tlRows = await d.select<(TaskLabelRow & LabelRow)[]>(tlQuery, taskIds);
 
-    // Group labels by todo_id
-    const labelsByTodo = new Map<string, { label: Label }[]>();
+    const labelsByTask = new Map<string, Label[]>();
     for (const row of tlRows) {
-      const list = labelsByTodo.get(row.todo_id) ?? [];
-      list.push({ label: labelFromRow(row) });
-      labelsByTodo.set(row.todo_id, list);
+      const list = labelsByTask.get(row.task_id) ?? [];
+      list.push(labelFromRow(row));
+      labelsByTask.set(row.task_id, list);
     }
 
-    // Batch-fetch time_entries
-    const teQuery = `
-      SELECT * FROM time_entries
-      WHERE todo_id IN ${inClause(todoIds.length, 1)}
-      ORDER BY started_at ASC
+    // Batch-fetch cycle_items for status derivation
+    const ciQuery = `
+      SELECT task_id, status FROM cycle_items
+      WHERE task_id IN ${inClause(taskIds.length, 1)}
+      ORDER BY cycle_id ASC
     `;
-    const teRows = await d.select<TimeEntryRow[]>(teQuery, todoIds);
+    const ciRows = await d.select<{ task_id: string; status: CycleItemStatus }[]>(
+      ciQuery,
+      taskIds,
+    );
 
-    // Group time entries by todo_id
-    const entriesByTodo = new Map<string, TimeEntry[]>();
-    for (const row of teRows) {
-      const list = entriesByTodo.get(row.todo_id) ?? [];
-      list.push(timeEntryFromRow(row));
-      entriesByTodo.set(row.todo_id, list);
+    const ciByTask = new Map<string, { status: CycleItemStatus }[]>();
+    for (const row of ciRows) {
+      const list = ciByTask.get(row.task_id) ?? [];
+      list.push({ status: row.status });
+      ciByTask.set(row.task_id, list);
     }
 
     return rows.map((row) =>
-      todoFromRow(
+      taskFromRow(
         row,
-        labelsByTodo.get(row.id) ?? [],
-        entriesByTodo.get(row.id) ?? [],
+        labelsByTask.get(row.id) ?? [],
+        deriveTaskStatus(ciByTask.get(row.id) ?? []),
       ),
     );
   },
 
   /**
-   * Create a new todo. Records the initial status transition.
+   * Get a single task by ID with labels and derived status.
+   */
+  async get(id: string): Promise<Task | null> {
+    const d = await getDb();
+    const [row] = await d.select<TaskRow[]>(
+      "SELECT * FROM tasks WHERE id = $1",
+      [id],
+    );
+    if (!row) return null;
+
+    const labelRows = await d.select<LabelRow[]>(
+      `SELECT l.* FROM labels l
+       JOIN task_labels tl ON tl.label_id = l.id
+       WHERE tl.task_id = $1`,
+      [id],
+    );
+
+    const ciRows = await d.select<{ status: CycleItemStatus }[]>(
+      "SELECT status FROM cycle_items WHERE task_id = $1 ORDER BY cycle_id ASC",
+      [id],
+    );
+
+    return taskFromRow(
+      row,
+      labelRows.map(labelFromRow),
+      deriveTaskStatus(ciRows),
+    );
+  },
+
+  /**
+   * Create a new task (goes to backlog — no cycle_item created).
    */
   async create(body: {
     title: string;
     description?: string;
     estimateMinutes?: number;
-    cycleId?: string;
     position?: number;
-  }): Promise<Todo> {
+  }): Promise<Task> {
     const d = await getDb();
     const id = generateId();
     const now = nowISO();
-    const status: TodoStatus = "backlog";
     const position = body.position ?? 0;
 
     await d.execute(
-      `INSERT INTO todos (id, title, description, status, estimate_minutes, cycle_id, position, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      `INSERT INTO tasks (id, title, description, estimate_minutes, position, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
       [
         id,
         body.title,
         body.description ?? null,
-        status,
         body.estimateMinutes ?? null,
-        body.cycleId ?? null,
         position,
         now,
         now,
       ],
     );
 
-    // Record the initial status transition
-    await d.execute(
-      `INSERT INTO status_transitions (id, todo_id, from_status, to_status, transitioned_at)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [generateId(), id, null, status, now],
-    );
-
     return {
       id,
       title: body.title,
       description: body.description ?? null,
-      status,
       estimateMinutes: body.estimateMinutes ?? null,
-      cycleId: body.cycleId ?? null,
       position,
       createdAt: now,
       updatedAt: now,
-      todoLabels: [],
-      timeEntries: [],
+      status: "backlog",
+      labels: [],
     };
   },
 
   /**
-   * Update scalar fields on a todo (not status — use `move` for that).
+   * Update scalar fields on a task (title, description, estimate, position).
    */
   async update(
     id: string,
-    body: Partial<
-      Pick<Todo, "title" | "description" | "estimateMinutes" | "cycleId" | "position">
-    >,
+    body: Partial<Pick<Task, "title" | "description" | "estimateMinutes" | "position">>,
   ): Promise<void> {
     const d = await getDb();
 
@@ -281,7 +330,6 @@ const todos = {
       title: "title",
       description: "description",
       estimateMinutes: "estimate_minutes",
-      cycleId: "cycle_id",
       position: "position",
     };
 
@@ -306,52 +354,229 @@ const todos = {
     values.push(id);
 
     await d.execute(
-      `UPDATE todos SET ${setClauses.join(", ")} WHERE id = $${idx}`,
+      `UPDATE tasks SET ${setClauses.join(", ")} WHERE id = $${idx}`,
       values,
     );
   },
 
   /**
-   * Move a todo to a new status (and optionally cycle/position).
+   * Delete a task. Cascading FKs handle cycle_items, time_entries, etc.
+   */
+  async delete(id: string): Promise<void> {
+    const d = await getDb();
+    await d.execute("DELETE FROM tasks WHERE id = $1", [id]);
+  },
+
+  /**
+   * Add a label to a task (idempotent).
+   */
+  async addLabel(taskId: string, labelId: string): Promise<void> {
+    const d = await getDb();
+    await d.execute(
+      "INSERT OR IGNORE INTO task_labels (task_id, label_id) VALUES ($1, $2)",
+      [taskId, labelId],
+    );
+  },
+
+  /**
+   * Remove a label from a task.
+   */
+  async removeLabel(taskId: string, labelId: string): Promise<void> {
+    const d = await getDb();
+    await d.execute(
+      "DELETE FROM task_labels WHERE task_id = $1 AND label_id = $2",
+      [taskId, labelId],
+    );
+  },
+};
+
+// ---------------------------------------------------------------------------
+// db.cycleItems
+// ---------------------------------------------------------------------------
+
+const cycleItems = {
+  /**
+   * List cycle_items for a given cycle date. Returns fully hydrated objects
+   * with parent task and time entries.
+   */
+  async list(cycleId: string): Promise<CycleItem[]> {
+    const d = await getDb();
+
+    const rows = await d.select<CycleItemRow[]>(
+      "SELECT * FROM cycle_items WHERE cycle_id = $1 ORDER BY position ASC",
+      [cycleId],
+    );
+
+    if (rows.length === 0) return [];
+
+    const ciIds = rows.map((r) => r.id);
+    const taskIds = [...new Set(rows.map((r) => r.task_id))];
+
+    // Batch-fetch tasks
+    const taskRows = await d.select<TaskRow[]>(
+      `SELECT * FROM tasks WHERE id IN ${inClause(taskIds.length, 1)}`,
+      taskIds,
+    );
+
+    // Batch-fetch labels for those tasks
+    const tlQuery = `
+      SELECT tl.task_id, l.id, l.name, l.color
+      FROM task_labels tl
+      JOIN labels l ON l.id = tl.label_id
+      WHERE tl.task_id IN ${inClause(taskIds.length, 1)}
+    `;
+    const tlRows = await d.select<(TaskLabelRow & LabelRow)[]>(tlQuery, taskIds);
+
+    const labelsByTask = new Map<string, Label[]>();
+    for (const row of tlRows) {
+      const list = labelsByTask.get(row.task_id) ?? [];
+      list.push(labelFromRow(row));
+      labelsByTask.set(row.task_id, list);
+    }
+
+    // Batch-fetch all cycle_items per task for status derivation
+    const allCiQuery = `
+      SELECT task_id, status FROM cycle_items
+      WHERE task_id IN ${inClause(taskIds.length, 1)}
+      ORDER BY cycle_id ASC
+    `;
+    const allCiRows = await d.select<{ task_id: string; status: CycleItemStatus }[]>(
+      allCiQuery,
+      taskIds,
+    );
+
+    const ciByTask = new Map<string, { status: CycleItemStatus }[]>();
+    for (const row of allCiRows) {
+      const list = ciByTask.get(row.task_id) ?? [];
+      list.push({ status: row.status });
+      ciByTask.set(row.task_id, list);
+    }
+
+    // Build task map
+    const taskMap = new Map<string, Task>();
+    for (const row of taskRows) {
+      taskMap.set(
+        row.id,
+        taskFromRow(
+          row,
+          labelsByTask.get(row.id) ?? [],
+          deriveTaskStatus(ciByTask.get(row.id) ?? []),
+        ),
+      );
+    }
+
+    // Batch-fetch time entries
+    const teQuery = `
+      SELECT * FROM time_entries
+      WHERE cycle_item_id IN ${inClause(ciIds.length, 1)}
+      ORDER BY started_at ASC
+    `;
+    const teRows = await d.select<TimeEntryRow[]>(teQuery, ciIds);
+
+    const entriesByCi = new Map<string, TimeEntry[]>();
+    for (const row of teRows) {
+      const list = entriesByCi.get(row.cycle_item_id) ?? [];
+      list.push(timeEntryFromRow(row));
+      entriesByCi.set(row.cycle_item_id, list);
+    }
+
+    return rows.map((row) =>
+      cycleItemFromRow(
+        row,
+        taskMap.get(row.task_id)!,
+        entriesByCi.get(row.id) ?? [],
+      ),
+    );
+  },
+
+  /**
+   * Assign a task to a cycle. Creates a new cycle_item.
+   * If the task already has a cycle_item for that date, this is a no-op.
+   */
+  async assign(
+    taskId: string,
+    cycleId: string,
+    opts?: { estimateMinutes?: number; position?: number },
+  ): Promise<string> {
+    const d = await getDb();
+    const id = generateId();
+    const now = nowISO();
+    const position = opts?.position ?? 0;
+
+    // Use the task's overall estimate if none provided
+    let estimate = opts?.estimateMinutes;
+    if (estimate === undefined) {
+      const [task] = await d.select<TaskRow[]>(
+        "SELECT estimate_minutes FROM tasks WHERE id = $1",
+        [taskId],
+      );
+      estimate = task?.estimate_minutes ?? undefined;
+    }
+
+    await d.execute(
+      `INSERT OR IGNORE INTO cycle_items (id, task_id, cycle_id, status, estimate_minutes, position, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [id, taskId, cycleId, "todo", estimate ?? null, position, now, now],
+    );
+
+    // Record initial status transition
+    await d.execute(
+      `INSERT INTO status_transitions (id, cycle_item_id, from_status, to_status, transitioned_at)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [generateId(), id, null, "todo", now],
+    );
+
+    return id;
+  },
+
+  /**
+   * Remove a task from a cycle. Deletes the cycle_item (cascades time_entries).
+   */
+  async unassign(taskId: string, cycleId: string): Promise<void> {
+    const d = await getDb();
+    await d.execute(
+      "DELETE FROM cycle_items WHERE task_id = $1 AND cycle_id = $2",
+      [taskId, cycleId],
+    );
+  },
+
+  /**
+   * Move a cycle_item to a new status (and optionally position/cycle).
    *
-   * Business rules:
-   *  - Moving TO in_progress: pause any other active task, start a timer
+   * Business rules (same as old todos.move):
+   *  - Moving TO in_progress: pause any other active item, start a timer
    *  - Moving OUT OF in_progress: stop the timer
-   *  - Only one task can be in_progress at a time
+   *  - Only one item can be in_progress at a time (globally)
    */
   async move(
     id: string,
-    body: { status: TodoStatus; cycleId?: string | null; position?: number },
+    body: { status: CycleItemStatus; cycleId?: string; position?: number },
   ): Promise<void> {
     const d = await getDb();
     const now = nowISO();
 
-    // Fetch current todo
-    const [current] = await d.select<TodoRow[]>(
-      "SELECT * FROM todos WHERE id = $1",
+    const [current] = await d.select<CycleItemRow[]>(
+      "SELECT * FROM cycle_items WHERE id = $1",
       [id],
     );
-    if (!current) throw new Error(`Todo ${id} not found`);
+    if (!current) throw new Error(`CycleItem ${id} not found`);
 
     const oldStatus = current.status;
     const newStatus = body.status;
 
     // --- Moving TO in_progress: pause others, start timer ----
     if (newStatus === "in_progress") {
-      // Find all currently in_progress todos (excluding this one in case it's
-      // already in_progress, though that'd be a no-op status change)
-      const activeTodos = await d.select<TodoRow[]>(
-        "SELECT * FROM todos WHERE status = 'in_progress' AND id != $1",
+      const activeItems = await d.select<CycleItemRow[]>(
+        "SELECT * FROM cycle_items WHERE status = 'in_progress' AND id != $1",
         [id],
       );
 
-      if (activeTodos.length > 0) {
-        const activeIds = activeTodos.map((t) => t.id);
+      if (activeItems.length > 0) {
+        const activeIds = activeItems.map((ci) => ci.id);
 
-        // Close open time entries for all those todos
         for (const activeId of activeIds) {
           const openEntries = await d.select<TimeEntryRow[]>(
-            "SELECT * FROM time_entries WHERE todo_id = $1 AND ended_at IS NULL",
+            "SELECT * FROM time_entries WHERE cycle_item_id = $1 AND ended_at IS NULL",
             [activeId],
           );
 
@@ -361,30 +586,27 @@ const todos = {
             const durationSeconds = Math.round((ended - started) / 1000);
 
             await d.execute(
-              `UPDATE time_entries SET ended_at = $1, duration_seconds = $2 WHERE id = $3`,
+              "UPDATE time_entries SET ended_at = $1, duration_seconds = $2 WHERE id = $3",
               [now, durationSeconds, entry.id],
             );
           }
 
-          // Move them back to "todo"
           await d.execute(
-            `UPDATE todos SET status = 'todo', updated_at = $1 WHERE id = $2`,
+            "UPDATE cycle_items SET status = 'todo', updated_at = $1 WHERE id = $2",
             [now, activeId],
           );
 
-          // Record status transition for the paused todo
           await d.execute(
-            `INSERT INTO status_transitions (id, todo_id, from_status, to_status, transitioned_at)
+            `INSERT INTO status_transitions (id, cycle_item_id, from_status, to_status, transitioned_at)
              VALUES ($1, $2, $3, $4, $5)`,
             [generateId(), activeId, "in_progress", "todo", now],
           );
         }
       }
 
-      // Start a new time entry for this todo (only if it wasn't already in_progress)
       if (oldStatus !== "in_progress") {
         await d.execute(
-          `INSERT INTO time_entries (id, todo_id, started_at, ended_at, duration_seconds)
+          `INSERT INTO time_entries (id, cycle_item_id, started_at, ended_at, duration_seconds)
            VALUES ($1, $2, $3, $4, $5)`,
           [generateId(), id, now, null, null],
         );
@@ -394,7 +616,7 @@ const todos = {
     // --- Moving OUT OF in_progress: stop timer -----------------
     if (oldStatus === "in_progress" && newStatus !== "in_progress") {
       const openEntries = await d.select<TimeEntryRow[]>(
-        "SELECT * FROM time_entries WHERE todo_id = $1 AND ended_at IS NULL",
+        "SELECT * FROM time_entries WHERE cycle_item_id = $1 AND ended_at IS NULL",
         [id],
       );
 
@@ -404,23 +626,23 @@ const todos = {
         const durationSeconds = Math.round((ended - started) / 1000);
 
         await d.execute(
-          `UPDATE time_entries SET ended_at = $1, duration_seconds = $2 WHERE id = $3`,
+          "UPDATE time_entries SET ended_at = $1, duration_seconds = $2 WHERE id = $3",
           [now, durationSeconds, entry.id],
         );
       }
     }
 
-    // --- Record status transition if status changed ------------
+    // --- Record status transition if changed -------------------
     if (oldStatus !== newStatus) {
       await d.execute(
-        `INSERT INTO status_transitions (id, todo_id, from_status, to_status, transitioned_at)
+        `INSERT INTO status_transitions (id, cycle_item_id, from_status, to_status, transitioned_at)
          VALUES ($1, $2, $3, $4, $5)`,
         [generateId(), id, oldStatus, newStatus, now],
       );
     }
 
-    // --- Update the todo itself --------------------------------
-    const setClauses: string[] = [`status = $1`, `updated_at = $2`];
+    // --- Update the cycle_item itself --------------------------
+    const setClauses: string[] = ["status = $1", "updated_at = $2"];
     const values: unknown[] = [newStatus, now];
     let idx = 3;
 
@@ -439,38 +661,8 @@ const todos = {
     values.push(id);
 
     await d.execute(
-      `UPDATE todos SET ${setClauses.join(", ")} WHERE id = $${idx}`,
+      `UPDATE cycle_items SET ${setClauses.join(", ")} WHERE id = $${idx}`,
       values,
-    );
-  },
-
-  /**
-   * Delete a todo. Cascading foreign keys handle related rows.
-   */
-  async delete(id: string): Promise<void> {
-    const d = await getDb();
-    await d.execute("DELETE FROM todos WHERE id = $1", [id]);
-  },
-
-  /**
-   * Add a label to a todo (idempotent).
-   */
-  async addLabel(todoId: string, labelId: string): Promise<void> {
-    const d = await getDb();
-    await d.execute(
-      "INSERT OR IGNORE INTO todo_labels (todo_id, label_id) VALUES ($1, $2)",
-      [todoId, labelId],
-    );
-  },
-
-  /**
-   * Remove a label from a todo.
-   */
-  async removeLabel(todoId: string, labelId: string): Promise<void> {
-    const d = await getDb();
-    await d.execute(
-      "DELETE FROM todo_labels WHERE todo_id = $1 AND label_id = $2",
-      [todoId, labelId],
     );
   },
 };
@@ -541,7 +733,7 @@ const labels = {
   },
 
   /**
-   * Delete a label. Cascade removes todo_labels associations.
+   * Delete a label. Cascade removes task_labels associations.
    */
   async delete(id: string): Promise<void> {
     const d = await getDb();
@@ -555,45 +747,37 @@ const labels = {
 
 const timeEntries = {
   /**
-   * List time entries for a given todo.
+   * List time entries for a given cycle_item.
    */
-  async list(todoId: string): Promise<TimeEntry[]> {
+  async list(cycleItemId: string): Promise<TimeEntry[]> {
     const d = await getDb();
     const rows = await d.select<TimeEntryRow[]>(
-      "SELECT * FROM time_entries WHERE todo_id = $1 ORDER BY started_at ASC",
-      [todoId],
+      "SELECT * FROM time_entries WHERE cycle_item_id = $1 ORDER BY started_at ASC",
+      [cycleItemId],
     );
     return rows.map(timeEntryFromRow);
   },
 
   /**
-   * Create a time entry for a todo.
+   * Create a time entry for a cycle_item.
    */
   async create(
-    todoId: string,
-    body: {
-      startedAt: string;
-      endedAt?: string;
-      durationSeconds?: number;
-    },
+    cycleItemId: string,
+    body: { startedAt: string; endedAt?: string; durationSeconds?: number },
   ): Promise<TimeEntry> {
     const d = await getDb();
     const id = generateId();
-    const endedAt = body.endedAt ?? null;
-    const durationSeconds = body.durationSeconds ?? null;
-
     await d.execute(
-      `INSERT INTO time_entries (id, todo_id, started_at, ended_at, duration_seconds)
+      `INSERT INTO time_entries (id, cycle_item_id, started_at, ended_at, duration_seconds)
        VALUES ($1, $2, $3, $4, $5)`,
-      [id, todoId, body.startedAt, endedAt, durationSeconds],
+      [id, cycleItemId, body.startedAt, body.endedAt ?? null, body.durationSeconds ?? null],
     );
-
     return {
       id,
-      todoId,
+      cycleItemId,
       startedAt: body.startedAt,
-      endedAt,
-      durationSeconds,
+      endedAt: body.endedAt ?? null,
+      durationSeconds: body.durationSeconds ?? null,
     };
   },
 
@@ -601,12 +785,11 @@ const timeEntries = {
    * Update fields on a time entry.
    */
   async update(
-    todoId: string,
+    cycleItemId: string,
     id: string,
     body: Partial<Pick<TimeEntry, "startedAt" | "endedAt" | "durationSeconds">>,
   ): Promise<void> {
     const d = await getDb();
-
     const fieldMap: Record<string, string> = {
       startedAt: "started_at",
       endedAt: "ended_at",
@@ -626,12 +809,11 @@ const timeEntries = {
     }
 
     if (setClauses.length === 0) return;
-
-    values.push(todoId);
+    values.push(cycleItemId);
     values.push(id);
 
     await d.execute(
-      `UPDATE time_entries SET ${setClauses.join(", ")} WHERE todo_id = $${idx} AND id = $${idx + 1}`,
+      `UPDATE time_entries SET ${setClauses.join(", ")} WHERE cycle_item_id = $${idx} AND id = $${idx + 1}`,
       values,
     );
   },
@@ -639,11 +821,11 @@ const timeEntries = {
   /**
    * Delete a time entry.
    */
-  async delete(todoId: string, id: string): Promise<void> {
+  async delete(cycleItemId: string, id: string): Promise<void> {
     const d = await getDb();
     await d.execute(
-      "DELETE FROM time_entries WHERE todo_id = $1 AND id = $2",
-      [todoId, id],
+      "DELETE FROM time_entries WHERE cycle_item_id = $1 AND id = $2",
+      [cycleItemId, id],
     );
   },
 };
@@ -654,90 +836,92 @@ const timeEntries = {
 
 const stats = {
   /**
-   * Aggregate stats per cycle: total todos, completed, estimate minutes,
+   * Aggregate stats per cycle: total items, completed, estimate minutes,
    * tracked seconds. Optionally filter by cycle_id date range.
    */
-  async cycles(
-    params?: { from?: string; to?: string },
-  ): Promise<CycleStat[]> {
+  async cycles(params?: { from?: string; to?: string }): Promise<CycleStat[]> {
     const d = await getDb();
 
     let query = `
       SELECT
-        t.cycle_id,
-        COUNT(*)                                                  AS total_todos,
-        SUM(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END)       AS completed_todos,
-        SUM(CASE WHEN t.status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress_todos,
-        COALESCE(SUM(t.estimate_minutes), 0)                      AS total_estimate_minutes,
-        COALESCE(SUM(te.total_seconds), 0)                        AS total_tracked_seconds
-      FROM todos t
+        ci.cycle_id,
+        COUNT(*)                                                       AS total_items,
+        SUM(CASE WHEN ci.status = 'done' THEN 1 ELSE 0 END)           AS completed_items,
+        SUM(CASE WHEN ci.status = 'in_progress' THEN 1 ELSE 0 END)    AS in_progress_items,
+        SUM(CASE WHEN ci.status = 'todo' THEN 1 ELSE 0 END)           AS todo_items,
+        COALESCE(SUM(ci.estimate_minutes), 0)                          AS total_estimate_minutes,
+        COALESCE(SUM(CASE WHEN ci.status = 'done' THEN ci.estimate_minutes ELSE 0 END), 0) AS completed_estimate_minutes,
+        COALESCE(SUM(te.total_seconds), 0)                             AS total_tracked_seconds
+      FROM cycle_items ci
       LEFT JOIN (
-        SELECT todo_id, SUM(duration_seconds) AS total_seconds
+        SELECT cycle_item_id, SUM(duration_seconds) AS total_seconds
         FROM time_entries
         WHERE duration_seconds IS NOT NULL
-        GROUP BY todo_id
-      ) te ON te.todo_id = t.id
-      WHERE t.cycle_id IS NOT NULL
+        GROUP BY cycle_item_id
+      ) te ON te.cycle_item_id = ci.id
+      WHERE 1=1
     `;
 
     const values: unknown[] = [];
     let idx = 1;
 
     if (params?.from !== undefined) {
-      query += ` AND t.cycle_id >= $${idx}`;
+      query += ` AND ci.cycle_id >= $${idx}`;
       values.push(params.from);
       idx++;
     }
 
     if (params?.to !== undefined) {
-      query += ` AND t.cycle_id <= $${idx}`;
+      query += ` AND ci.cycle_id <= $${idx}`;
       values.push(params.to);
       idx++;
     }
 
-    query += " GROUP BY t.cycle_id ORDER BY t.cycle_id ASC";
+    query += " GROUP BY ci.cycle_id ORDER BY ci.cycle_id ASC";
 
     const rows = await d.select<CycleStatRow[]>(query, values);
 
     return rows.map((row) => ({
       cycleId: row.cycle_id,
-      totalTodos: row.total_todos,
-      completedTodos: row.completed_todos,
-      inProgressTodos: row.in_progress_todos,
+      totalItems: row.total_items,
+      completedItems: row.completed_items,
+      inProgressItems: row.in_progress_items,
+      todoItems: row.todo_items,
       totalEstimateMinutes: row.total_estimate_minutes,
+      completedEstimateMinutes: row.completed_estimate_minutes,
       totalTrackedSeconds: row.total_tracked_seconds,
     }));
   },
 
   /**
-   * Fetch time entries for a specific cycle, enriched with todo title and status.
+   * Fetch time entries for a specific cycle, enriched with task title and status.
    * Used by the Gantt-style hourly timeline in the expanded CycleRow.
    */
   async cycleTimeEntries(cycleId: string): Promise<CycleTimeEntry[]> {
     const d = await getDb();
-
     const rows = await d.select<CycleTimeEntryRow[]>(
       `SELECT
         te.id,
-        te.todo_id,
-        t.title AS todo_title,
-        t.status AS todo_status,
-        t.estimate_minutes,
+        te.cycle_item_id,
+        t.title AS task_title,
+        ci.status AS cycle_item_status,
+        ci.estimate_minutes,
         te.started_at,
         te.ended_at,
         te.duration_seconds
       FROM time_entries te
-      JOIN todos t ON t.id = te.todo_id
-      WHERE t.cycle_id = $1
+      JOIN cycle_items ci ON ci.id = te.cycle_item_id
+      JOIN tasks t ON t.id = ci.task_id
+      WHERE ci.cycle_id = $1
       ORDER BY te.started_at ASC`,
       [cycleId],
     );
 
     return rows.map((row) => ({
       id: row.id,
-      todoId: row.todo_id,
-      todoTitle: row.todo_title,
-      todoStatus: row.todo_status,
+      cycleItemId: row.cycle_item_id,
+      taskTitle: row.task_title,
+      cycleItemStatus: row.cycle_item_status,
       estimateMinutes: row.estimate_minutes,
       startedAt: row.started_at,
       endedAt: row.ended_at,
@@ -754,27 +938,26 @@ const stats = {
     limit: number = 7,
   ): Promise<CycleTimeEntry[]> {
     const d = await getDb();
-
     const rows = await d.select<CycleTimeEntryRow[]>(
       `SELECT
         te.id,
-        te.todo_id,
-        t.title AS todo_title,
-        t.status AS todo_status,
-        t.estimate_minutes,
+        te.cycle_item_id,
+        t.title AS task_title,
+        ci.status AS cycle_item_status,
+        ci.estimate_minutes,
         te.started_at,
         te.ended_at,
         te.duration_seconds
       FROM time_entries te
-      JOIN todos t ON t.id = te.todo_id
-      WHERE t.cycle_id IS NOT NULL
-        AND t.cycle_id != $1
-        AND t.cycle_id IN (
-          SELECT DISTINCT t2.cycle_id
-          FROM todos t2
-          JOIN time_entries te2 ON te2.todo_id = t2.id
-          WHERE t2.cycle_id IS NOT NULL AND t2.cycle_id != $2
-          ORDER BY t2.cycle_id DESC
+      JOIN cycle_items ci ON ci.id = te.cycle_item_id
+      JOIN tasks t ON t.id = ci.task_id
+      WHERE ci.cycle_id != $1
+        AND ci.cycle_id IN (
+          SELECT DISTINCT ci2.cycle_id
+          FROM cycle_items ci2
+          JOIN time_entries te2 ON te2.cycle_item_id = ci2.id
+          WHERE ci2.cycle_id != $2
+          ORDER BY ci2.cycle_id DESC
           LIMIT $3
         )
       ORDER BY te.started_at ASC`,
@@ -783,9 +966,9 @@ const stats = {
 
     return rows.map((row) => ({
       id: row.id,
-      todoId: row.todo_id,
-      todoTitle: row.todo_title,
-      todoStatus: row.todo_status,
+      cycleItemId: row.cycle_item_id,
+      taskTitle: row.task_title,
+      cycleItemStatus: row.cycle_item_status,
       estimateMinutes: row.estimate_minutes,
       startedAt: row.started_at,
       endedAt: row.ended_at,
@@ -795,12 +978,98 @@ const stats = {
 };
 
 // ---------------------------------------------------------------------------
+// db.cycles
+// ---------------------------------------------------------------------------
+
+const cycles = {
+  /**
+   * Create continuations for unfinished cycle_items from past cycles.
+   *
+   * For each past-cycle cycle_item that is not 'done':
+   *  1. Delete orphaned open time entries
+   *  2. Create a continuation cycle_item for today with remaining estimate
+   *  3. Leave the original cycle_item untouched
+   */
+  async rollover(): Promise<void> {
+    const d = await getDb();
+    const today = format(startOfToday(), "yyyy-MM-dd");
+    const now = nowISO();
+
+    // 1. Delete stale open time entries for past-cycle non-done items
+    await d.execute(
+      `DELETE FROM time_entries
+       WHERE ended_at IS NULL
+         AND cycle_item_id IN (
+           SELECT id FROM cycle_items
+           WHERE cycle_id < $1
+             AND status != 'done'
+         )`,
+      [today],
+    );
+
+    // 2. Find all past-cycle items that need continuation
+    const staleItems = await d.select<
+      (CycleItemRow & { task_estimate: number | null; total_tracked: number })[]
+    >(
+      `SELECT ci.*,
+              t.estimate_minutes AS task_estimate,
+              COALESCE(
+                (SELECT SUM(te.duration_seconds)
+                 FROM time_entries te
+                 JOIN cycle_items ci2 ON ci2.id = te.cycle_item_id
+                 WHERE ci2.task_id = ci.task_id
+                   AND te.duration_seconds IS NOT NULL),
+                0
+              ) AS total_tracked
+       FROM cycle_items ci
+       JOIN tasks t ON t.id = ci.task_id
+       WHERE ci.cycle_id < $1
+         AND ci.status != 'done'
+         -- Skip if a continuation already exists for today
+         AND NOT EXISTS (
+           SELECT 1 FROM cycle_items ci3
+           WHERE ci3.task_id = ci.task_id AND ci3.cycle_id = $2
+         )`,
+      [today, today],
+    );
+
+    // 3. Create continuations for today
+    for (const item of staleItems) {
+      let remainingEstimate: number | null = null;
+
+      if (item.task_estimate !== null) {
+        const trackedMinutes = Math.floor(item.total_tracked / 60);
+        const raw = item.task_estimate - trackedMinutes;
+        // Round up to nearest 15min, minimum 15min
+        remainingEstimate = Math.max(15, Math.ceil(raw / 15) * 15);
+      }
+
+      const newId = generateId();
+
+      await d.execute(
+        `INSERT INTO cycle_items (id, task_id, cycle_id, status, estimate_minutes, position, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [newId, item.task_id, today, "todo", remainingEstimate, item.position, now, now],
+      );
+
+      await d.execute(
+        `INSERT INTO status_transitions (id, cycle_item_id, from_status, to_status, transitioned_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [generateId(), newId, null, "todo", now],
+      );
+    }
+  },
+};
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
 export const db = {
-  todos,
+  tasks,
+  cycleItems,
   labels,
   timeEntries,
   stats,
+  cycles,
 };
