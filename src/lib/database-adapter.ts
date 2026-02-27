@@ -129,6 +129,11 @@ async function createBrowserAdapter(): Promise<DatabaseAdapter> {
   ).default;
   db.exec(migrationSql);
 
+  const migration2Sql = (
+    await import("../../migrations/0002_tasks_and_cycle_items.sql?raw")
+  ).default;
+  db.exec(migration2Sql);
+
   // Enable foreign keys
   db.run("PRAGMA foreign_keys = ON");
 
