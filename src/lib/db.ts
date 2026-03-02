@@ -490,6 +490,66 @@ const cycleItems = {
   },
 
   /**
+   * List all cycle_items for a given task, across all cycles.
+   * Returns fully hydrated objects with parent task and time entries,
+   * ordered by cycle date descending (newest first).
+   */
+  async listForTask(taskId: string): Promise<CycleItem[]> {
+    const d = await getDb();
+
+    const rows = await d.select<CycleItemRow[]>(
+      "SELECT * FROM cycle_items WHERE task_id = $1 ORDER BY cycle_id DESC",
+      [taskId],
+    );
+
+    if (rows.length === 0) return [];
+
+    const ciIds = rows.map((r) => r.id);
+
+    // Fetch the parent task
+    const taskRow = (
+      await d.select<TaskRow[]>("SELECT * FROM tasks WHERE id = $1", [taskId])
+    )[0];
+    if (!taskRow) return [];
+
+    const labelRows = await d.select<(TaskLabelRow & LabelRow)[]>(
+      `SELECT tl.task_id, l.id, l.name, l.color
+       FROM task_labels tl
+       JOIN labels l ON l.id = tl.label_id
+       WHERE tl.task_id = $1`,
+      [taskId],
+    );
+
+    const labels = labelRows.map(labelFromRow);
+
+    // Derive task status from all cycle_items
+    const task = taskFromRow(
+      taskRow,
+      labels,
+      deriveTaskStatus(rows.map((r) => ({ status: r.status as CycleItemStatus }))),
+    );
+
+    // Batch-fetch time entries
+    const teQuery = `
+      SELECT * FROM time_entries
+      WHERE cycle_item_id IN ${inClause(ciIds.length, 1)}
+      ORDER BY started_at ASC
+    `;
+    const teRows = await d.select<TimeEntryRow[]>(teQuery, ciIds);
+
+    const entriesByCi = new Map<string, TimeEntry[]>();
+    for (const row of teRows) {
+      const list = entriesByCi.get(row.cycle_item_id) ?? [];
+      list.push(timeEntryFromRow(row));
+      entriesByCi.set(row.cycle_item_id, list);
+    }
+
+    return rows.map((row) =>
+      cycleItemFromRow(row, task, entriesByCi.get(row.id) ?? []),
+    );
+  },
+
+  /**
    * Assign a task to a cycle. Creates a new cycle_item.
    * If the task already has a cycle_item for that date, this is a no-op.
    */
@@ -849,10 +909,11 @@ const stats = {
         SUM(CASE WHEN ci.status = 'done' THEN 1 ELSE 0 END)           AS completed_items,
         SUM(CASE WHEN ci.status = 'in_progress' THEN 1 ELSE 0 END)    AS in_progress_items,
         SUM(CASE WHEN ci.status = 'todo' THEN 1 ELSE 0 END)           AS todo_items,
-        COALESCE(SUM(ci.estimate_minutes), 0)                          AS total_estimate_minutes,
-        COALESCE(SUM(CASE WHEN ci.status = 'done' THEN ci.estimate_minutes ELSE 0 END), 0) AS completed_estimate_minutes,
+        COALESCE(SUM(COALESCE(ci.estimate_minutes, t.estimate_minutes)), 0) AS total_estimate_minutes,
+        COALESCE(SUM(CASE WHEN ci.status = 'done' THEN COALESCE(ci.estimate_minutes, t.estimate_minutes) ELSE 0 END), 0) AS completed_estimate_minutes,
         COALESCE(SUM(te.total_seconds), 0)                             AS total_tracked_seconds
       FROM cycle_items ci
+      JOIN tasks t ON t.id = ci.task_id
       LEFT JOIN (
         SELECT cycle_item_id, SUM(duration_seconds) AS total_seconds
         FROM time_entries
@@ -905,7 +966,7 @@ const stats = {
         te.cycle_item_id,
         t.title AS task_title,
         ci.status AS cycle_item_status,
-        ci.estimate_minutes,
+        COALESCE(ci.estimate_minutes, t.estimate_minutes) AS estimate_minutes,
         te.started_at,
         te.ended_at,
         te.duration_seconds
@@ -944,7 +1005,7 @@ const stats = {
         te.cycle_item_id,
         t.title AS task_title,
         ci.status AS cycle_item_status,
-        ci.estimate_minutes,
+        COALESCE(ci.estimate_minutes, t.estimate_minutes) AS estimate_minutes,
         te.started_at,
         te.ended_at,
         te.duration_seconds
@@ -1073,3 +1134,5 @@ export const db = {
   stats,
   cycles,
 };
+
+

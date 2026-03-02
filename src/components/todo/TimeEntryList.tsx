@@ -12,6 +12,8 @@ import type { TimeEntry } from "@/lib/types";
 
 interface TimeEntryListProps {
   cycleItemId: string;
+  /** The cycle date (YYYY-MM-DD) — used as the base date when adding entries. */
+  cycleDate?: string;
   timeEntries: TimeEntry[];
   onUpdate: () => void;
 }
@@ -22,7 +24,9 @@ function formatTime(iso: string): string {
 
 /** Build a UTC ISO string from a date string (YYYY-MM-DD) and local HH:mm. */
 function localTimeToISO(dateStr: string, hhmm: string): string {
-  const [h, m] = hhmm.split(":").map(Number);
+  const parts = hhmm.split(":").map(Number);
+  const h = parts[0] ?? 0;
+  const m = parts[1] ?? 0;
   const d = new Date(dateStr);
   d.setHours(h, m, 0, 0);
   return d.toISOString();
@@ -36,7 +40,7 @@ function entryDuration(entry: TimeEntry): number {
   return 0;
 }
 
-export function TimeEntryList({ cycleItemId, timeEntries, onUpdate }: TimeEntryListProps) {
+export function TimeEntryList({ cycleItemId, cycleDate, timeEntries, onUpdate }: TimeEntryListProps) {
   const elapsed = useTimer(timeEntries);
   const [expanded, setExpanded] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -76,9 +80,9 @@ export function TimeEntryList({ cycleItemId, timeEntries, onUpdate }: TimeEntryL
 
   const addEntry = async () => {
     if (!addStart || !addEnd) return;
-    const today = format(new Date(), "yyyy-MM-dd");
-    const startedAt = localTimeToISO(today, addStart);
-    const endedAt = localTimeToISO(today, addEnd);
+    const baseDate = cycleDate ?? format(new Date(), "yyyy-MM-dd");
+    const startedAt = localTimeToISO(baseDate, addStart);
+    const endedAt = localTimeToISO(baseDate, addEnd);
     const durationSeconds = Math.round(
       (new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 1000,
     );

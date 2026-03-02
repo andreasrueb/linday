@@ -12,8 +12,10 @@ import { StatusBadge } from "@/components/todo/StatusBadge";
 import { EstimatePicker } from "@/components/todo/EstimatePicker";
 import { LabelPicker } from "@/components/todo/LabelPicker";
 import { LabelBadge } from "@/components/todo/LabelBadge";
+import { TimeEntryList } from "@/components/todo/TimeEntryList";
+import { formatCycleDate } from "@/lib/format";
 import { db } from "@/lib/db";
-import type { Task } from "@/lib/types";
+import type { Task, CycleItem } from "@/lib/types";
 
 interface TodoDetailViewProps {
   todoId: string;
@@ -32,6 +34,7 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
   const onBack = () => router.history.back();
 
   const [task, setTask] = useState<Task | null>(null);
+  const [cycleItems, setCycleItems] = useState<CycleItem[]>([]);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [loading, setLoading] = useState(true);
@@ -39,12 +42,16 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const t = await db.tasks.get(taskId);
+      const [t, items] = await Promise.all([
+        db.tasks.get(taskId),
+        db.cycleItems.listForTask(taskId),
+      ]);
       if (t) {
         setTask(t);
         setTitle(t.title);
         setDescription(t.description ?? "");
       }
+      setCycleItems(items);
     } finally {
       setLoading(false);
     }
@@ -187,13 +194,36 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
 
             <Separator />
 
-            {/* Time Tracked placeholder — entries belong to cycle_items now */}
+            {/* Time Tracked — show entries grouped by cycle_item */}
             <div>
               <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 Time Tracked
               </span>
-              <div className="mt-1 px-2 py-1.5 text-[13px] text-muted-foreground">
-                View time entries in Cycles
+              <div className="mt-1">
+                {cycleItems.length === 0 ? (
+                  <div className="px-2 py-1.5 text-[13px] text-muted-foreground">
+                    No time entries yet
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {cycleItems.map((item) => (
+                      <div key={item.id}>
+                        <div className="flex items-center gap-1.5 px-2 py-0.5">
+                          <StatusBadge status={item.status} size={10} />
+                          <span className="text-[11px] text-muted-foreground">
+                            {formatCycleDate(item.cycleId)}
+                          </span>
+                        </div>
+                        <TimeEntryList
+                          cycleItemId={item.id}
+                          cycleDate={item.cycleId}
+                          timeEntries={item.timeEntries}
+                          onUpdate={refresh}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
