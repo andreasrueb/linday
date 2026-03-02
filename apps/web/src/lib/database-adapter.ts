@@ -1,11 +1,9 @@
 /**
- * Database adapter that works in both Tauri (native SQLite) and browser (sql.js WASM).
- *
- * Usage: const db = await createDatabase();
- * Then:  db.select<Row[]>(sql, params) and db.execute(sql, params)
+ * Web-first offline database adapter.
  */
 
 import type { BindParams } from "sql.js";
+import { DEFAULT_CAPABILITIES } from "@linday/shared";
 
 export interface DatabaseAdapter {
   select<T>(sql: string, params?: unknown[]): Promise<T>;
@@ -76,36 +74,7 @@ function convertPlaceholders(sql: string): string {
 // ---------------------------------------------------------------------------
 
 export async function createDatabase(): Promise<DatabaseAdapter> {
-  // Check for Tauri environment
-  if (
-    typeof window !== "undefined" &&
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__
-  ) {
-    return createTauriAdapter();
-  }
   return createBrowserAdapter();
-}
-
-// ---------------------------------------------------------------------------
-// Tauri adapter — delegates directly to @tauri-apps/plugin-sql
-// ---------------------------------------------------------------------------
-
-async function createTauriAdapter(): Promise<DatabaseAdapter> {
-  const { default: Database } = await import("@tauri-apps/plugin-sql");
-  const db = await Database.load("sqlite:linday.db");
-
-  return {
-    select<T>(sql: string, params?: unknown[]): Promise<T> {
-      return db.select<T>(sql, params);
-    },
-    async execute(
-      sql: string,
-      params?: unknown[],
-    ): Promise<{ rowsAffected: number }> {
-      const result = await db.execute(sql, params);
-      return { rowsAffected: result.rowsAffected };
-    },
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -113,6 +82,10 @@ async function createTauriAdapter(): Promise<DatabaseAdapter> {
 // ---------------------------------------------------------------------------
 
 async function createBrowserAdapter(): Promise<DatabaseAdapter> {
+  if (DEFAULT_CAPABILITIES.syncMode !== "local_only") {
+    throw new Error("Remote sync mode is not implemented for the web runtime yet.");
+  }
+
   const initSqlJs = (await import("sql.js")).default;
 
   const SQL = await initSqlJs({

@@ -1,16 +1,6 @@
-// ---------------------------------------------------------------------------
-// Statuses
-// ---------------------------------------------------------------------------
-
-/** Status for a cycle_item within a specific cycle. */
 export type CycleItemStatus = "todo" | "in_progress" | "done";
 
-/** Derived status for a task across all its cycle_items. */
 export type TaskStatus = "backlog" | "planned" | "in_progress" | "done";
-
-// ---------------------------------------------------------------------------
-// Core entities
-// ---------------------------------------------------------------------------
 
 export interface Task {
   id: string;
@@ -20,7 +10,6 @@ export interface Task {
   position: number;
   createdAt: string;
   updatedAt: string;
-  /** Derived from cycle_items — not stored in DB. */
   status: TaskStatus;
   labels: Label[];
 }
@@ -34,9 +23,7 @@ export interface CycleItem {
   position: number;
   createdAt: string;
   updatedAt: string;
-  /** Hydrated from the parent task. */
   task: Task;
-  /** Time entries for this cycle_item. */
   timeEntries: TimeEntry[];
 }
 

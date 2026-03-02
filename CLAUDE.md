@@ -1,6 +1,6 @@
 ---
-description: Tauri v2 desktop app with Vite + React frontend, Bun as package manager.
-globs: "*.ts, *.tsx, *.html, *.css, *.js, *.jsx, package.json, *.rs, *.toml"
+description: Web-first Bun monorepo with Vite + React frontend and shared package.
+globs: "*.ts, *.tsx, *.html, *.css, *.js, *.jsx, package.json"
 alwaysApply: false
 ---
 
@@ -15,11 +15,12 @@ Use Bun as the package manager (not npm/pnpm/yarn):
 
 ## Development
 
-This is a **Tauri v2 desktop app**. The frontend is React + Vite, the backend shell is Rust.
+This is a **web-first monorepo**. The primary app is `apps/web`.
 
-- `bun tauri dev` — start the dev server and open the Tauri window
-- `bun tauri build` — build the production desktop app
-- `bun run dev` — start Vite dev server only (no Tauri window)
+- `bun run dev` — start the web app (`apps/web`) in Vite
+- `bun run build` — build the web app
+- `bun run test` — run web tests
+- `bun run check` — run TypeScript checks
 
 ## Dev Environment
 
@@ -33,17 +34,13 @@ Uses **Vite** for bundling (not Bun.serve or Bun's HTML imports).
 - React 19 + TypeScript
 - Tailwind CSS v4 via `@tailwindcss/vite` plugin
 - shadcn/ui components
-- Path alias: `@/` maps to `./src/`
+- Path alias: `@/` maps to `apps/web/src/`
+- Shared package: `@linday/shared`
 
 ## Storage
 
-Uses **SQLite** via `@tauri-apps/plugin-sql` (not Postgres, not Drizzle).
+Uses **SQLite in the browser** via `sql.js` + IndexedDB persistence (offline-first, local-only by default).
 Database queries are made directly from the frontend — no REST API layer.
-
-## Rust Backend
-
-The `src-tauri/` directory contains the Rust backend. It's minimal — just plugin setup.
-Use `cargo add --manifest-path src-tauri/Cargo.toml <crate>` to add Rust dependencies.
 
 ## Testing
 
