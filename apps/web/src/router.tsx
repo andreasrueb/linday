@@ -11,6 +11,7 @@ import { TodayView } from "@/views/TodayView";
 import { CyclesView } from "@/views/CyclesView";
 import { TodoDetailView } from "@/views/TodoDetailView";
 import { BacklogView } from "@/views/BacklogView";
+import { SettingsView } from "@/views/SettingsView";
 
 // ---------------------------------------------------------------------------
 // Root layout — sidebar + outlet
@@ -78,6 +79,12 @@ const todoDetailRoute = createRoute({
   },
 });
 
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings",
+  component: SettingsView,
+});
+
 // ---------------------------------------------------------------------------
 // Route tree & router
 // ---------------------------------------------------------------------------
@@ -90,6 +97,7 @@ const routeTree = rootRoute.addChildren([
   planningRoute,
   cyclesRoute,
   todoDetailRoute,
+  settingsRoute,
 ]);
 
 export const router = createRouter({

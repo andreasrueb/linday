@@ -4,6 +4,7 @@ import {
   LayoutGrid,
   BarChart3,
   Inbox,
+  Settings,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCycleStats } from "@/hooks/useCycleStats";
@@ -108,6 +109,16 @@ export function Sidebar() {
             </div>
           </div>
         </nav>
+      </div>
+
+      {/* Bottom actions */}
+      <div className="mt-auto px-2 pb-3">
+        <SidebarLink
+          icon={Settings}
+          label="Settings"
+          to="/settings"
+          active={pathname === "/settings"}
+        />
       </div>
     </aside>
   );

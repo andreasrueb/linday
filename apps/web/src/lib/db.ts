@@ -112,6 +112,41 @@ interface CycleTimeEntryRow {
 }
 
 // ---------------------------------------------------------------------------
+// Admin types
+// ---------------------------------------------------------------------------
+
+export interface AdminSnapshotV1 {
+  version: 1;
+  exportedAt: string;
+  tasks: Record<string, unknown>[];
+  labels: Record<string, unknown>[];
+  taskLabels: Record<string, unknown>[];
+  cycleItems: Record<string, unknown>[];
+  timeEntries: Record<string, unknown>[];
+  statusTransitions: Record<string, unknown>[];
+}
+
+export interface ImportResult {
+  dryRun: boolean;
+  errors: string[];
+  deletedCounts: Record<string, number>;
+  insertedCounts: Record<string, number>;
+}
+
+export interface CleanupFinding {
+  type: "duplicate_labels" | "empty_tasks" | "invalid_time_entries" | "orphaned_cycle_items";
+  description: string;
+  count: number;
+  ids: string[];
+}
+
+export interface CleanupResult {
+  dryRun: boolean;
+  applied: string[];
+  deletedCounts: Record<string, number>;
+}
+
+// ---------------------------------------------------------------------------
 // Converters
 // ---------------------------------------------------------------------------
 
@@ -1123,6 +1158,481 @@ const cycles = {
 };
 
 // ---------------------------------------------------------------------------
+// db.admin
+// ---------------------------------------------------------------------------
+
+const admin = {
+  /**
+   * Export a full snapshot of all tables as a JSON-serializable object.
+   */
+  async exportSnapshot(): Promise<AdminSnapshotV1> {
+    const d = await getDb();
+    const taskRows = await d.select<Record<string, unknown>[]>(
+      "SELECT * FROM tasks ORDER BY created_at ASC, id ASC",
+    );
+    const labelRows = await d.select<Record<string, unknown>[]>(
+      "SELECT * FROM labels ORDER BY name ASC, id ASC",
+    );
+    const taskLabelRows = await d.select<Record<string, unknown>[]>(
+      "SELECT * FROM task_labels ORDER BY task_id ASC, label_id ASC",
+    );
+    const cycleItemRows = await d.select<Record<string, unknown>[]>(
+      "SELECT * FROM cycle_items ORDER BY created_at ASC, id ASC",
+    );
+    const timeEntryRows = await d.select<Record<string, unknown>[]>(
+      "SELECT * FROM time_entries ORDER BY started_at ASC, id ASC",
+    );
+    const statusTransitionRows = await d.select<Record<string, unknown>[]>(
+      "SELECT * FROM status_transitions ORDER BY transitioned_at ASC, id ASC",
+    );
+
+    return {
+      version: 1,
+      exportedAt: nowISO(),
+      tasks: taskRows,
+      labels: labelRows,
+      taskLabels: taskLabelRows,
+      cycleItems: cycleItemRows,
+      timeEntries: timeEntryRows,
+      statusTransitions: statusTransitionRows,
+    };
+  },
+
+  /**
+   * Trigger a browser download of the snapshot as JSON.
+   */
+  async downloadSnapshot(): Promise<void> {
+    const snapshot = await admin.exportSnapshot();
+    const json = JSON.stringify(snapshot, null, 2);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `linday-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  },
+
+  /**
+   * Validate that an unknown input is a valid AdminSnapshotV1.
+   */
+  validateSnapshot(input: unknown): {
+    valid: boolean;
+    errors: string[];
+    snapshot: AdminSnapshotV1 | null;
+  } {
+    const errors: string[] = [];
+
+    if (typeof input !== "object" || input === null) {
+      return { valid: false, errors: ["Input is not an object"], snapshot: null };
+    }
+
+    const obj = input as Record<string, unknown>;
+
+    if (obj.version !== 1) {
+      errors.push(`Unsupported version: ${String(obj.version)}. Expected 1.`);
+    }
+
+    const requiredArrays = [
+      "tasks",
+      "labels",
+      "taskLabels",
+      "cycleItems",
+      "timeEntries",
+      "statusTransitions",
+    ] as const;
+
+    for (const key of requiredArrays) {
+      if (!Array.isArray(obj[key])) {
+        errors.push(`Missing or invalid field: "${key}" must be an array.`);
+      }
+    }
+
+    if (errors.length > 0) {
+      return { valid: false, errors, snapshot: null };
+    }
+
+    // Validate required fields on each entity
+    const taskRows = obj.tasks as Record<string, unknown>[];
+    for (let i = 0; i < taskRows.length; i++) {
+      const row = taskRows[i]!;
+      if (!row.id) errors.push(`tasks[${i}]: missing "id"`);
+      if (!row.title && row.title !== "") errors.push(`tasks[${i}]: missing "title"`);
+    }
+
+    const labelRows = obj.labels as Record<string, unknown>[];
+    for (let i = 0; i < labelRows.length; i++) {
+      const row = labelRows[i]!;
+      if (!row.id) errors.push(`labels[${i}]: missing "id"`);
+      if (!row.name) errors.push(`labels[${i}]: missing "name"`);
+    }
+
+    const cycleItemRows = obj.cycleItems as Record<string, unknown>[];
+    for (let i = 0; i < cycleItemRows.length; i++) {
+      const row = cycleItemRows[i]!;
+      if (!row.id) errors.push(`cycleItems[${i}]: missing "id"`);
+      if (!row.task_id) errors.push(`cycleItems[${i}]: missing "task_id"`);
+      if (!row.cycle_id) errors.push(`cycleItems[${i}]: missing "cycle_id"`);
+    }
+
+    if (errors.length > 0) {
+      return { valid: false, errors, snapshot: null };
+    }
+
+    return { valid: true, errors: [], snapshot: obj as unknown as AdminSnapshotV1 };
+  },
+
+  /**
+   * Import a snapshot. In replace mode, deletes all existing data first.
+   * Supports dry-run to preview impact without writing.
+   */
+  async importSnapshot(
+    snapshot: AdminSnapshotV1,
+    opts: { mode: "replace"; dryRun: boolean },
+  ): Promise<ImportResult> {
+    const d = await getDb();
+    const errors: string[] = [];
+    const deletedCounts: Record<string, number> = {};
+    const insertedCounts: Record<string, number> = {};
+
+    // Count existing rows
+    const tables = [
+      "status_transitions",
+      "time_entries",
+      "task_labels",
+      "cycle_items",
+      "tasks",
+      "labels",
+    ];
+
+    for (const table of tables) {
+      const [row] = await d.select<{ cnt: number }[]>(
+        `SELECT COUNT(*) AS cnt FROM ${table}`,
+      );
+      deletedCounts[table] = row?.cnt ?? 0;
+    }
+
+    // Count incoming rows
+    insertedCounts.labels = snapshot.labels.length;
+    insertedCounts.tasks = snapshot.tasks.length;
+    insertedCounts.task_labels = snapshot.taskLabels.length;
+    insertedCounts.cycle_items = snapshot.cycleItems.length;
+    insertedCounts.time_entries = snapshot.timeEntries.length;
+    insertedCounts.status_transitions = snapshot.statusTransitions.length;
+
+    if (opts.dryRun) {
+      return { dryRun: true, errors, deletedCounts, insertedCounts };
+    }
+
+    // Delete in FK-safe order
+    for (const table of tables) {
+      await d.execute(`DELETE FROM ${table}`);
+    }
+
+    // Insert labels
+    for (const row of snapshot.labels) {
+      await d.execute(
+        "INSERT INTO labels (id, name, color) VALUES ($1, $2, $3)",
+        [row.id, row.name, row.color],
+      );
+    }
+
+    // Insert tasks
+    for (const row of snapshot.tasks) {
+      await d.execute(
+        `INSERT INTO tasks (id, title, description, estimate_minutes, position, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          row.id,
+          row.title,
+          row.description ?? null,
+          row.estimate_minutes ?? null,
+          row.position ?? 0,
+          row.created_at,
+          row.updated_at,
+        ],
+      );
+    }
+
+    // Insert task_labels
+    for (const row of snapshot.taskLabels) {
+      await d.execute(
+        "INSERT OR IGNORE INTO task_labels (task_id, label_id) VALUES ($1, $2)",
+        [row.task_id, row.label_id],
+      );
+    }
+
+    // Insert cycle_items
+    for (const row of snapshot.cycleItems) {
+      await d.execute(
+        `INSERT INTO cycle_items (id, task_id, cycle_id, status, estimate_minutes, position, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          row.id,
+          row.task_id,
+          row.cycle_id,
+          row.status ?? "todo",
+          row.estimate_minutes ?? null,
+          row.position ?? 0,
+          row.created_at,
+          row.updated_at,
+        ],
+      );
+    }
+
+    // Insert time_entries
+    for (const row of snapshot.timeEntries) {
+      await d.execute(
+        `INSERT INTO time_entries (id, cycle_item_id, started_at, ended_at, duration_seconds)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          row.id,
+          row.cycle_item_id,
+          row.started_at,
+          row.ended_at ?? null,
+          row.duration_seconds ?? null,
+        ],
+      );
+    }
+
+    // Insert status_transitions
+    for (const row of snapshot.statusTransitions) {
+      await d.execute(
+        `INSERT INTO status_transitions (id, cycle_item_id, from_status, to_status, transitioned_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          row.id,
+          row.cycle_item_id,
+          row.from_status ?? null,
+          row.to_status,
+          row.transitioned_at,
+        ],
+      );
+    }
+
+    return { dryRun: false, errors, deletedCounts, insertedCounts };
+  },
+
+  /**
+   * Analyze the database for cleanup opportunities.
+   */
+  async analyzeCleanup(): Promise<CleanupFinding[]> {
+    const d = await getDb();
+    const findings: CleanupFinding[] = [];
+
+    // 1. Duplicate labels by normalized name
+    const dupLabelRows = await d.select<{
+      normalized: string;
+      ids: string;
+      cnt: number;
+    }[]>(
+      `SELECT LOWER(TRIM(name)) AS normalized, GROUP_CONCAT(id) AS ids, COUNT(*) AS cnt
+       FROM labels
+       GROUP BY LOWER(TRIM(name))
+       HAVING COUNT(*) > 1`,
+    );
+    for (const row of dupLabelRows) {
+      const ids = row.ids.split(",");
+      findings.push({
+        type: "duplicate_labels",
+        description: `Label "${row.normalized}" has ${row.cnt} duplicates`,
+        count: row.cnt,
+        ids,
+      });
+    }
+
+    // 2. Empty tasks (blank/whitespace title)
+    const emptyTaskRows = await d.select<{ id: string }[]>(
+      "SELECT id FROM tasks WHERE TRIM(title) = ''",
+    );
+    if (emptyTaskRows.length > 0) {
+      findings.push({
+        type: "empty_tasks",
+        description: `${emptyTaskRows.length} task(s) with empty title`,
+        count: emptyTaskRows.length,
+        ids: emptyTaskRows.map((r) => r.id),
+      });
+    }
+
+    // 3. Invalid time entries (non-positive duration)
+    const invalidTeRows = await d.select<{ id: string }[]>(
+      "SELECT id FROM time_entries WHERE duration_seconds IS NOT NULL AND duration_seconds <= 0",
+    );
+    if (invalidTeRows.length > 0) {
+      findings.push({
+        type: "invalid_time_entries",
+        description: `${invalidTeRows.length} time entry(ies) with zero or negative duration`,
+        count: invalidTeRows.length,
+        ids: invalidTeRows.map((r) => r.id),
+      });
+    }
+
+    // 4. Orphaned cycle items (task_id not in tasks)
+    const orphanedCiRows = await d.select<{ id: string }[]>(
+      `SELECT ci.id FROM cycle_items ci
+       WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = ci.task_id)`,
+    );
+    if (orphanedCiRows.length > 0) {
+      findings.push({
+        type: "orphaned_cycle_items",
+        description: `${orphanedCiRows.length} cycle item(s) referencing non-existent tasks`,
+        count: orphanedCiRows.length,
+        ids: orphanedCiRows.map((r) => r.id),
+      });
+    }
+
+    return findings;
+  },
+
+  /**
+   * Apply cleanup actions. Supports dry-run to preview impact.
+   */
+  async applyCleanup(
+    types: CleanupFinding["type"][],
+    opts: { dryRun: boolean },
+  ): Promise<CleanupResult> {
+    const findings = await admin.analyzeCleanup();
+    const applied: string[] = [];
+    const deletedCounts: Record<string, number> = {};
+
+    for (const type of types) {
+      const finding = findings.find((f) => f.type === type);
+      if (!finding || finding.ids.length === 0) continue;
+
+      if (!opts.dryRun) {
+        const d = await getDb();
+
+        switch (type) {
+          case "duplicate_labels": {
+            // Keep the first ID, delete the rest
+            const idsToDelete = finding.ids.slice(1);
+            for (const id of idsToDelete) {
+              await d.execute("DELETE FROM labels WHERE id = $1", [id]);
+            }
+            deletedCounts.labels = (deletedCounts.labels ?? 0) + idsToDelete.length;
+            break;
+          }
+          case "empty_tasks": {
+            for (const id of finding.ids) {
+              await d.execute("DELETE FROM tasks WHERE id = $1", [id]);
+            }
+            deletedCounts.tasks = (deletedCounts.tasks ?? 0) + finding.ids.length;
+            break;
+          }
+          case "invalid_time_entries": {
+            for (const id of finding.ids) {
+              await d.execute("DELETE FROM time_entries WHERE id = $1", [id]);
+            }
+            deletedCounts.time_entries =
+              (deletedCounts.time_entries ?? 0) + finding.ids.length;
+            break;
+          }
+          case "orphaned_cycle_items": {
+            for (const id of finding.ids) {
+              await d.execute("DELETE FROM cycle_items WHERE id = $1", [id]);
+            }
+            deletedCounts.cycle_items =
+              (deletedCounts.cycle_items ?? 0) + finding.ids.length;
+            break;
+          }
+        }
+      } else {
+        // Dry run: report what would be deleted
+        switch (type) {
+          case "duplicate_labels":
+            deletedCounts.labels =
+              (deletedCounts.labels ?? 0) + finding.ids.slice(1).length;
+            break;
+          case "empty_tasks":
+            deletedCounts.tasks =
+              (deletedCounts.tasks ?? 0) + finding.ids.length;
+            break;
+          case "invalid_time_entries":
+            deletedCounts.time_entries =
+              (deletedCounts.time_entries ?? 0) + finding.ids.length;
+            break;
+          case "orphaned_cycle_items":
+            deletedCounts.cycle_items =
+              (deletedCounts.cycle_items ?? 0) + finding.ids.length;
+            break;
+        }
+      }
+      applied.push(type);
+    }
+
+    return { dryRun: opts.dryRun, applied, deletedCounts };
+  },
+
+  /**
+   * Delete all data from all tables (nuclear reset).
+   */
+  async resetAllData(): Promise<void> {
+    const d = await getDb();
+    const tables = [
+      "status_transitions",
+      "time_entries",
+      "task_labels",
+      "cycle_items",
+      "tasks",
+      "labels",
+    ];
+    for (const table of tables) {
+      await d.execute(`DELETE FROM ${table}`);
+    }
+  },
+
+  /**
+   * List all rows from a table. Table name is validated against an allowlist.
+   */
+  async listTable(table: string): Promise<Record<string, unknown>[]> {
+    const allowedTables = [
+      "tasks",
+      "labels",
+      "task_labels",
+      "cycle_items",
+      "time_entries",
+      "status_transitions",
+    ];
+    if (!allowedTables.includes(table)) {
+      throw new Error(`Table "${table}" is not allowed`);
+    }
+    const d = await getDb();
+    return d.select<Record<string, unknown>[]>(`SELECT * FROM ${table}`);
+  },
+
+  /**
+   * Delete specific rows by ID from a table.
+   */
+  async deleteRows(table: string, ids: string[]): Promise<number> {
+    const allowedTables = [
+      "tasks",
+      "labels",
+      "task_labels",
+      "cycle_items",
+      "time_entries",
+      "status_transitions",
+    ];
+    if (!allowedTables.includes(table)) {
+      throw new Error(`Table "${table}" is not allowed`);
+    }
+    if (ids.length === 0) return 0;
+    const d = await getDb();
+    let deleted = 0;
+    // task_labels uses composite PK, so skip for now (only delete by single id)
+    if (table === "task_labels") {
+      throw new Error("Deleting task_labels by ID is not supported. Delete the task or label instead.");
+    }
+    for (const id of ids) {
+      const result = await d.execute(`DELETE FROM ${table} WHERE id = $1`, [id]);
+      deleted += result.rowsAffected;
+    }
+    return deleted;
+  },
+};
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
@@ -1133,6 +1643,7 @@ export const db = {
   timeEntries,
   stats,
   cycles,
+  admin,
 };
 
 
