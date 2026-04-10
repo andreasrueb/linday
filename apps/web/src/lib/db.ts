@@ -594,6 +594,14 @@ const cycleItems = {
     opts?: { estimateMinutes?: number; position?: number },
   ): Promise<string> {
     const d = await getDb();
+
+    // Return existing cycle_item if already assigned
+    const [existing] = await d.select<{ id: string }[]>(
+      "SELECT id FROM cycle_items WHERE task_id = $1 AND cycle_id = $2",
+      [taskId, cycleId],
+    );
+    if (existing) return existing.id;
+
     const id = generateId();
     const now = nowISO();
     const position = opts?.position ?? 0;
@@ -609,7 +617,7 @@ const cycleItems = {
     }
 
     await d.execute(
-      `INSERT OR IGNORE INTO cycle_items (id, task_id, cycle_id, status, estimate_minutes, position, created_at, updated_at)
+      `INSERT INTO cycle_items (id, task_id, cycle_id, status, estimate_minutes, position, created_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [id, taskId, cycleId, "todo", estimate ?? null, position, now, now],
     );
@@ -638,10 +646,14 @@ const cycleItems = {
   /**
    * Move a cycle_item to a new status (and optionally position/cycle).
    *
-   * Business rules (same as old todos.move):
+   * Business rules:
    *  - Moving TO in_progress: pause any other active item, start a timer
    *  - Moving OUT OF in_progress: stop the timer
    *  - Only one item can be in_progress at a time (globally)
+   *  - Moving to done: mark all past incomplete cycle_items for the same task
+   *    as done. If the current item is a continuation with no tracked time,
+   *    collapse it (delete) so completion lives on the original day.
+   *    Also remove future continuations with no tracked time.
    */
   async move(
     id: string,
@@ -724,6 +736,71 @@ const cycleItems = {
           "UPDATE time_entries SET ended_at = $1, duration_seconds = $2 WHERE id = $3",
           [now, durationSeconds, entry.id],
         );
+      }
+    }
+
+    // --- Moving to "done": complete past cycle items, collapse continuation ---
+    if (newStatus === "done") {
+      const pastIncomplete = await d.select<CycleItemRow[]>(
+        `SELECT * FROM cycle_items
+         WHERE task_id = $1 AND id != $2 AND cycle_id < $3 AND status != 'done'`,
+        [current.task_id, id, current.cycle_id],
+      );
+
+      for (const pastItem of pastIncomplete) {
+        // Close any open time entries on the past item
+        const pastOpenEntries = await d.select<TimeEntryRow[]>(
+          "SELECT * FROM time_entries WHERE cycle_item_id = $1 AND ended_at IS NULL",
+          [pastItem.id],
+        );
+        for (const entry of pastOpenEntries) {
+          const started = new Date(entry.started_at).getTime();
+          const ended = new Date(now).getTime();
+          const durationSeconds = Math.round((ended - started) / 1000);
+          await d.execute(
+            "UPDATE time_entries SET ended_at = $1, duration_seconds = $2 WHERE id = $3",
+            [now, durationSeconds, entry.id],
+          );
+        }
+
+        // Mark past item as done
+        await d.execute(
+          "UPDATE cycle_items SET status = 'done', updated_at = $1 WHERE id = $2",
+          [now, pastItem.id],
+        );
+        await d.execute(
+          `INSERT INTO status_transitions (id, cycle_item_id, from_status, to_status, transitioned_at)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [generateId(), pastItem.id, pastItem.status, "done", now],
+        );
+      }
+
+      // If this is a continuation with no tracked time, collapse it back
+      if (pastIncomplete.length > 0) {
+        const [teCount] = await d.select<{ cnt: number }[]>(
+          `SELECT COUNT(*) AS cnt FROM time_entries
+           WHERE cycle_item_id = $1 AND duration_seconds IS NOT NULL AND duration_seconds > 0`,
+          [id],
+        );
+        if ((teCount?.cnt ?? 0) === 0) {
+          // Delete the continuation — past items are now marked done
+          await d.execute("DELETE FROM cycle_items WHERE id = $1", [id]);
+          return;
+        }
+      }
+
+      // Clean up future continuations with no tracked time (now unnecessary)
+      const futureContinuations = await d.select<{ id: string }[]>(
+        `SELECT ci.id FROM cycle_items ci
+         WHERE ci.task_id = $1 AND ci.id != $2 AND ci.cycle_id > $3 AND ci.status != 'done'
+           AND NOT EXISTS (
+             SELECT 1 FROM time_entries te
+             WHERE te.cycle_item_id = ci.id AND te.duration_seconds IS NOT NULL AND te.duration_seconds > 0
+           )`,
+        [current.task_id, id, current.cycle_id],
+      );
+      for (const fc of futureContinuations) {
+        await d.execute("DELETE FROM cycle_items WHERE id = $1", [fc.id]);
       }
     }
 
@@ -1081,8 +1158,8 @@ const cycles = {
   /**
    * Create continuations for unfinished cycle_items from past cycles.
    *
-   * For each past-cycle cycle_item that is not 'done':
-   *  1. Delete orphaned open time entries
+   * For each task's latest past-cycle cycle_item that is not 'done':
+   *  1. Close open time entries (cap at end of cycle day)
    *  2. Create a continuation cycle_item for today with remaining estimate
    *  3. Leave the original cycle_item untouched
    */
@@ -1091,17 +1168,31 @@ const cycles = {
     const today = format(startOfToday(), "yyyy-MM-dd");
     const now = nowISO();
 
-    // 1. Delete stale open time entries for past-cycle non-done items
-    await d.execute(
-      `DELETE FROM time_entries
-       WHERE ended_at IS NULL
-         AND cycle_item_id IN (
-           SELECT id FROM cycle_items
-           WHERE cycle_id < $1
-             AND status != 'done'
-         )`,
+    // 1. Close stale open time entries for past-cycle non-done items.
+    //    Cap at end of the cycle day to preserve tracked time.
+    const staleOpenEntries = await d.select<
+      (TimeEntryRow & { cycle_id: string })[]
+    >(
+      `SELECT te.*, ci.cycle_id FROM time_entries te
+       JOIN cycle_items ci ON ci.id = te.cycle_item_id
+       WHERE te.ended_at IS NULL
+         AND ci.cycle_id < $1
+         AND ci.status != 'done'`,
       [today],
     );
+
+    for (const entry of staleOpenEntries) {
+      const endOfCycleDay = new Date(entry.cycle_id + "T23:59:59");
+      const endTime = endOfCycleDay.toISOString();
+      const started = new Date(entry.started_at).getTime();
+      const ended = endOfCycleDay.getTime();
+      const durationSeconds = Math.max(0, Math.round((ended - started) / 1000));
+
+      await d.execute(
+        "UPDATE time_entries SET ended_at = $1, duration_seconds = $2 WHERE id = $3",
+        [endTime, durationSeconds, entry.id],
+      );
+    }
 
     // 2. Find all past-cycle items that need continuation
     const staleItems = await d.select<
@@ -1125,6 +1216,11 @@ const cycles = {
          AND NOT EXISTS (
            SELECT 1 FROM cycle_items ci3
            WHERE ci3.task_id = ci.task_id AND ci3.cycle_id = $2
+         )
+         -- Only the latest past cycle_item per task (avoid duplicate continuations)
+         AND ci.cycle_id = (
+           SELECT MAX(ci4.cycle_id) FROM cycle_items ci4
+           WHERE ci4.task_id = ci.task_id AND ci4.cycle_id < $1 AND ci4.status != 'done'
          )`,
       [today, today],
     );
