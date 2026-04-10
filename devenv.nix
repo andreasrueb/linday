@@ -16,7 +16,7 @@ in {
     };
 
     services.caddy = {
-        enable = true;
+        enable = false;
         config = ''
             linday.internal {
                 tls ${config.env.DEVENV_STATE}/mkcert/linday.internal.pem ${config.env.DEVENV_STATE}/mkcert/linday.internal-key.pem
@@ -27,15 +27,10 @@ in {
     };
 
     processes.web = {
-        exec = "cd apps/web && exec bun --bun vite dev --host 0.0.0.0 --port 8100";
-        process-compose = {
-            environment = [
-                "NODE_ENV=development"
-            ];
-            shutdown = {
-                signal = 2;
-                timeout_seconds = 5;
-            };
+        exec = "exec bun --bun vite dev --host 0.0.0.0 --port 8100";
+        cwd = "apps/web";
+        env = {
+            NODE_ENV = "development";
         };
     };
 
