@@ -1,10 +1,5 @@
+# yaml-language-server: $schema=https://devenv.sh/devenv.schema.json
+require_version: '>=2.4'
 inputs:
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
-  nixpkgs-unstable:
-    url: github:NixOS/nixpkgs/nixpkgs-unstable
-  rust-overlay:
-    url: github:oxalica/rust-overlay
-    inputs:
-      nixpkgs:
-        follows: nixpkgs

@@ -12,14 +12,9 @@ export default defineConfig({
   },
   server: {
     host: "0.0.0.0",
-    port: 8100,
+    // devenv allocates PORT per worktree.
+    port: Number(process.env.PORT) || 8100,
     strictPort: true,
-    allowedHosts: ["linday.internal"],
-    hmr: {
-      host: "linday.internal",
-      protocol: "wss",
-      clientPort: 443,
-    },
     watch: {
       ignored: ["**/.devenv/**"],
     },

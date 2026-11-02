@@ -25,8 +25,13 @@ This is a **web-first monorepo**. The primary app is `apps/web`.
 
 ## Dev Environment
 
-Managed with **devenv.sh** (Nix). Rust and Bun are provided via devenv, not installed globally.
+Managed with **devenv.sh** (Nix). Bun is provided via devenv, not installed globally.
 direnv auto-activates the shell. If tools are missing, run `devenv shell`.
+
+- `devenv up -d` / `devenv down` — run the web process in the background (port allocated per worktree, starting at 8100)
+- `logs [process] [-f]` — show or follow process logs (default: web)
+- `work-on <name> [branch]` — create the sibling worktree `../linday-<name>` and run `worktree-setup` in it
+- `worktree-setup [source]` — copy the ignored `.env*` and `*.local*` files from the main checkout
 
 ## Frontend
 

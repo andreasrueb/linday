@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 8101;
+// Outside the range devenv allocates dev server ports from (8100 upwards), so
+// the tests never collide with a running worktree.
+const PORT = 8199;
 
 /**
  * End-to-end tests run in Chromium against the production build served by
