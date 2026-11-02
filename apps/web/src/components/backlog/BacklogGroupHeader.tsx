@@ -55,6 +55,7 @@ export function BacklogGroupHeader({
           e.stopPropagation();
           onAdd();
         }}
+        aria-label="Add task"
         className="ml-auto rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-accent/60 hover:text-foreground group-hover/header:opacity-100"
       >
         <Plus className="h-3.5 w-3.5" />

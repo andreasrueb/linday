@@ -27,3 +27,7 @@ coverage
 
 # Claude Code
 skills-lock.json
+
+# Playwright
+test-results
+playwright-report
