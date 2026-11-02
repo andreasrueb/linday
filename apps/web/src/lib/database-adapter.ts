@@ -4,6 +4,7 @@
 
 import type { BindParams } from "sql.js";
 import { DEFAULT_CAPABILITIES } from "@linday/shared";
+import sqlWasmUrl from "sql.js/dist/sql-wasm-browser.wasm?url";
 
 export interface DatabaseAdapter {
   select<T>(sql: string, params?: unknown[]): Promise<T>;
@@ -89,7 +90,7 @@ async function createBrowserAdapter(): Promise<DatabaseAdapter> {
   const initSqlJs = (await import("sql.js")).default;
 
   const SQL = await initSqlJs({
-    locateFile: () => "https://sql.js.org/dist/sql-wasm.wasm",
+    locateFile: () => sqlWasmUrl,
   });
 
   // Try loading a previously persisted database
