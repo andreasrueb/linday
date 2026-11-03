@@ -6,8 +6,13 @@ import {
   Draggable,
   type DropResult,
 } from "@hello-pangea/dnd";
-import { useTasks } from "@/hooks/useTasks";
-import { db } from "@/lib/db";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import * as Effect from "effect/Effect";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { addLabelFn, createTaskFn, tasksAtom } from "@/atoms/data";
+import { runtime } from "@/atoms/runtime";
+import { Tasks } from "@/data/services";
 import { cn } from "@/lib/utils";
 import type { Task, TaskStatus, Label } from "@/lib/types";
 
@@ -27,6 +32,46 @@ function calcPosition(items: { position: number }[], destIndex: number): number 
   return (items[destIndex - 1]!.position + items[destIndex]!.position) / 2;
 }
 
+/** A drag in the backlog: new position, and the label groups left and entered. */
+interface BacklogMove {
+  readonly taskId: string;
+  readonly position: number;
+  readonly fromLabelId: string | null;
+  /** Undefined when the task stays in its group; null for "No Label". */
+  readonly toLabel?: Label | null;
+}
+
+const applyBacklogMove = (tasks: ReadonlyArray<Task>, move: BacklogMove): Task[] =>
+  tasks.map((task) => {
+    if (task.id !== move.taskId) return task;
+    if (move.toLabel === undefined) return { ...task, position: move.position };
+    const kept = task.labels.filter((label) => label.id !== move.fromLabelId);
+    return {
+      ...task,
+      position: move.position,
+      labels: move.toLabel ? [move.toLabel, ...kept.filter((l) => l.id !== move.toLabel!.id)] : kept,
+    };
+  });
+
+/** The backlog, showing drags before they are saved. */
+const backlogAtom = Atom.optimistic(tasksAtom("backlog")).pipe(Atom.withLabel("backlog"));
+
+const moveInBacklogFn = Atom.optimisticFn(backlogAtom, {
+  reducer: (current, move: BacklogMove) =>
+    AsyncResult.map(current, (tasks) => applyBacklogMove(tasks, move)),
+  fn: runtime.fn(
+    (move: BacklogMove) =>
+      Effect.gen(function* () {
+        const tasks = yield* Tasks;
+        yield* tasks.update(move.taskId, { position: move.position });
+        if (move.toLabel === undefined) return;
+        if (move.fromLabelId) yield* tasks.removeLabel(move.taskId, move.fromLabelId);
+        if (move.toLabel) yield* tasks.addLabel(move.taskId, move.toLabel.id);
+      }),
+    { concurrent: true },
+  ),
+}).pipe(Atom.withLabel("moveInBacklog"));
+
 interface LabelGroup {
   label: Label | null;
   droppableId: string;
@@ -34,7 +79,11 @@ interface LabelGroup {
 }
 
 export function BacklogView() {
-  const { tasks, loading, refresh, setTasks } = useTasks({ backlog: true });
+  const result = useAtomValue(backlogAtom);
+  const tasks: ReadonlyArray<Task> = AsyncResult.getOrElse(result, () => []);
+  const createTask = useAtomSet(createTaskFn, { mode: "promise" });
+  const addLabel = useAtomSet(addLabelFn, { mode: "promise" });
+  const moveInBacklog = useAtomSet(moveInBacklogFn);
 
   // UI state
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
@@ -129,7 +178,7 @@ export function BacklogView() {
           ? tasks[tasks.length - 1]!.position + 1000
           : 1000;
 
-      const created = await db.tasks.create({
+      const created = await createTask({
         title: data.title,
         description: data.description,
         estimateMinutes: data.estimateMinutes,
@@ -138,12 +187,10 @@ export function BacklogView() {
 
       // If created from a label group, auto-assign that label
       if (createForLabelId) {
-        await db.tasks.addLabel(created.id, createForLabelId);
+        await addLabel({ taskId: created.id, labelId: createForLabelId });
       }
-
-      refresh();
     },
-    [tasks, createForLabelId, refresh],
+    [tasks, createForLabelId, createTask, addLabel],
   );
 
   const handleDragEnd = useCallback(
@@ -173,45 +220,22 @@ export function BacklogView() {
 
       const position = calcPosition(destItems, destIndex);
 
-      // Update position optimistically
-      setTasks((prev) =>
-        prev.map((t) => {
-          if (t.id !== taskId) return t;
-          return { ...t, position };
-        }),
-      );
-
-      try {
-        // Update position
-        await db.tasks.update(taskId, { position });
-
-        // If moving between different groups, update labels
-        if (source.droppableId !== targetDroppable) {
-          const sourceLabel = source.droppableId === NO_LABEL_DROPPABLE
-            ? null
-            : source.droppableId;
-          const targetLabel = targetDroppable === NO_LABEL_DROPPABLE
-            ? null
-            : targetDroppable;
-
-          // Remove source label (if it had one)
-          if (sourceLabel) {
-            await db.tasks.removeLabel(taskId, sourceLabel);
-          }
-
-          // Add target label (if moving to a label group)
-          if (targetLabel) {
-            await db.tasks.addLabel(taskId, targetLabel);
-          }
-        }
-      } finally {
-        refresh();
+      if (source.droppableId === targetDroppable) {
+        moveInBacklog({ taskId, position, fromLabelId: null });
+        return;
       }
+      // Moving between groups also moves the task to the target's label.
+      moveInBacklog({
+        taskId,
+        position,
+        fromLabelId: source.droppableId === NO_LABEL_DROPPABLE ? null : source.droppableId,
+        toLabel: targetDroppable === NO_LABEL_DROPPABLE ? null : (destGroup?.label ?? null),
+      });
     },
-    [tasks, groups, setTasks, refresh],
+    [tasks, groups, moveInBacklog],
   );
 
-  if (loading) {
+  if (AsyncResult.isInitial(result)) {
     return (
       <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
         Loading...
@@ -276,10 +300,7 @@ export function BacklogView() {
                                     dragSnapshot.isDragging && "opacity-80",
                                   )}
                                 >
-                                  <BacklogContextMenu
-                                    task={task}
-                                    onUpdate={refresh}
-                                  >
+                                  <BacklogContextMenu task={task}>
                                     <BacklogRow
                                       task={task}
                                       onClick={() => handleRowClick(task)}

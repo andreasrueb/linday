@@ -1,4 +1,3 @@
-import { format, isToday, parseISO, isFuture } from "date-fns";
 import { useNavigate } from "@tanstack/react-router";
 import { MoreHorizontal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +11,9 @@ import {
 import { ProgressRing } from "./ProgressRing";
 import { CycleChart } from "./CycleChart";
 import { CycleStatsPanel } from "./CycleStatsPanel";
-import { formatCycleDate } from "@/lib/format";
+import { useToday } from "@/atoms/today";
+import { cyclePhase } from "@/data/time";
+import { dayParts, formatCycleDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { CycleStat } from "@/lib/types";
 
@@ -32,9 +33,11 @@ export function CycleRow({
   isLast = false,
 }: CycleRowProps) {
   const navigate = useNavigate();
-  const date = parseISO(stat.cycleId);
-  const isCurrent = isToday(date);
-  const isFutureDay = isFuture(date);
+  const today = useToday();
+  const date = dayParts(stat.cycleId);
+  const phase = cyclePhase(stat.cycleId, today);
+  const isCurrent = phase === "today";
+  const isFutureDay = phase === "future";
   const completionPct =
     stat.totalItems > 0
       ? Math.round((stat.completedItems / stat.totalItems) * 100)
@@ -62,9 +65,9 @@ export function CycleRow({
       <div className="flex w-16 shrink-0 items-start pt-px">
         {/* Date label — short format like Linear: "Feb 26" */}
         <span className="w-10 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground">
-          {format(date, "MMM")}
+          {date.month}
           <br />
-          {format(date, "d")}
+          {date.day}
         </span>
 
         {/* Timeline spine */}
@@ -99,7 +102,7 @@ export function CycleRow({
         >
           {/* Cycle icon + name */}
           <span className="shrink-0 text-[13px] font-medium text-foreground">
-            {formatCycleDate(stat.cycleId)}
+            {formatCycleDate(stat.cycleId, today)}
           </span>
 
           {/* Status badge */}

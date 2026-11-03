@@ -1,47 +1,34 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { RefreshCw, Trash2, Database } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { db } from "@/lib/db";
+import { deleteRowsFn, tableRowsAtom } from "@/atoms/data";
+import { TABLES, type TableName } from "@/data/schema";
 import { cn } from "@/lib/utils";
 
-const TABLES = [
-  "tasks",
-  "labels",
-  "task_labels",
-  "cycle_items",
-  "time_entries",
-  "status_transitions",
-] as const;
-
-type TableName = (typeof TABLES)[number];
+const NO_ROWS: ReadonlyArray<Record<string, unknown>> = [];
 
 export function DataExplorerTable() {
   const [selectedTable, setSelectedTable] = useState<TableName>("tasks");
-  const [rows, setRows] = useState<Record<string, unknown>[]>([]);
-  const [loading, setLoading] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const rowsAtom = tableRowsAtom(selectedTable);
+  const result = useAtomValue(rowsAtom);
+  const refresh = useAtomRefresh(rowsAtom);
+  const deleteRows = useAtomSet(deleteRowsFn, { mode: "promise" });
 
-  const loadTable = useCallback(async (table: TableName) => {
-    setLoading(true);
-    setSelectedIds(new Set());
-    try {
-      const data = await db.admin.listTable(table);
-      setRows(data);
-    } catch (err) {
-      console.error("Failed to load table", err);
-      setRows([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadTable(selectedTable);
-  }, [selectedTable, loadTable]);
-
+  const rows = AsyncResult.getOrElse(result, () => NO_ROWS);
+  const loading = AsyncResult.isInitial(result) || result.waiting;
   const columns = rows.length > 0 ? Object.keys(rows[0]!) : [];
   const supportsDelete = selectedTable !== "task_labels";
+
+  const selectTable = useCallback((table: TableName) => {
+    setSelectedTable(table);
+    setSelectedIds(new Set());
+    setDeleteError(null);
+  }, []);
 
   const toggleRow = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -61,17 +48,19 @@ export function DataExplorerTable() {
   }, [rows, selectedIds]);
 
   const handleDelete = useCallback(async () => {
-    if (selectedIds.size === 0 || !supportsDelete) return;
+    if (selectedIds.size === 0 || selectedTable === "task_labels") return;
     setDeleting(true);
+    setDeleteError(null);
     try {
-      await db.admin.deleteRows(selectedTable, [...selectedIds]);
-      await loadTable(selectedTable);
+      // The table refreshes by itself once the rows are gone.
+      await deleteRows({ table: selectedTable, ids: [...selectedIds] });
+      setSelectedIds(new Set());
     } catch (err) {
-      console.error("Delete failed", err);
+      setDeleteError(err instanceof Error && err.message ? err.message : "Delete failed");
     } finally {
       setDeleting(false);
     }
-  }, [selectedIds, selectedTable, supportsDelete, loadTable]);
+  }, [selectedIds, selectedTable, deleteRows]);
 
   const formatCell = (value: unknown): string => {
     if (value === null || value === undefined) return "—";
@@ -95,7 +84,7 @@ export function DataExplorerTable() {
           <Database className="size-3.5 text-muted-foreground" />
           <select
             value={selectedTable}
-            onChange={(e) => setSelectedTable(e.target.value as TableName)}
+            onChange={(e) => selectTable(e.target.value as TableName)}
             className="h-8 rounded border border-input bg-background px-2 text-[12px] text-foreground"
           >
             {TABLES.map((table) => (
@@ -113,7 +102,7 @@ export function DataExplorerTable() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => loadTable(selectedTable)}
+          onClick={refresh}
           disabled={loading}
           className="gap-1 text-[12px]"
         >
@@ -134,6 +123,12 @@ export function DataExplorerTable() {
           </Button>
         )}
       </div>
+
+      {deleteError && (
+        <p role="alert" className="mt-2 text-[12px] text-destructive">
+          {deleteError}
+        </p>
+      )}
 
       {/* Table */}
       {loading ? (

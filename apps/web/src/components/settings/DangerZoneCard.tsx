@@ -1,8 +1,9 @@
 import { useCallback, useState } from "react";
 import { AlertTriangle, Check } from "lucide-react";
+import { useAtomSet } from "@effect/atom-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { db } from "@/lib/db";
+import { resetAllDataFn } from "@/atoms/data";
 
 type ResetState =
   | { step: "idle" }
@@ -12,6 +13,7 @@ type ResetState =
   | { step: "error"; message: string };
 
 export function DangerZoneCard() {
+  const resetAllData = useAtomSet(resetAllDataFn, { mode: "promise" });
   const [state, setState] = useState<ResetState>({ step: "idle" });
   const [confirmText, setConfirmText] = useState("");
 
@@ -23,15 +25,15 @@ export function DangerZoneCard() {
   const handleReset = useCallback(async () => {
     setState({ step: "resetting" });
     try {
-      await db.admin.resetAllData();
+      await resetAllData();
       setState({ step: "done" });
     } catch (err) {
       setState({
         step: "error",
-        message: err instanceof Error ? err.message : "Reset failed",
+        message: err instanceof Error && err.message ? err.message : "Reset failed",
       });
     }
-  }, []);
+  }, [resetAllData]);
 
   const handleCancel = useCallback(() => {
     setState({ step: "idle" });

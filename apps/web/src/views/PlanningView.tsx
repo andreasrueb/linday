@@ -1,5 +1,7 @@
-import { useMemo, useCallback, useState, useEffect } from "react";
-import { format, addDays, startOfToday } from "date-fns";
+import { useMemo, useCallback, useState } from "react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import {
   DragDropContext,
   Droppable,
@@ -11,19 +13,43 @@ import { Plus } from "lucide-react";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { StatusBadge } from "@/components/todo/StatusBadge";
 import { CreateTodoDialog } from "@/components/todo/CreateTodoDialog";
-import { useTasks } from "@/hooks/useTasks";
-import { db } from "@/lib/db";
+import {
+  assignFn,
+  createTaskFn,
+  cycleItemsAtom,
+  moveItemFn,
+  rescheduleFn,
+  tasksAtom,
+  unassignFn,
+  updateTaskFn,
+} from "@/atoms/data";
+import { useToday } from "@/atoms/today";
+import { addDays } from "@/data/time";
 import { formatCycleDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { CycleItem } from "@/lib/types";
+import type { CycleItem, Task } from "@/lib/types";
 
 const BACKLOG_DROPPABLE = "backlog";
 const DAY_COUNT = 10;
 const COLUMN_WIDTH = 300;
 
+/** The planned days starting at `today`, with each day's items by position. */
+const planningDaysAtom = Atom.family((today: string) => {
+  const days = Array.from({ length: DAY_COUNT }, (_, i) => addDays(today, i));
+  return Atom.make((get) =>
+    AsyncResult.map(
+      AsyncResult.all(days.map((day) => get(cycleItemsAtom(day)))),
+      (lists) => new Map(days.map((day, i) => [day, lists[i] ?? []] as const)),
+    ),
+  ).pipe(Atom.withLabel(`planningDays:${today}`));
+});
+
+const NO_TASKS: ReadonlyArray<Task> = [];
+const NO_DAYS: ReadonlyMap<string, ReadonlyArray<CycleItem>> = new Map();
+
 /** Generate position value for inserting at a given index in a sorted list. */
 function calcPosition(
-  items: { position: number }[],
+  items: ReadonlyArray<{ position: number }>,
   destIndex: number,
 ): number {
   if (items.length === 0) return 1000;
@@ -48,57 +74,30 @@ export function PlanningView() {
     navigate({ to: "/todo/$id", params: { id: taskId } });
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
 
-  // Generate day column IDs (today + 9 future days)
-  const dayColumns = useMemo(() => {
-    const today = startOfToday();
-    return Array.from({ length: DAY_COUNT }, (_, i) => {
-      const date = addDays(today, i);
-      return {
-        id: format(date, "yyyy-MM-dd"),
+  const today = useToday();
+
+  // Day columns: today and the next 9 days
+  const dayColumns = useMemo(
+    () =>
+      Array.from({ length: DAY_COUNT }, (_, i) => ({
+        id: addDays(today, i),
         isToday: i === 0,
-      };
-    });
-  }, []);
-
-  // Backlog tasks (tasks with no cycle_items)
-  const {
-    tasks: backlogTasks,
-    loading: backlogLoading,
-    refresh: refreshBacklog,
-    setTasks: setBacklogTasks,
-  } = useTasks({ backlog: true });
-
-  // Cycle items for visible day columns
-  const [dayItemsMap, setDayItemsMap] = useState<Map<string, CycleItem[]>>(
-    new Map(),
+      })),
+    [today],
   );
-  const [daysLoading, setDaysLoading] = useState(true);
 
-  const refreshDays = useCallback(async () => {
-    setDaysLoading(true);
-    try {
-      const entries = await Promise.all(
-        dayColumns.map(async (col) => {
-          const items = await db.cycleItems.list(col.id);
-          return [col.id, items] as [string, CycleItem[]];
-        }),
-      );
-      setDayItemsMap(new Map(entries));
-    } finally {
-      setDaysLoading(false);
-    }
-  }, [dayColumns]);
+  // Backlog tasks (never planned for a day) and the visible days' items
+  const backlogResult = useAtomValue(tasksAtom("backlog"));
+  const daysResult = useAtomValue(planningDaysAtom(today));
+  const backlogTasks = AsyncResult.getOrElse(backlogResult, () => NO_TASKS);
+  const dayItemsMap = AsyncResult.getOrElse(daysResult, () => NO_DAYS);
 
-  useEffect(() => {
-    refreshDays();
-  }, [refreshDays]);
-
-  const loading = backlogLoading || daysLoading;
-
-  const refresh = useCallback(() => {
-    refreshBacklog();
-    refreshDays();
-  }, [refreshBacklog, refreshDays]);
+  const createTask = useAtomSet(createTaskFn, { mode: "promise" });
+  const updateTask = useAtomSet(updateTaskFn, { mode: "promise" });
+  const assign = useAtomSet(assignFn, { mode: "promise" });
+  const unassign = useAtomSet(unassignFn, { mode: "promise" });
+  const reschedule = useAtomSet(rescheduleFn, { mode: "promise" });
+  const moveItem = useAtomSet(moveItemFn, { mode: "promise" });
 
   const handleCreateTask = useCallback(
     async (data: {
@@ -110,15 +109,14 @@ export function PlanningView() {
         backlogTasks.length > 0
           ? backlogTasks[backlogTasks.length - 1]!.position + 1000
           : 1000;
-      await db.tasks.create({
+      await createTask({
         title: data.title,
         description: data.description,
         estimateMinutes: data.estimateMinutes,
         position,
       });
-      refresh();
     },
-    [backlogTasks, refresh],
+    [backlogTasks, createTask],
   );
 
   const handleDragEnd = useCallback(
@@ -147,18 +145,7 @@ export function PlanningView() {
         const destItems = backlogTasks.filter((t) => t.id !== draggableId);
         const position = calcPosition(destItems, destIndex);
 
-        // Optimistic update
-        setBacklogTasks((prev) =>
-          prev.map((t) =>
-            t.id === draggableId ? { ...t, position } : t,
-          ),
-        );
-
-        try {
-          await db.tasks.update(draggableId, { position });
-        } finally {
-          refresh();
-        }
+        await updateTask({ id: draggableId, changes: { position } });
       } else if (
         source.droppableId === BACKLOG_DROPPABLE &&
         targetDroppable !== BACKLOG_DROPPABLE
@@ -170,14 +157,11 @@ export function PlanningView() {
         const dayItems = dayItemsMap.get(targetDroppable) ?? [];
         const position = calcPosition(dayItems, destIndex);
 
-        try {
-          await db.cycleItems.assign(draggableId, targetDroppable, {
-            estimateMinutes: task.estimateMinutes ?? undefined,
-            position,
-          });
-        } finally {
-          refresh();
-        }
+        await assign({
+          taskId: draggableId,
+          cycleId: targetDroppable,
+          options: { estimateMinutes: task.estimateMinutes ?? undefined, position },
+        });
       } else if (
         source.droppableId !== BACKLOG_DROPPABLE &&
         targetDroppable === BACKLOG_DROPPABLE
@@ -188,11 +172,7 @@ export function PlanningView() {
         const item = sourceItems.find((ci) => ci.id === draggableId);
         if (!item) return;
 
-        try {
-          await db.cycleItems.unassign(item.taskId, source.droppableId);
-        } finally {
-          refresh();
-        }
+        await unassign({ taskId: item.taskId, cycleId: source.droppableId });
       } else {
         // Day column -> Day column: move between dates (or reorder within same date)
         const sourceItems = dayItemsMap.get(source.droppableId) ?? [];
@@ -206,14 +186,7 @@ export function PlanningView() {
           );
           const position = calcPosition(destItems, destIndex);
 
-          try {
-            await db.cycleItems.move(item.id, {
-              status: item.status,
-              position,
-            });
-          } finally {
-            refresh();
-          }
+          await moveItem({ id: item.id, input: { status: item.status, position } });
         } else {
           // Move to a different day: unassign from old, assign to new
           const destItems = (dayItemsMap.get(targetDroppable) ?? []).filter(
@@ -221,25 +194,29 @@ export function PlanningView() {
           );
           const position = calcPosition(destItems, destIndex);
 
-          try {
-            await db.cycleItems.unassign(item.taskId, source.droppableId);
-            await db.cycleItems.assign(item.taskId, targetDroppable, {
-              estimateMinutes: item.estimateMinutes ?? undefined,
-              position,
-            });
-          } finally {
-            refresh();
-          }
+          await reschedule({
+            id: item.id,
+            cycleId: targetDroppable,
+            options: { estimateMinutes: item.estimateMinutes ?? undefined, position },
+          });
         }
       }
     },
-    [backlogTasks, dayItemsMap, setBacklogTasks, refresh],
+    [backlogTasks, dayItemsMap, updateTask, assign, unassign, moveItem, reschedule],
   );
 
-  if (loading) {
+  if (AsyncResult.isInitial(backlogResult) || AsyncResult.isInitial(daysResult)) {
     return (
       <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
         Loading...
+      </div>
+    );
+  }
+
+  if (AsyncResult.isFailure(backlogResult) || AsyncResult.isFailure(daysResult)) {
+    return (
+      <div className="flex h-full items-center justify-center text-[13px] text-destructive">
+        The plan could not be loaded.
       </div>
     );
   }
@@ -343,7 +320,7 @@ export function PlanningView() {
                             col.isToday && "text-primary",
                           )}
                         >
-                          {formatCycleDate(col.id)}
+                          {formatCycleDate(col.id, today)}
                         </h2>
                         <span className="text-[11px] text-muted-foreground">
                           {dayItems.length}

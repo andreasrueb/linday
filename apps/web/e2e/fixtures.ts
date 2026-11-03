@@ -2,7 +2,7 @@ import { expect, test as base } from "@playwright/test";
 
 /**
  * Playwright's `test`, failing any test whose page throws an uncaught
- * exception or logs a console error, such as sql.js failing to load. Specs
+ * exception or logs a console error, such as the database failing to open. Specs
  * import `test` and `expect` from here instead of @playwright/test.
  */
 export const test = base.extend<{ pageErrorGuard: void }>({

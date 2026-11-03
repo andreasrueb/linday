@@ -43,10 +43,45 @@ Uses **Vite** for bundling (not Bun.serve or Bun's HTML imports).
 - Path alias: `@/` maps to `apps/web/src/`
 - Shared package: `@linday/shared`
 
+## Effect
+
+The app is built on **Effect 4** (`effect`, `@effect/*`). Prefer an Effect module over a hand-written
+or third-party one: `DateTime` for dates and time zones (no date-fns, no day math on `Date`),
+`Schema` for data shapes and validation, `Context.Service` + `Layer` for services, tagged errors
+(`Schema.TaggedError`) for expected failures, `SecureRandom` for ids, `Clock` for the current time.
+
+- `packages/shared`: domain schemas (`Task`, `CycleItem`, ...).
+- `apps/web/src/data`: data services (`Tasks`, `CycleItems`, `Cycles`, `Admin`, ...), migrations,
+  `AppLayer` (browser) and `testing.ts` (in-memory database, `TestClock`, fixed time zone).
+- `apps/web/src/atoms`: the React side via `effect/reactivity` atoms and `@effect/atom-react`. Read
+  with `useAtomValue` (an `AsyncResult`), write with `useAtomSet(fn, { mode: "promise" })`. Mutation
+  atoms use `concurrent: true`, so a new call never interrupts (and rolls back) one in progress.
+  Give every atom a label (`Atom.withLabel`, or `live("name")` for queries).
+
+Most model knowledge is Effect 3. For the Effect 4 API, read the docs and source shipped in the
+package: `apps/web/node_modules/effect/AGENTS.md`, `ai-docs/` and `src/` there.
+
+- Import modules as namespaces from their subpath: `import * as Effect from "effect/Effect"`,
+  `import * as SqlClient from "effect/sql/SqlClient"`, not `import { Effect } from "effect"`.
+- Service methods are `Effect.fn("Service.method")`, which gives each a tracing span.
+  `Effect.fnUntraced` is for helpers inside an operation that already has one.
+- Queries are built once per service with `findAll` / `findOne` from `data/rows.ts` (`SqlSchema`
+  with a request and a result schema). A failed query or a row not matching its schema dies.
+- Users keep their data in the browser across releases: every schema change is a new file in
+  `data/migrations/`, listed in `data/migrations.ts`. Never edit a migration that has shipped, and
+  test a new one against data written under the previous schema.
+- `bun run check` also runs the Effect language service (`@effect/language-service`, configured
+  in `apps/web/tsconfig.json`). It rejects `Date`, `setTimeout`, `Math.random`, `console`,
+  `JSON.parse` and unnamed Effect functions; turn a rule off in one file only with a reason, as in
+  `// @effect-diagnostics preferSchemaOverJson:off - why`.
+
 ## Storage
 
-Uses **SQLite in the browser** via `sql.js` + IndexedDB persistence (offline-first, local-only by default).
-Database queries are made directly from the frontend — no REST API layer.
+**SQLite in the browser** via `effect/sql` and `@effect/sql-sqlite-wasm`: wa-sqlite in a dedicated
+worker, stored in OPFS (offline-first, local-only). Queries run directly from the frontend, with no
+REST API layer. SQLite reports every changed table to `Reactivity`, which refreshes the atoms reading
+it, so writes need no manual refresh. OPFS allows one open connection, so the app runs in one tab at
+a time. Unit tests use the same services on `@effect/sql-sqlite-bun` in memory.
 
 ## Testing
 
@@ -68,7 +103,7 @@ Use the cheapest suite that can catch the bug:
 
 | Suite   | Command            | Runs                                                            |
 | ------- | ------------------ | --------------------------------------------------------------- |
-| Unit    | `bun run test`     | `apps/web/src/**/*.test.ts` with `bun:test`: pure logic such as chart math, dates, formatting |
+| Unit    | `bun run test`     | `apps/web/src/**/*.test.ts` with `bun:test`: pure logic, and data services through `runTest` from `src/data/testing.ts` |
 | Browser | `bun run test:e2e` | `apps/web/e2e/*.spec.ts` with Playwright against the production build |
 
 Browser tests:

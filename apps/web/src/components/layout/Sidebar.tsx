@@ -1,4 +1,3 @@
-import { isFuture, parseISO } from "date-fns";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
   LayoutGrid,
@@ -7,19 +6,23 @@ import {
   Settings,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useCycleStats } from "@/hooks/useCycleStats";
-import { useTasks } from "@/hooks/useTasks";
+import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { cycleStatsAtom, tasksAtom } from "@/atoms/data";
+import { useToday } from "@/atoms/today";
+import { cyclePhase } from "@/data/time";
 import { formatCycleDate } from "@/lib/format";
 
 export function Sidebar() {
-  const { stats } = useCycleStats();
+  const today = useToday();
+  const stats = AsyncResult.getOrElse(useAtomValue(cycleStatsAtom), () => []);
   const location = useLocation();
   const pathname = location.pathname;
-  const { tasks: backlogTasks } = useTasks({ backlog: true });
+  const backlogTasks = AsyncResult.getOrElse(useAtomValue(tasksAtom("backlog")), () => []);
 
   // Future cycles that have assigned items
   const futureCycles = stats
-    .filter((s) => isFuture(parseISO(s.cycleId)))
+    .filter((s) => cyclePhase(s.cycleId, today) === "future")
     .sort((a, b) => a.cycleId.localeCompare(b.cycleId));
 
   return (
@@ -103,7 +106,7 @@ export function Sidebar() {
                       : "text-sidebar-foreground/60",
                   )}
                 >
-                  {formatCycleDate(stat.cycleId)}
+                  {formatCycleDate(stat.cycleId, today)}
                 </Link>
               ))}
             </div>

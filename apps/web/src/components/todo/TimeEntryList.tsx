@@ -1,97 +1,110 @@
 import { useState } from "react";
-import { format, parseISO } from "date-fns";
+import { useAtomSet } from "@effect/atom-react";
+import * as DateTime from "effect/DateTime";
 import { ChevronDown, ChevronRight, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
-import { formatDuration } from "@/lib/format";
-import { useTimer } from "@/hooks/useTimer";
-import { db } from "@/lib/db";
+import { createTimeEntryFn, deleteTimeEntryFn, updateTimeEntryFn } from "@/atoms/data";
+import { useNow } from "@/atoms/clock";
+import { useToday } from "@/atoms/today";
+import { localTimeToIso, trackedSeconds } from "@/data/time";
+import { formatClock, formatDuration, localDayOf } from "@/lib/format";
 import type { TimeEntry } from "@/lib/types";
 
 interface TimeEntryListProps {
   cycleItemId: string;
   /** The cycle date (YYYY-MM-DD) — used as the base date when adding entries. */
   cycleDate?: string;
-  timeEntries: TimeEntry[];
-  onUpdate: () => void;
+  timeEntries: ReadonlyArray<TimeEntry>;
 }
 
-function formatTime(iso: string): string {
-  return format(parseISO(iso), "HH:mm");
+const localZone = DateTime.zoneMakeLocal();
+
+/** A typed local time on `day` as an ISO instant, or null if it is not a valid time. */
+const toInstant = (day: string, time: string) => localTimeToIso(day, time, localZone);
+
+/** Start and end as ISO strings, or null while either is not a valid time. */
+function entryRange(day: string, start: string, end: string) {
+  const startedAt = toInstant(day, start);
+  const endedAt = toInstant(day, end);
+  return startedAt && endedAt ? { startedAt, endedAt } : null;
 }
 
-/** Build a UTC ISO string from a date string (YYYY-MM-DD) and local HH:mm. */
-function localTimeToISO(dateStr: string, hhmm: string): string {
-  const parts = hhmm.split(":").map(Number);
-  const h = parts[0] ?? 0;
-  const m = parts[1] ?? 0;
-  const d = new Date(dateStr);
-  d.setHours(h, m, 0, 0);
-  return d.toISOString();
-}
+/** At most one entry is edited, or one added, at a time. */
+type EditorState =
+  | { mode: "idle" }
+  | { mode: "editing"; entryId: string; start: string; end: string }
+  | { mode: "adding"; start: string; end: string };
 
-function entryDuration(entry: TimeEntry): number {
-  if (entry.durationSeconds !== null) return entry.durationSeconds;
-  if (entry.endedAt === null) {
-    return Math.floor((Date.now() - new Date(entry.startedAt).getTime()) / 1000);
-  }
-  return 0;
-}
+const IDLE: EditorState = { mode: "idle" };
 
-export function TimeEntryList({ cycleItemId, cycleDate, timeEntries, onUpdate }: TimeEntryListProps) {
-  const elapsed = useTimer(timeEntries);
+export function TimeEntryList({ cycleItemId, cycleDate, timeEntries }: TimeEntryListProps) {
+  const now = useNow(timeEntries.some((entry) => entry.endedAt === null));
+  const elapsed = trackedSeconds(timeEntries, now);
+  const today = useToday();
   const [expanded, setExpanded] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editStart, setEditStart] = useState("");
-  const [editEnd, setEditEnd] = useState("");
-  const [adding, setAdding] = useState(false);
-  const [addStart, setAddStart] = useState("");
-  const [addEnd, setAddEnd] = useState("");
+  const [editor, setEditor] = useState<EditorState>(IDLE);
+  const [error, setError] = useState<string | null>(null);
+  const updateEntry = useAtomSet(updateTimeEntryFn, { mode: "promise" });
+  const createEntry = useAtomSet(createTimeEntryFn, { mode: "promise" });
+  const removeEntry = useAtomSet(deleteTimeEntryFn, { mode: "promise" });
+
+  /** Run a write; on failure keep the editor open and show why. */
+  const attempt = async (write: () => Promise<unknown>) => {
+    try {
+      await write();
+      setError(null);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  };
 
   const startEditing = (entry: TimeEntry) => {
-    setEditingId(entry.id);
-    setEditStart(formatTime(entry.startedAt));
-    setEditEnd(entry.endedAt ? formatTime(entry.endedAt) : "");
+    setEditor({
+      mode: "editing",
+      entryId: entry.id,
+      start: formatClock(entry.startedAt),
+      end: entry.endedAt ? formatClock(entry.endedAt) : "",
+    });
+    setError(null);
+  };
+
+  // A running entry keeps running: only its start can change. It stops when
+  // the item leaves In Progress.
+  const editedTimes = (entry: TimeEntry) => {
+    if (editor.mode !== "editing") return null;
+    if (entry.endedAt === null) {
+      const startedAt = toInstant(localDayOf(entry.startedAt), editor.start);
+      return startedAt ? { startedAt, endedAt: null } : null;
+    }
+    return entryRange(localDayOf(entry.startedAt), editor.start, editor.end);
   };
 
   const saveEdit = async (entry: TimeEntry) => {
-    const baseDate = format(parseISO(entry.startedAt), "yyyy-MM-dd");
-    const startedAt = localTimeToISO(baseDate, editStart);
-    const endedAt = editEnd ? localTimeToISO(baseDate, editEnd) : null;
-    const durationSeconds = endedAt
-      ? Math.round((new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 1000)
-      : null;
-
-    await db.timeEntries.update(cycleItemId, entry.id, {
-      startedAt,
-      endedAt,
-      durationSeconds,
-    });
-    setEditingId(null);
-    onUpdate();
+    const times = editedTimes(entry);
+    if (!times) return;
+    if (await attempt(() => updateEntry({ cycleItemId, id: entry.id, ...times }))) {
+      setEditor(IDLE);
+    }
   };
 
   const deleteEntry = async (entryId: string) => {
-    await db.timeEntries.delete(cycleItemId, entryId);
-    onUpdate();
+    await attempt(() => removeEntry({ cycleItemId, id: entryId }));
   };
 
-  const addEntry = async () => {
-    if (!addStart || !addEnd) return;
-    const baseDate = cycleDate ?? format(new Date(), "yyyy-MM-dd");
-    const startedAt = localTimeToISO(baseDate, addStart);
-    const endedAt = localTimeToISO(baseDate, addEnd);
-    const durationSeconds = Math.round(
-      (new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 1000,
-    );
+  const addDay = cycleDate ?? today;
+  const addedTimes =
+    editor.mode === "adding" ? entryRange(addDay, editor.start, editor.end) : null;
 
-    await db.timeEntries.create(cycleItemId, { startedAt, endedAt, durationSeconds });
-    setAdding(false);
-    setAddStart("");
-    setAddEnd("");
-    onUpdate();
+  const addEntry = async () => {
+    if (!addedTimes) return;
+    if (await attempt(() => createEntry({ cycleItemId, ...addedTimes }))) {
+      setEditor(IDLE);
+    }
   };
 
   return (
@@ -116,25 +129,30 @@ export function TimeEntryList({ cycleItemId, cycleDate, timeEntries, onUpdate }:
         <div className="mt-1 flex flex-col gap-1 pl-2">
           {timeEntries.map((entry) => (
             <div key={entry.id} className="flex items-center gap-1.5 text-xs">
-              {editingId === entry.id ? (
+              {editor.mode === "editing" && editor.entryId === entry.id ? (
                 <>
                   <Input
-                    value={editStart}
-                    onChange={(e) => setEditStart(e.target.value)}
+                    value={editor.start}
+                    onChange={(e) => setEditor({ ...editor, start: e.target.value })}
                     className="h-6 w-16 px-1 text-xs"
                     placeholder="HH:mm"
                   />
                   <span>-</span>
-                  <Input
-                    value={editEnd}
-                    onChange={(e) => setEditEnd(e.target.value)}
-                    className="h-6 w-16 px-1 text-xs"
-                    placeholder="HH:mm"
-                  />
+                  {entry.endedAt === null ? (
+                    <span className="text-muted-foreground">Running</span>
+                  ) : (
+                    <Input
+                      value={editor.end}
+                      onChange={(e) => setEditor({ ...editor, end: e.target.value })}
+                      className="h-6 w-16 px-1 text-xs"
+                      placeholder="HH:mm"
+                    />
+                  )}
                   <Button
                     variant="ghost"
                     size="sm"
                     className="h-6 px-1.5 text-xs"
+                    disabled={editedTimes(entry) === null}
                     onClick={() => saveEdit(entry)}
                   >
                     Save
@@ -143,7 +161,10 @@ export function TimeEntryList({ cycleItemId, cycleDate, timeEntries, onUpdate }:
                     variant="ghost"
                     size="sm"
                     className="h-6 w-6 p-0"
-                    onClick={() => setEditingId(null)}
+                    onClick={() => {
+                    setEditor(IDLE);
+                    setError(null);
+                  }}
                   >
                     <X className="h-3 w-3" />
                   </Button>
@@ -151,11 +172,11 @@ export function TimeEntryList({ cycleItemId, cycleDate, timeEntries, onUpdate }:
               ) : (
                 <>
                   <span className="text-muted-foreground">
-                    {formatTime(entry.startedAt)}
+                    {formatClock(entry.startedAt)}
                     {" - "}
-                    {entry.endedAt ? formatTime(entry.endedAt) : "Running"}
+                    {entry.endedAt ? formatClock(entry.endedAt) : "Running"}
                   </span>
-                  <span className="font-medium">{formatDuration(entryDuration(entry))}</span>
+                  <span className="font-medium">{formatDuration(trackedSeconds([entry], now))}</span>
                   <div className="ml-auto flex items-center gap-0.5">
                     <Button
                       variant="ghost"
@@ -200,19 +221,25 @@ export function TimeEntryList({ cycleItemId, cycleDate, timeEntries, onUpdate }:
             </div>
           ))}
 
+          {error && (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          )}
+
           {/* Add entry */}
-          {adding ? (
+          {editor.mode === "adding" ? (
             <div className="flex items-center gap-1.5 text-xs">
               <Input
-                value={addStart}
-                onChange={(e) => setAddStart(e.target.value)}
+                value={editor.start}
+                onChange={(e) => setEditor({ ...editor, start: e.target.value })}
                 className="h-6 w-16 px-1 text-xs"
                 placeholder="HH:mm"
               />
               <span>-</span>
               <Input
-                value={addEnd}
-                onChange={(e) => setAddEnd(e.target.value)}
+                value={editor.end}
+                onChange={(e) => setEditor({ ...editor, end: e.target.value })}
                 className="h-6 w-16 px-1 text-xs"
                 placeholder="HH:mm"
               />
@@ -220,6 +247,7 @@ export function TimeEntryList({ cycleItemId, cycleDate, timeEntries, onUpdate }:
                 variant="ghost"
                 size="sm"
                 className="h-6 px-1.5 text-xs"
+                disabled={addedTimes === null}
                 onClick={addEntry}
               >
                 Add
@@ -228,7 +256,10 @@ export function TimeEntryList({ cycleItemId, cycleDate, timeEntries, onUpdate }:
                 variant="ghost"
                 size="sm"
                 className="h-6 w-6 p-0"
-                onClick={() => setAdding(false)}
+                onClick={() => {
+                    setEditor(IDLE);
+                    setError(null);
+                  }}
               >
                 <X className="h-3 w-3" />
               </Button>
@@ -238,7 +269,7 @@ export function TimeEntryList({ cycleItemId, cycleDate, timeEntries, onUpdate }:
               variant="ghost"
               size="sm"
               className="h-6 justify-start gap-1 px-1 text-xs text-muted-foreground"
-              onClick={() => setAdding(true)}
+              onClick={() => setEditor({ mode: "adding", start: "", end: "" })}
             >
               <Plus className="h-3 w-3" />
               Add entry

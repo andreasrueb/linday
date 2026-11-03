@@ -1,4 +1,5 @@
-import { isToday, parseISO, isPast } from "date-fns";
+import { useToday } from "@/atoms/today";
+import { cyclePhase } from "@/data/time";
 import { ProgressRing } from "./ProgressRing";
 import { formatDuration } from "@/lib/format";
 import type { CycleStat } from "@/lib/types";
@@ -38,8 +39,8 @@ export function CycleStatsPanel({ stat }: CycleStatsPanelProps) {
     return countPart;
   })();
 
-  const isPastCycle =
-    !isToday(parseISO(stat.cycleId)) && isPast(parseISO(stat.cycleId));
+  const today = useToday();
+  const isPastCycle = cyclePhase(stat.cycleId, today) === "past";
 
   return (
     <div className="flex w-[200px] shrink-0 flex-col justify-center gap-3.5 px-5">

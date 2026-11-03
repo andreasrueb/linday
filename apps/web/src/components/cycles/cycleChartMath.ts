@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import type { CycleTimeEntry } from "@/lib/types";
 
 export type Point = { x: number; y: number };
@@ -12,60 +13,49 @@ interface NormalizedEntry {
   isClosed: boolean;
 }
 
-function toFractionalHourFromDate(date: Date): number {
-  return (
-    date.getHours() +
-    date.getMinutes() / 60 +
-    date.getSeconds() / 3600 +
-    date.getMilliseconds() / 3600000
-  );
+/** The local clock time of `time` as hours, e.g. 9:30 is 9.5. */
+function fractionalHour(time: DateTime.Zoned): number {
+  const { hour, minute, second, millisecond } = DateTime.toParts(time);
+  return hour + minute / 60 + second / 3600 + millisecond / 3600000;
 }
 
-export function toFractionalHour(iso: string): number {
-  return toFractionalHourFromDate(new Date(iso));
-}
+const inZone = (iso: string, zone: DateTime.TimeZone): DateTime.Zoned =>
+  DateTime.makeZonedUnsafe(iso, { timeZone: zone });
 
 function resolveEntryEnd(
   entry: CycleTimeEntry,
   isTodayCycle: boolean,
-  now: Date,
-): { endAt: Date; endHour: number; isClosed: boolean } {
-  if (entry.endedAt) {
-    const ended = new Date(entry.endedAt);
-    return { endAt: ended, endHour: toFractionalHourFromDate(ended), isClosed: true };
-  }
-
-  if (isTodayCycle) {
-    return { endAt: now, endHour: toFractionalHourFromDate(now), isClosed: false };
-  }
-
-  const started = new Date(entry.startedAt);
-  return {
-    endAt: started,
-    endHour: toFractionalHourFromDate(started),
-    isClosed: false,
-  };
+  now: DateTime.Zoned,
+): { endAt: DateTime.Zoned; isClosed: boolean } {
+  if (entry.endedAt) return { endAt: inZone(entry.endedAt, now.zone), isClosed: true };
+  if (isTodayCycle) return { endAt: now, isClosed: false };
+  return { endAt: inZone(entry.startedAt, now.zone), isClosed: false };
 }
 
+/**
+ * Entries as hours of the day in `now`'s time zone. Overlapping entries are
+ * laid end to end, so the chart never counts the same time twice.
+ */
 export function normalizeOverlappingEntries(
   entries: CycleTimeEntry[],
   isTodayCycle: boolean,
-  now: Date,
+  now: DateTime.Zoned,
 ): NormalizedEntry[] {
   if (entries.length === 0) return [];
 
-  const sorted = [...entries].sort(
-    (a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime(),
-  );
+  const sorted = [...entries].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 
   const normalized: NormalizedEntry[] = [];
   let cursorHour = Number.NEGATIVE_INFINITY;
 
   for (const entry of sorted) {
-    const startAt = new Date(entry.startedAt);
-    const startHour = toFractionalHourFromDate(startAt);
+    const startAt = inZone(entry.startedAt, now.zone);
+    const startHour = fractionalHour(startAt);
     const { endAt, isClosed } = resolveEntryEnd(entry, isTodayCycle, now);
-    const durationMinutes = Math.max(0, (endAt.getTime() - startAt.getTime()) / 60000);
+    const durationMinutes = Math.max(
+      0,
+      (DateTime.toEpochMillis(endAt) - DateTime.toEpochMillis(startAt)) / 60000,
+    );
 
     const normalizedStart = Math.max(startHour, cursorHour);
     const normalizedEnd = normalizedStart + durationMinutes / 60;
@@ -89,7 +79,7 @@ export function normalizeOverlappingEntries(
 export function computeCumulativeCurve(
   entries: CycleTimeEntry[],
   isTodayCycle: boolean,
-  now: Date,
+  now: DateTime.Zoned,
 ): Point[] {
   const normalized = normalizeOverlappingEntries(entries, isTodayCycle, now);
   if (normalized.length === 0) return [];
@@ -104,7 +94,7 @@ export function computeCumulativeCurve(
   }
 
   if (isTodayCycle && points.length > 0) {
-    const nowHour = toFractionalHourFromDate(now);
+    const nowHour = fractionalHour(now);
     const last = points.at(-1);
     if (last && last.x < nowHour) {
       points.push({ x: nowHour, y: cumulative });
@@ -134,12 +124,13 @@ export function interpolateCurve(curve: Point[], xVal: number): number {
   return last.y;
 }
 
-export function computeAverageCurve(entries: CycleTimeEntry[]): Point[] {
+/** The average cumulative curve of the days in `entries`, grouped by local day in `zone`. */
+export function computeAverageCurve(entries: CycleTimeEntry[], zone: DateTime.TimeZone): Point[] {
   if (entries.length === 0) return [];
 
   const byCycle = new Map<string, CycleTimeEntry[]>();
   for (const entry of entries) {
-    const cid = entry.startedAt.slice(0, 10);
+    const cid = DateTime.formatIsoDate(inZone(entry.startedAt, zone));
     const list = byCycle.get(cid) ?? [];
     list.push(entry);
     byCycle.set(cid, list);
@@ -149,7 +140,7 @@ export function computeAverageCurve(entries: CycleTimeEntry[]): Point[] {
 
   const curves: Point[][] = [];
   for (const dayEntries of byCycle.values()) {
-    curves.push(computeCumulativeCurve(dayEntries, false, new Date(0)));
+    curves.push(computeCumulativeCurve(dayEntries, false, inZone(dayEntries[0]!.startedAt, zone)));
   }
 
   const sampleInterval = 5 / 60;
@@ -174,7 +165,7 @@ export function computeAverageCurve(entries: CycleTimeEntry[]): Point[] {
 export function computeEarnedValueCurve(
   entries: CycleTimeEntry[],
   isTodayCycle: boolean,
-  now: Date,
+  now: DateTime.Zoned,
 ): Point[] {
   const normalized = normalizeOverlappingEntries(entries, isTodayCycle, now);
   if (normalized.length === 0) return [];
@@ -247,7 +238,7 @@ export function computeEarnedValueCurve(
   }
 
   if (isTodayCycle && points.length > 0) {
-    const nowHour = toFractionalHourFromDate(now);
+    const nowHour = fractionalHour(now);
     const last = points.at(-1);
     if (last && last.x < nowHour) {
       points.push({ x: nowHour, y: realCumulative + offset });

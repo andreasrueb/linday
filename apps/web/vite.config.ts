@@ -22,4 +22,12 @@ export default defineConfig({
   build: {
     target: "esnext",
   },
+  // The SQLite worker (src/data/db.worker.ts) is an ES module, and wa-sqlite
+  // finds its .wasm next to its own file, which pre-bundling would break.
+  worker: {
+    format: "es",
+  },
+  optimizeDeps: {
+    exclude: ["@effect/wa-sqlite", "@effect/sql-sqlite-wasm"],
+  },
 });

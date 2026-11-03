@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useRouter } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
@@ -13,9 +15,9 @@ import { EstimatePicker } from "@/components/todo/EstimatePicker";
 import { LabelPicker } from "@/components/todo/LabelPicker";
 import { LabelBadge } from "@/components/todo/LabelBadge";
 import { TimeEntryList } from "@/components/todo/TimeEntryList";
+import { taskAtom, taskCycleItemsAtom, updateTaskFn } from "@/atoms/data";
+import { useToday } from "@/atoms/today";
 import { formatCycleDate } from "@/lib/format";
-import { db } from "@/lib/db";
-import type { Task, CycleItem } from "@/lib/types";
 
 interface TodoDetailViewProps {
   todoId: string;
@@ -33,58 +35,45 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
   const router = useRouter();
   const onBack = () => router.history.back();
 
-  const [task, setTask] = useState<Task | null>(null);
-  const [cycleItems, setCycleItems] = useState<CycleItem[]>([]);
+  const taskResult = useAtomValue(taskAtom(taskId));
+  const cycleItems = AsyncResult.getOrElse(useAtomValue(taskCycleItemsAtom(taskId)), () => []);
+  const task = AsyncResult.getOrElse(taskResult, () => null);
+  const updateTask = useAtomSet(updateTaskFn, { mode: "promise" });
+  const today = useToday();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [t, items] = await Promise.all([
-        db.tasks.get(taskId),
-        db.cycleItems.listForTask(taskId),
-      ]);
-      if (t) {
-        setTask(t);
-        setTitle(t.title);
-        setDescription(t.description ?? "");
-      }
-      setCycleItems(items);
-    } finally {
-      setLoading(false);
-    }
-  }, [taskId]);
-
+  // Show the saved title and description, and whatever they change to.
+  const savedTitle = task?.title;
+  const savedDescription = task?.description;
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    if (savedTitle !== undefined) setTitle(savedTitle);
+  }, [savedTitle]);
+  useEffect(() => {
+    if (savedDescription !== undefined) setDescription(savedDescription ?? "");
+  }, [savedDescription]);
 
   const handleTitleBlur = useCallback(async () => {
     const trimmed = title.trim();
     if (!task || trimmed === task.title) return;
-    await db.tasks.update(taskId, { title: trimmed });
-    refresh();
-  }, [title, task, taskId, refresh]);
+    await updateTask({ id: taskId, changes: { title: trimmed } });
+  }, [title, task, taskId, updateTask]);
 
   const handleDescriptionBlur = useCallback(async () => {
     if (!task) return;
     const newDesc = description || null;
     if (newDesc === (task.description ?? "")) return;
-    await db.tasks.update(taskId, { description: newDesc });
-    refresh();
-  }, [description, task, taskId, refresh]);
+    await updateTask({ id: taskId, changes: { description: newDesc } });
+  }, [description, task, taskId, updateTask]);
 
   const handleEstimateChange = useCallback(
     async (minutes: number | null) => {
-      await db.tasks.update(taskId, { estimateMinutes: minutes });
-      refresh();
+      await updateTask({ id: taskId, changes: { estimateMinutes: minutes } });
     },
-    [taskId, refresh],
+    [taskId, updateTask],
   );
 
-  if (loading && !task) {
+  if (AsyncResult.isInitial(taskResult)) {
     return (
       <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
         Loading...
@@ -184,11 +173,7 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
                 Labels
               </span>
               <div className="mt-1">
-                <LabelPicker
-                  taskId={taskId}
-                  currentLabels={task.labels}
-                  onUpdate={refresh}
-                />
+                <LabelPicker taskId={taskId} currentLabels={task.labels} />
               </div>
             </div>
 
@@ -211,14 +196,13 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
                         <div className="flex items-center gap-1.5 px-2 py-0.5">
                           <StatusBadge status={item.status} size={10} />
                           <span className="text-[11px] text-muted-foreground">
-                            {formatCycleDate(item.cycleId)}
+                            {formatCycleDate(item.cycleId, today)}
                           </span>
                         </div>
                         <TimeEntryList
                           cycleItemId={item.id}
                           cycleDate={item.cycleId}
                           timeEntries={item.timeEntries}
-                          onUpdate={refresh}
                         />
                       </div>
                     ))}

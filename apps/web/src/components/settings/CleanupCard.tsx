@@ -1,36 +1,50 @@
 import { useCallback, useState } from "react";
 import { Search, Trash2, AlertTriangle, Check } from "lucide-react";
+import { useAtomSet } from "@effect/atom-react";
 import { Button } from "@/components/ui/button";
-import { db, type CleanupFinding, type CleanupResult } from "@/lib/db";
+import { analyzeCleanupFn, applyCleanupFn } from "@/atoms/data";
+import type { CleanupFinding, CleanupResult, CleanupType } from "@/data/Admin";
 
 type CleanupState =
   | { step: "idle" }
   | { step: "analyzing" }
-  | { step: "findings"; findings: CleanupFinding[] }
-  | { step: "dry_run"; findings: CleanupFinding[]; result: CleanupResult }
+  | { step: "findings"; findings: ReadonlyArray<CleanupFinding> }
+  | { step: "dry_run"; findings: ReadonlyArray<CleanupFinding>; result: CleanupResult }
   | { step: "applying" }
   | { step: "done"; result: CleanupResult }
   | { step: "error"; message: string };
 
+const FINDING_LABELS: Record<CleanupType, string> = {
+  duplicate_labels: "Duplicate Labels",
+  empty_tasks: "Empty Tasks",
+  invalid_time_entries: "Invalid Time Entries",
+};
+
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
 export function CleanupCard() {
+  const analyzeCleanup = useAtomSet(analyzeCleanupFn, { mode: "promise" });
+  const applyCleanup = useAtomSet(applyCleanupFn, { mode: "promise" });
   const [state, setState] = useState<CleanupState>({ step: "idle" });
-  const [selectedTypes, setSelectedTypes] = useState<Set<CleanupFinding["type"]>>(new Set());
+  const [selectedTypes, setSelectedTypes] = useState<Set<CleanupType>>(new Set());
 
   const handleAnalyze = useCallback(async () => {
     setState({ step: "analyzing" });
     try {
-      const findings = await db.admin.analyzeCleanup();
+      const findings = await analyzeCleanup();
       setState({ step: "findings", findings });
       setSelectedTypes(new Set(findings.map((f) => f.type)));
     } catch (err) {
       setState({
         step: "error",
-        message: err instanceof Error ? err.message : "Analysis failed",
+        message: errorMessage(err, "Analysis failed"),
       });
     }
-  }, []);
+  }, [analyzeCleanup]);
 
-  const toggleType = useCallback((type: CleanupFinding["type"]) => {
+  const toggleType = useCallback((type: CleanupType) => {
     setSelectedTypes((prev) => {
       const next = new Set(prev);
       if (next.has(type)) next.delete(type);
@@ -42,46 +56,39 @@ export function CleanupCard() {
   const handleDryRun = useCallback(async () => {
     if (state.step !== "findings") return;
     try {
-      const result = await db.admin.applyCleanup([...selectedTypes], { dryRun: true });
+      const result = await applyCleanup({ types: [...selectedTypes], dryRun: true });
       setState({ step: "dry_run", findings: state.findings, result });
     } catch (err) {
       setState({
         step: "error",
-        message: err instanceof Error ? err.message : "Dry run failed",
+        message: errorMessage(err, "Dry run failed"),
       });
     }
-  }, [state, selectedTypes]);
+  }, [state, selectedTypes, applyCleanup]);
 
   const handleApply = useCallback(async () => {
     setState({ step: "applying" });
     try {
-      const result = await db.admin.applyCleanup([...selectedTypes], { dryRun: false });
+      const result = await applyCleanup({ types: [...selectedTypes], dryRun: false });
       setState({ step: "done", result });
     } catch (err) {
       setState({
         step: "error",
-        message: err instanceof Error ? err.message : "Cleanup failed",
+        message: errorMessage(err, "Cleanup failed"),
       });
     }
-  }, [selectedTypes]);
+  }, [selectedTypes, applyCleanup]);
 
   const handleReset = useCallback(() => {
     setState({ step: "idle" });
     setSelectedTypes(new Set());
   }, []);
 
-  const FINDING_LABELS: Record<CleanupFinding["type"], string> = {
-    duplicate_labels: "Duplicate Labels",
-    empty_tasks: "Empty Tasks",
-    invalid_time_entries: "Invalid Time Entries",
-    orphaned_cycle_items: "Orphaned Cycle Items",
-  };
-
   return (
     <div className="rounded-lg border bg-card p-5">
       <h3 className="text-[13px] font-semibold text-foreground">Cleanup</h3>
       <p className="mt-1 text-[12px] text-muted-foreground">
-        Scan your data for issues like duplicates, empty records, and orphaned references.
+        Scan your data for issues like duplicates, empty records, and invalid time entries.
       </p>
 
       <div className="mt-3">
@@ -106,9 +113,9 @@ export function CleanupCard() {
             ) : (
               <>
                 <div className="flex flex-col gap-1.5">
-                  {state.findings.map((finding) => (
+                  {state.findings.map((finding, i) => (
                     <label
-                      key={finding.type}
+                      key={`${finding.type}-${i}`}
                       className="flex items-center gap-2 text-[12px] text-foreground"
                     >
                       <input

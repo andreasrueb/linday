@@ -1,5 +1,6 @@
-import { useState, useMemo, useCallback, useRef } from "react";
-import { format, addDays, subDays, startOfToday, isFuture, parseISO } from "date-fns";
+import { useState, useMemo, useCallback } from "react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   DragDropContext,
   Droppable,
@@ -10,8 +11,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { StatusBadge } from "@/components/todo/StatusBadge";
-import { useCycleItems } from "@/hooks/useCycleItems";
-import { db } from "@/lib/db";
+import { boardAtom, moveOnBoardFn } from "@/atoms/data";
+import { useNow } from "@/atoms/clock";
+import { useToday } from "@/atoms/today";
+import { addDays, cyclePhase, trackedSeconds } from "@/data/time";
 import { formatCycleDate, formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { CycleItem, CycleItemStatus } from "@/lib/types";
@@ -28,7 +31,7 @@ const STATUS_COLUMNS: { id: CycleItemStatus; label: string }[] = [
 ];
 
 /** Generate position value for inserting at a given index in a list. */
-function calcPosition(items: CycleItem[], destIndex: number): number {
+function calcPosition(items: ReadonlyArray<CycleItem>, destIndex: number): number {
   if (items.length === 0) return 1000;
 
   const first = items[0]!;
@@ -45,41 +48,26 @@ function calcPosition(items: CycleItem[], destIndex: number): number {
   return (prev.position + next.position) / 2;
 }
 
-/** Sum total tracked seconds across all time entries for a list of cycle items. */
-function totalTrackedSeconds(items: CycleItem[]): number {
-  let total = 0;
-  for (const item of items) {
-    for (const entry of item.timeEntries) {
-      if (entry.durationSeconds !== null) {
-        total += entry.durationSeconds;
-      } else if (entry.endedAt === null) {
-        total += Math.floor(
-          (Date.now() - new Date(entry.startedAt).getTime()) / 1000,
-        );
-      }
-    }
-  }
-  return total;
-}
+const NO_ITEMS: ReadonlyArray<CycleItem> = [];
 
 export function TodayView({ initialDate }: TodayViewProps) {
   const navigate = useNavigate();
   const onTodoClick = (taskId: string) => navigate({ to: "/todo/$id", params: { id: taskId } });
-  const [currentDate, setCurrentDate] = useState(() =>
-    initialDate ?? format(startOfToday(), "yyyy-MM-dd"),
-  );
+  const today = useToday();
+  const [currentDate, setCurrentDate] = useState(() => initialDate ?? today);
 
-  // Warning banner state for future-cycle in_progress attempts
-  const [futureCycleWarning, setFutureCycleWarning] = useState(false);
-  const pendingDrop = useRef<{
+  // A drop into In Progress on a future day waits here until the user
+  // confirms it. While it is set, the warning banner shows.
+  const [pendingStart, setPendingStart] = useState<{
     itemId: string;
-    status: CycleItemStatus;
     position: number;
   } | null>(null);
 
-  const isFutureCycle = isFuture(parseISO(currentDate));
+  const isFutureCycle = cyclePhase(currentDate, today) === "future";
 
-  const { items, loading, refresh, setItems } = useCycleItems(currentDate);
+  const board = useAtomValue(boardAtom(currentDate));
+  const moveOnBoard = useAtomSet(moveOnBoardFn(currentDate), { mode: "promise" });
+  const items = AsyncResult.getOrElse(board, () => NO_ITEMS);
 
   // Split items into 3 groups by status
   const columnItems = useMemo(() => {
@@ -99,6 +87,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
     }
 
     for (const list of Object.values(groups)) {
+      // Fresh arrays built above, so sorting in place is safe.
       list.sort((a, b) => a.position - b.position);
     }
 
@@ -111,7 +100,13 @@ export function TodayView({ initialDate }: TodayViewProps) {
     [items],
   );
 
-  const totalTracked = useMemo(() => totalTrackedSeconds(items), [items]);
+  const now = useNow(
+    items.some((item) => item.timeEntries.some((entry) => entry.endedAt === null)),
+  );
+  const totalTracked = items.reduce(
+    (sum, item) => sum + trackedSeconds(item.timeEntries, now),
+    0,
+  );
 
   const completedCount = useMemo(
     () => items.filter((t) => t.status === "done").length,
@@ -119,47 +114,29 @@ export function TodayView({ initialDate }: TodayViewProps) {
   );
 
   // Navigation
+  // A pending start belongs to the day it was made on.
   const goToPreviousDay = useCallback(() => {
-    setCurrentDate((prev) =>
-      format(subDays(new Date(prev + "T00:00:00"), 1), "yyyy-MM-dd"),
-    );
+    setPendingStart(null);
+    setCurrentDate((prev) => addDays(prev, -1));
   }, []);
 
   const goToNextDay = useCallback(() => {
-    setCurrentDate((prev) =>
-      format(addDays(new Date(prev + "T00:00:00"), 1), "yyyy-MM-dd"),
-    );
+    setPendingStart(null);
+    setCurrentDate((prev) => addDays(prev, 1));
   }, []);
 
   const goToToday = useCallback(() => {
-    setCurrentDate(format(startOfToday(), "yyyy-MM-dd"));
-  }, []);
+    setPendingStart(null);
+    setCurrentDate(today);
+  }, [today]);
 
-  // Execute a move (shared between normal drag-end and confirmed future-cycle move)
+  // Execute a move (shared between normal drag-end and confirmed future-cycle move).
+  // The board shows it at once; queries refresh once it is saved.
   const executeMove = useCallback(
     async (itemId: string, newStatus: CycleItemStatus, position: number) => {
-      setItems((prev) =>
-        prev.map((t) => {
-          if (t.id !== itemId) {
-            if (
-              newStatus === "in_progress" &&
-              t.status === "in_progress"
-            ) {
-              return { ...t, status: "todo" as const };
-            }
-            return t;
-          }
-          return { ...t, status: newStatus, position };
-        }),
-      );
-
-      try {
-        await db.cycleItems.move(itemId, { status: newStatus, position });
-      } finally {
-        refresh();
-      }
+      await moveOnBoard({ id: itemId, status: newStatus, position });
     },
-    [setItems, refresh],
+    [moveOnBoard],
   );
 
   // Drag and drop
@@ -190,8 +167,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
 
       // Warn if trying to start work on a future cycle
       if (newStatus === "in_progress" && isFutureCycle) {
-        pendingDrop.current = { itemId, status: newStatus, position };
-        setFutureCycleWarning(true);
+        setPendingStart({ itemId, position });
         return;
       }
 
@@ -201,23 +177,25 @@ export function TodayView({ initialDate }: TodayViewProps) {
   );
 
   const confirmFutureCycleMove = useCallback(async () => {
-    if (pendingDrop.current) {
-      const { itemId, status, position } = pendingDrop.current;
-      pendingDrop.current = null;
-      setFutureCycleWarning(false);
-      await executeMove(itemId, status, position);
-    }
-  }, [executeMove]);
+    if (!pendingStart) return;
+    setPendingStart(null);
+    await executeMove(pendingStart.itemId, "in_progress", pendingStart.position);
+  }, [pendingStart, executeMove]);
 
-  const cancelFutureCycleMove = useCallback(() => {
-    pendingDrop.current = null;
-    setFutureCycleWarning(false);
-  }, []);
+  const cancelFutureCycleMove = useCallback(() => setPendingStart(null), []);
 
-  if (loading) {
+  if (AsyncResult.isInitial(board)) {
     return (
       <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
         Loading...
+      </div>
+    );
+  }
+
+  if (AsyncResult.isFailure(board)) {
+    return (
+      <div className="flex h-full items-center justify-center text-[13px] text-destructive">
+        This day could not be loaded.
       </div>
     );
   }
@@ -229,6 +207,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
         <div className="flex items-center gap-1">
           <button
             onClick={goToPreviousDay}
+            aria-label="Previous day"
             className="rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
           >
             <ChevronLeft className="h-4 w-4" />
@@ -237,10 +216,11 @@ export function TodayView({ initialDate }: TodayViewProps) {
             onClick={goToToday}
             className="rounded px-2 py-0.5 text-[13px] font-semibold hover:bg-accent/60"
           >
-            {formatCycleDate(currentDate)}
+            {formatCycleDate(currentDate, today)}
           </button>
           <button
             onClick={goToNextDay}
+            aria-label="Next day"
             className="rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
           >
             <ChevronRight className="h-4 w-4" />
@@ -331,7 +311,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
       </DragDropContext>
 
       {/* Future cycle warning dialog */}
-      {futureCycleWarning && (
+      {pendingStart && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="mx-4 w-full max-w-sm rounded-lg border bg-card p-4 shadow-lg">
             <div className="flex items-start gap-3">
@@ -341,7 +321,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
               <div className="space-y-1">
                 <h3 className="text-[13px] font-semibold">Future cycle</h3>
                 <p className="text-[12px] text-muted-foreground">
-                  This todo is assigned to a future day ({formatCycleDate(currentDate)}). Starting work on it now will begin tracking time against that cycle.
+                  This todo is assigned to a future day ({formatCycleDate(currentDate, today)}). Starting work on it now will begin tracking time against that cycle.
                 </p>
               </div>
             </div>

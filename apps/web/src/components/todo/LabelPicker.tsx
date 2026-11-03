@@ -4,8 +4,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
-import { useLabels } from "@/hooks/useLabels";
-import { db } from "@/lib/db";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { addLabelFn, createLabelFn, labelsAtom, removeLabelFn } from "@/atoms/data";
 import type { Label } from "@/lib/types";
 
 const PRESET_COLORS = [
@@ -15,12 +16,14 @@ const PRESET_COLORS = [
 
 interface LabelPickerProps {
   taskId: string;
-  currentLabels: Label[];
-  onUpdate: () => void;
+  currentLabels: ReadonlyArray<Label>;
 }
 
-export function LabelPicker({ taskId, currentLabels, onUpdate }: LabelPickerProps) {
-  const { labels: allLabels, refresh: refreshLabels } = useLabels();
+export function LabelPicker({ taskId, currentLabels }: LabelPickerProps) {
+  const allLabels = AsyncResult.getOrElse(useAtomValue(labelsAtom), () => []);
+  const addLabel = useAtomSet(addLabelFn, { mode: "promise" });
+  const removeLabel = useAtomSet(removeLabelFn, { mode: "promise" });
+  const createLabelRow = useAtomSet(createLabelFn, { mode: "promise" });
   const [newLabelName, setNewLabelName] = useState("");
   const [newLabelColor, setNewLabelColor] = useState(PRESET_COLORS[5]!);
 
@@ -28,21 +31,18 @@ export function LabelPicker({ taskId, currentLabels, onUpdate }: LabelPickerProp
 
   const toggleLabel = async (labelId: string) => {
     if (assignedIds.has(labelId)) {
-      await db.tasks.removeLabel(taskId, labelId);
+      await removeLabel({ taskId, labelId });
     } else {
-      await db.tasks.addLabel(taskId, labelId);
+      await addLabel({ taskId, labelId });
     }
-    onUpdate();
   };
 
   const createLabel = async () => {
     const name = newLabelName.trim();
     if (!name) return;
-    const label = await db.labels.create({ name, color: newLabelColor });
-    await db.tasks.addLabel(taskId, label.id);
+    const label = await createLabelRow({ name, color: newLabelColor });
+    await addLabel({ taskId, labelId: label.id });
     setNewLabelName("");
-    refreshLabels();
-    onUpdate();
   };
 
   return (

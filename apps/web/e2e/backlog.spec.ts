@@ -25,7 +25,7 @@ test("a task created in the backlog is saved and opens its detail page", async (
   const row = page.getByRole("main").getByText(title);
   await expect(row).toBeVisible();
 
-  // The database lives in the browser (sql.js persisted to IndexedDB), so the
+  // The database lives in the browser (SQLite stored in OPFS), so the
   // task surviving a reload shows it was saved, not just rendered. The sidebar
   // count shows it is the only one.
   await page.reload();

@@ -1,7 +1,6 @@
-import { format, parseISO } from "date-fns";
 import { Triangle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatEstimate } from "@/lib/format";
+import { formatEstimate, formatShortDate } from "@/lib/format";
 import { StatusBadge } from "@/components/todo/StatusBadge";
 import { LabelBadge } from "@/components/todo/LabelBadge";
 import type { Task } from "@/lib/types";
@@ -53,7 +52,7 @@ export function BacklogRow({ task, onClick, className }: BacklogRowProps) {
 
         {/* Created date */}
         <span className="w-14 text-right text-[11px] text-muted-foreground/60">
-          {format(parseISO(task.createdAt), "MMM d")}
+          {formatShortDate(task.createdAt)}
         </span>
       </div>
     </div>

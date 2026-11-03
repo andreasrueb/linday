@@ -1,18 +1,18 @@
 import { Timer, Triangle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatDuration, formatEstimate } from "@/lib/format";
-import { useTimer } from "@/hooks/useTimer";
+import { formatDuration, formatEstimate, formatShortDate } from "@/lib/format";
+import { useNow } from "@/atoms/clock";
+import { trackedSeconds } from "@/data/time";
 import type { CycleItemStatus, TaskStatus, Label, TimeEntry } from "@/lib/types";
 import { StatusBadge } from "./StatusBadge";
 import { LabelBadge } from "./LabelBadge";
-import { format, parseISO } from "date-fns";
 
 interface TodoCardProps {
   title: string;
   status: CycleItemStatus | TaskStatus;
   estimateMinutes: number | null;
-  labels: Label[];
-  timeEntries: TimeEntry[];
+  labels: ReadonlyArray<Label>;
+  timeEntries: ReadonlyArray<TimeEntry>;
   createdAt: string;
   onClick?: () => void;
   className?: string;
@@ -31,7 +31,8 @@ export function TodoCard({
   className,
   badge,
 }: TodoCardProps) {
-  const elapsed = useTimer(timeEntries);
+  const now = useNow(timeEntries.some((entry) => entry.endedAt === null));
+  const elapsed = trackedSeconds(timeEntries, now);
   const isActive = status === "in_progress";
   const hasLabels = labels.length > 0;
   const hasEstimate = estimateMinutes !== null;
@@ -88,7 +89,7 @@ export function TodoCard({
 
       {/* Created date */}
       <div className="mt-1.5 pl-[22px] text-[11px] text-muted-foreground/60">
-        Created {format(parseISO(createdAt), "MMM d")}
+        Created {formatShortDate(createdAt)}
       </div>
     </div>
   );

@@ -6,34 +6,69 @@ import {
   AlertTriangle,
   Check,
 } from "lucide-react";
+import { useAtomSet } from "@effect/atom-react";
+import * as DateTime from "effect/DateTime";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { db, type AdminSnapshotV1, type ImportResult } from "@/lib/db";
+import { exportJsonFn, importSnapshotFn, parseSnapshotFn } from "@/atoms/data";
+import { useToday } from "@/atoms/today";
+import type { ImportResult, Snapshot } from "@/data/Admin";
+import type { TableName } from "@/data/schema";
 
 type ImportState =
   | { step: "idle" }
-  | { step: "file_selected"; fileName: string; snapshot: AdminSnapshotV1 }
-  | { step: "validation_errors"; errors: string[] }
-  | { step: "previewing"; result: ImportResult; snapshot: AdminSnapshotV1 }
-  | { step: "confirming"; result: ImportResult; snapshot: AdminSnapshotV1 }
+  | { step: "file_selected"; fileName: string; snapshot: Snapshot }
+  | { step: "validation_errors"; errors: ReadonlyArray<string> }
+  | { step: "previewing"; result: ImportResult; snapshot: Snapshot }
+  | { step: "confirming"; result: ImportResult; snapshot: Snapshot }
   | { step: "importing" }
   | { step: "done"; result: ImportResult }
   | { step: "error"; message: string };
 
+/** A rejected promise's message, falling back to `fallback`. */
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/** Offer `json` to the browser as a file download. */
+function downloadJson(json: string, fileName: string): void {
+  const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export function ExportImportCard() {
+  const today = useToday();
+  const exportJson = useAtomSet(exportJsonFn, { mode: "promise" });
+  const parseSnapshot = useAtomSet(parseSnapshotFn, { mode: "promise" });
+  const importSnapshot = useAtomSet(importSnapshotFn, { mode: "promise" });
   const [exportedAt, setExportedAt] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [importState, setImportState] = useState<ImportState>({ step: "idle" });
   const [confirmText, setConfirmText] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleExport = useCallback(async () => {
+    setExportError(null);
     try {
-      await db.admin.downloadSnapshot();
-      setExportedAt(new Date().toLocaleTimeString());
-    } catch (e) {
-      console.error("Export failed", e);
+      const { json, exportedAt } = await exportJson();
+      downloadJson(json, `linday-backup-${today}.json`);
+      setExportedAt(
+        DateTime.format(
+          DateTime.makeZonedUnsafe(exportedAt, { timeZone: DateTime.zoneMakeLocal() }),
+          { timeStyle: "medium" },
+        ),
+      );
+    } catch (err) {
+      setExportedAt(null);
+      setExportError(errorMessage(err, "Export failed"));
     }
-  }, []);
+  }, [exportJson, today]);
 
   const handleFileSelect = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -41,43 +76,30 @@ export function ExportImportCard() {
       if (!file) return;
 
       try {
-        const text = await file.text();
-        const parsed = JSON.parse(text);
-        const validation = db.admin.validateSnapshot(parsed);
-
-        if (!validation.valid) {
+        const snapshot = await parseSnapshot(await file.text());
+        setImportState({ step: "file_selected", fileName: file.name, snapshot });
+      } catch (err) {
+        // parseSnapshot fails with SnapshotInvalid, listing every problem.
+        if (typeof err === "object" && err !== null && "_tag" in err && err._tag === "SnapshotInvalid") {
           setImportState({
             step: "validation_errors",
-            errors: validation.errors,
+            errors: (err as unknown as { issues: ReadonlyArray<string> }).issues,
           });
         } else {
-          setImportState({
-            step: "file_selected",
-            fileName: file.name,
-            snapshot: validation.snapshot!,
-          });
+          setImportState({ step: "error", message: errorMessage(err, "Failed to read file") });
         }
-      } catch (err) {
-        setImportState({
-          step: "error",
-          message:
-            err instanceof Error ? err.message : "Failed to read file",
-        });
       }
 
       // Reset file input so the same file can be re-selected
       if (fileInputRef.current) fileInputRef.current.value = "";
     },
-    [],
+    [parseSnapshot],
   );
 
   const handlePreview = useCallback(async () => {
     if (importState.step !== "file_selected") return;
     try {
-      const result = await db.admin.importSnapshot(importState.snapshot, {
-        mode: "replace",
-        dryRun: true,
-      });
+      const result = await importSnapshot({ snapshot: importState.snapshot, dryRun: true });
       setImportState({
         step: "previewing",
         result,
@@ -86,10 +108,10 @@ export function ExportImportCard() {
     } catch (err) {
       setImportState({
         step: "error",
-        message: err instanceof Error ? err.message : "Preview failed",
+        message: errorMessage(err, "Preview failed"),
       });
     }
-  }, [importState]);
+  }, [importState, importSnapshot]);
 
   const handleStartConfirm = useCallback(() => {
     if (importState.step !== "previewing") return;
@@ -105,18 +127,15 @@ export function ExportImportCard() {
     if (importState.step !== "confirming") return;
     setImportState({ step: "importing" });
     try {
-      const result = await db.admin.importSnapshot(importState.snapshot, {
-        mode: "replace",
-        dryRun: false,
-      });
+      const result = await importSnapshot({ snapshot: importState.snapshot, dryRun: false });
       setImportState({ step: "done", result });
     } catch (err) {
       setImportState({
         step: "error",
-        message: err instanceof Error ? err.message : "Import failed",
+        message: errorMessage(err, "Import failed"),
       });
     }
-  }, [importState]);
+  }, [importState, importSnapshot]);
 
   const handleReset = useCallback(() => {
     setImportState({ step: "idle" });
@@ -149,6 +168,12 @@ export function ExportImportCard() {
             <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
               <Check className="size-3 text-green-500" />
               Exported at {exportedAt}
+            </span>
+          )}
+          {exportError && (
+            <span role="alert" className="flex items-center gap-1 text-[11px] text-destructive">
+              <AlertTriangle className="size-3" />
+              {exportError}
             </span>
           )}
         </div>
@@ -259,7 +284,7 @@ export function ExportImportCard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {Object.keys(importState.result.insertedCounts).map(
+                    {(Object.keys(importState.result.insertedCounts) as TableName[]).map(
                       (table) => (
                         <tr key={table} className="border-b last:border-b-0">
                           <td className="px-3 py-1.5 font-mono">{table}</td>

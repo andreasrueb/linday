@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { isToday, parseISO } from "date-fns";
 import { ParentSize } from "@visx/responsive";
 import { scaleLinear } from "@visx/scale";
 import { LinePath } from "@visx/shape";
@@ -7,8 +6,13 @@ import { AxisBottom, AxisLeft } from "@visx/axis";
 import { GridRows } from "@visx/grid";
 import { Group } from "@visx/group";
 import { PatternLines } from "@visx/pattern";
-import { useCycleTimeEntries } from "@/hooks/useCycleTimeEntries";
-import { useRecentCycleTimeEntries } from "@/hooks/useRecentCycleTimeEntries";
+import { useAtomValue } from "@effect/atom-react";
+import * as DateTime from "effect/DateTime";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { cycleTimeEntriesAtom, recentCycleTimeEntriesAtom } from "@/atoms/data";
+import { useNow } from "@/atoms/clock";
+import { useToday } from "@/atoms/today";
+import { cyclePhase } from "@/data/time";
 import {
   computeAverageCurve,
   computeCumulativeCurve,
@@ -23,6 +27,8 @@ interface CycleChartProps {
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
+
+const localZone = DateTime.zoneMakeLocal();
 
 const DAY_START = 6;
 const DAY_END = 23;
@@ -285,18 +291,27 @@ function CycleChartInner({
 // ---------------------------------------------------------------------------
 
 export function CycleChart({ cycleId }: CycleChartProps) {
-  const { entries, loading: loadingCurrent } = useCycleTimeEntries(cycleId);
-  const { entries: recentEntries, loading: loadingRecent } =
-    useRecentCycleTimeEntries(cycleId);
+  const currentResult = useAtomValue(cycleTimeEntriesAtom(cycleId));
+  const recentResult = useAtomValue(recentCycleTimeEntriesAtom(cycleId));
+  const entries = useMemo(() => [...AsyncResult.getOrElse(currentResult, () => [])], [currentResult]);
+  const recentEntries = useMemo(
+    () => [...AsyncResult.getOrElse(recentResult, () => [])],
+    [recentResult],
+  );
 
-  const isTodayCycle = isToday(parseISO(cycleId));
-  const now = new Date();
-  const nowHour = now.getHours() + now.getMinutes() / 60;
+  const today = useToday();
+  const isTodayCycle = cyclePhase(cycleId, today) === "today";
+  const nowMillis = useNow(isTodayCycle);
+  const now = useMemo(
+    () => DateTime.makeZonedUnsafe(nowMillis, { timeZone: localZone }),
+    [nowMillis],
+  );
+  const nowHour = DateTime.getPart(now, "hour") + DateTime.getPart(now, "minute") / 60;
 
   const { todayCurve, earnedCurve, avgCurve, minHour, maxHour, maxMinutes } = useMemo(() => {
     const todayCurve = computeCumulativeCurve(entries, isTodayCycle, now);
     const earnedCurve = computeEarnedValueCurve(entries, isTodayCycle, now);
-    const avgCurve = computeAverageCurve(recentEntries);
+    const avgCurve = computeAverageCurve(recentEntries, localZone);
 
     const min = DAY_START;
     let max = DAY_END;
@@ -315,7 +330,15 @@ export function CycleChart({ cycleId }: CycleChartProps) {
     return { todayCurve, earnedCurve, avgCurve, minHour: min, maxHour: max, maxMinutes: maxMin };
   }, [entries, recentEntries, isTodayCycle, now, nowHour]);
 
-  if (loadingCurrent || loadingRecent) {
+  if (AsyncResult.isFailure(currentResult) || AsyncResult.isFailure(recentResult)) {
+    return (
+      <div className="flex h-52 items-center justify-center text-[11px] text-destructive">
+        The chart could not be loaded.
+      </div>
+    );
+  }
+
+  if (AsyncResult.isInitial(currentResult) || AsyncResult.isInitial(recentResult)) {
     return (
       <div className="flex h-52 items-center justify-center text-[11px] text-muted-foreground">
         Loading chart...

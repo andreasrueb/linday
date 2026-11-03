@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { isToday, parseISO } from "date-fns";
+import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { CycleRow } from "@/components/cycles/CycleRow";
-import { useCycleStats } from "@/hooks/useCycleStats";
+import { cycleStatsAtom } from "@/atoms/data";
+import { useToday } from "@/atoms/today";
+import { cyclePhase } from "@/data/time";
 
 export function CyclesView() {
-  const { stats, loading } = useCycleStats();
+  const today = useToday();
+  const result = useAtomValue(cycleStatsAtom);
+  const loading = AsyncResult.isInitial(result);
+  const stats = AsyncResult.getOrElse(result, () => []);
   const currentRef = useRef<HTMLDivElement>(null);
 
   // Sort most recent first
@@ -13,7 +19,7 @@ export function CyclesView() {
   );
 
   // Accordion: only one cycle expanded at a time, default to today's
-  const todayCycleId = sorted.find((s) => isToday(parseISO(s.cycleId)))?.cycleId ?? null;
+  const todayCycleId = sorted.find((s) => cyclePhase(s.cycleId, today) === "today")?.cycleId ?? null;
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   // Expand today's cycle once data loads
@@ -38,6 +44,14 @@ export function CyclesView() {
     );
   }
 
+  if (AsyncResult.isFailure(result)) {
+    return (
+      <div className="flex h-full items-center justify-center text-[13px] text-destructive">
+        Cycles could not be loaded.
+      </div>
+    );
+  }
+
   if (stats.length === 0) {
     return (
       <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
@@ -54,7 +68,7 @@ export function CyclesView() {
       <div className="flex-1 overflow-y-auto">
         <div className="px-6 pt-6 pb-8">
           {sorted.map((stat, i) => {
-            const isCurrent = isToday(parseISO(stat.cycleId));
+            const isCurrent = cyclePhase(stat.cycleId, today) === "today";
             return (
               <div
                 key={stat.cycleId}
