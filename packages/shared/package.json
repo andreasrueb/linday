@@ -9,5 +9,12 @@
   "types": "./src/index.ts",
   "dependencies": {
     "effect": "4.1.2"
+  },
+  "scripts": {
+    "test": "bun test src",
+    "check": "effect-language-service diagnostics --project tsconfig.json"
+  },
+  "devDependencies": {
+    "@effect/language-service": "0.87.5"
   }
 }

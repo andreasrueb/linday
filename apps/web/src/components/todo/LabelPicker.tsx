@@ -6,8 +6,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Separator } from "@/components/ui/separator";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { addLabelFn, createLabelFn, labelsAtom, removeLabelFn } from "@/atoms/data";
-import type { Label } from "@/lib/types";
+import { labelNameKey, type Label } from "@linday/shared";
+import { commandsFn, createLabelFn, labelsAtom, rejectionReason } from "@/atoms/data";
 
 const PRESET_COLORS = [
   "#ef4444", "#f97316", "#eab308", "#22c55e",
@@ -21,27 +21,31 @@ interface LabelPickerProps {
 
 export function LabelPicker({ taskId, currentLabels }: LabelPickerProps) {
   const allLabels = AsyncResult.getOrElse(useAtomValue(labelsAtom), () => []);
-  const addLabel = useAtomSet(addLabelFn, { mode: "promise" });
-  const removeLabel = useAtomSet(removeLabelFn, { mode: "promise" });
+  const runCommands = useAtomSet(commandsFn, { mode: "promise" });
   const createLabelRow = useAtomSet(createLabelFn, { mode: "promise" });
   const [newLabelName, setNewLabelName] = useState("");
   const [newLabelColor, setNewLabelColor] = useState(PRESET_COLORS[5]!);
 
   const assignedIds = new Set(currentLabels.map((l) => l.id));
+  const setLabels = (labelIds: ReadonlyArray<string>) =>
+    runCommands([{ _tag: "SetLabels", taskId, labelIds: [...labelIds] }]);
 
   const toggleLabel = async (labelId: string) => {
-    if (assignedIds.has(labelId)) {
-      await removeLabel({ taskId, labelId });
-    } else {
-      await addLabel({ taskId, labelId });
-    }
+    await setLabels(
+      assignedIds.has(labelId) ? [...assignedIds].filter((id) => id !== labelId) : [...assignedIds, labelId],
+    );
   };
 
   const createLabel = async () => {
     const name = newLabelName.trim();
     if (!name) return;
-    const label = await createLabelRow({ name, color: newLabelColor });
-    await addLabel({ taskId, labelId: label.id });
+    // A label with that name already exists: assign it instead.
+    const labelId = await createLabelRow({ name, color: newLabelColor }).catch((error: unknown) => {
+      const existing = allLabels.find((label) => label.nameKey === labelNameKey(name));
+      if (rejectionReason(error) === "LabelExists" && existing) return existing.id;
+      throw error;
+    });
+    await setLabels([...assignedIds, labelId]);
     setNewLabelName("");
   };
 

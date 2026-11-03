@@ -1,22 +1,21 @@
 import { Timer, Triangle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatDuration, formatEstimate, formatShortDate } from "@/lib/format";
-import { useNow } from "@/atoms/clock";
-import { trackedSeconds } from "@/data/time";
-import type { CycleItemStatus, TaskStatus, Label, TimeEntry } from "@/lib/types";
-import { StatusBadge } from "./StatusBadge";
+import { formatEstimate, formatMs, formatShortDate } from "@/lib/format";
+import type { Label } from "@linday/shared";
+import { type BadgeStatus, StatusBadge } from "./StatusBadge";
 import { LabelBadge } from "./LabelBadge";
 
 interface TodoCardProps {
   title: string;
-  status: CycleItemStatus | TaskStatus;
+  status: BadgeStatus;
   estimateMinutes: number | null;
   labels: ReadonlyArray<Label>;
-  timeEntries: ReadonlyArray<TimeEntry>;
-  createdAt: string;
+  /** Time to show, running segment included. */
+  trackedMs: number;
+  createdAtMs: number;
   onClick?: () => void;
   className?: string;
-  /** Optional badge text like "Day 2" for continuations */
+  /** Optional badge text, e.g. "Carried over". */
   badge?: string;
 }
 
@@ -25,18 +24,16 @@ export function TodoCard({
   status,
   estimateMinutes,
   labels,
-  timeEntries,
-  createdAt,
+  trackedMs,
+  createdAtMs,
   onClick,
   className,
   badge,
 }: TodoCardProps) {
-  const now = useNow(timeEntries.some((entry) => entry.endedAt === null));
-  const elapsed = trackedSeconds(timeEntries, now);
   const isActive = status === "in_progress";
   const hasLabels = labels.length > 0;
   const hasEstimate = estimateMinutes !== null;
-  const hasTime = elapsed > 0;
+  const hasTime = trackedMs >= 1000;
   const hasMeta = hasEstimate || hasLabels || hasTime || !!badge;
 
   return (
@@ -50,9 +47,7 @@ export function TodoCard({
       {/* Title row: status icon + title */}
       <div className="flex items-start gap-2">
         <StatusBadge status={status} className="mt-0.5" />
-        <span className="min-w-0 flex-1 text-[13px] font-medium leading-snug text-foreground">
-          {title}
-        </span>
+        <span className="min-w-0 flex-1 text-[13px] font-medium leading-snug text-foreground">{title}</span>
       </div>
 
       {/* Metadata row */}
@@ -77,20 +72,15 @@ export function TodoCard({
               )}
             >
               <Timer className={cn("h-3 w-3", isActive && "animate-pulse")} />
-              {formatDuration(elapsed)}
+              {formatMs(trackedMs)}
             </span>
           )}
-          {hasLabels &&
-            labels.map((label) => (
-              <LabelBadge key={label.id} label={label} />
-            ))}
+          {hasLabels && labels.map((label) => <LabelBadge key={label.id} label={label} />)}
         </div>
       )}
 
       {/* Created date */}
-      <div className="mt-1.5 pl-[22px] text-[11px] text-muted-foreground/60">
-        Created {formatShortDate(createdAt)}
-      </div>
+      <div className="mt-1.5 pl-[22px] text-[11px] text-muted-foreground/60">Created {formatShortDate(createdAtMs)}</div>
     </div>
   );
 }

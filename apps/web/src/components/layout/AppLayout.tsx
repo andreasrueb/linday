@@ -4,6 +4,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Button } from "@/components/ui/button";
 import { startupAtom } from "@/atoms/data";
+import { RunningTimerBanner } from "./RunningTimerBanner";
 import { Sidebar } from "./Sidebar";
 
 interface AppLayoutProps {
@@ -11,9 +12,9 @@ interface AppLayoutProps {
 }
 
 /**
- * Opens the database and carries unfinished items over to today before
- * showing the app. When the day changes, it carries over again and remounts
- * the app for the new day.
+ * Opens the database, stops a timer left running at midnight and carries
+ * unfinished tasks to today before showing the app. When the day changes, it
+ * does that again and remounts the app for the new day.
  */
 export function AppLayout({ children }: AppLayoutProps) {
   const startup = useAtomValue(startupAtom);
@@ -34,7 +35,10 @@ export function AppLayout({ children }: AppLayoutProps) {
     onSuccess: ({ value: day }) => (
       <div key={day} className="flex h-screen">
         <Sidebar />
-        <main className="flex-1 overflow-hidden">{children}</main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <RunningTimerBanner />
+          <main className="min-h-0 flex-1 overflow-hidden">{children}</main>
+        </div>
       </div>
     ),
   });

@@ -11,19 +11,12 @@ import {
 } from "@/components/ui/context-menu";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import {
-  addLabelFn,
-  assignFn,
-  cycleStatsAtom,
-  deleteTaskFn,
-  labelsAtom,
-  removeLabelFn,
-  updateTaskFn,
-} from "@/atoms/data";
+import type { Command } from "@linday/shared";
+import { commandsFn, labelsAtom, statsAtom } from "@/atoms/data";
 import { useToday } from "@/atoms/today";
-import { addDays } from "@/data/time";
-import { formatCycleDate } from "@/lib/format";
-import type { Task } from "@/lib/types";
+import type { TaskSummary } from "@/data/Reads";
+import { addDays } from "@/lib/time";
+import { formatDay } from "@/lib/format";
 
 const ESTIMATE_OPTIONS: { label: string; value: number | null }[] = [
   { label: "None", value: null },
@@ -36,7 +29,7 @@ const ESTIMATE_OPTIONS: { label: string; value: number | null }[] = [
 ];
 
 interface BacklogContextMenuProps {
-  task: Task;
+  task: TaskSummary;
   children: ReactNode;
 }
 
@@ -45,50 +38,34 @@ export function BacklogContextMenu({
   children,
 }: BacklogContextMenuProps) {
   const allLabels = AsyncResult.getOrElse(useAtomValue(labelsAtom), () => []);
-  const stats = AsyncResult.getOrElse(useAtomValue(cycleStatsAtom), () => []);
+  const stats = AsyncResult.getOrElse(useAtomValue(statsAtom), () => ({ days: [], running: null }));
   const today = useToday();
-  const addLabel = useAtomSet(addLabelFn, { mode: "promise" });
-  const removeLabel = useAtomSet(removeLabelFn, { mode: "promise" });
-  const updateTask = useAtomSet(updateTaskFn, { mode: "promise" });
-  const assign = useAtomSet(assignFn, { mode: "promise" });
-  const removeTask = useAtomSet(deleteTaskFn, { mode: "promise" });
+  const runCommands = useAtomSet(commandsFn);
+  const run = (command: Command) => runCommands([command]);
 
-  const assignedLabelIds = new Set(task.labels.map((l) => l.id));
+  const assignedLabelIds = task.labels.map((l) => l.id);
 
-  // Today, tomorrow, and any later day that already has items.
-  const availableCycles = [
+  // Today, tomorrow, and any later day that already has plans.
+  const availableDays = [
     ...new Set([
       today,
       addDays(today, 1),
-      ...stats.map((s) => s.cycleId).filter((cycleId) => cycleId >= today),
+      ...stats.days.filter((s) => s.day >= today && s.plannedTasks > 0).map((s) => s.day),
     ]),
   ].sort((a, b) => a.localeCompare(b));
 
-  const toggleLabel = async (labelId: string) => {
-    if (assignedLabelIds.has(labelId)) {
-      await removeLabel({ taskId: task.id, labelId });
-    } else {
-      await addLabel({ taskId: task.id, labelId });
-    }
-  };
-
-  const removeAllLabels = async () => {
-    for (const labelId of assignedLabelIds) {
-      await removeLabel({ taskId: task.id, labelId });
-    }
-  };
-
-  const setEstimate = async (minutes: number | null) => {
-    await updateTask({ id: task.id, changes: { estimateMinutes: minutes } });
-  };
-
-  const assignCycle = async (cycleId: string) => {
-    await assign({ taskId: task.id, cycleId });
-  };
-
-  const deleteTask = async () => {
-    await removeTask(task.id);
-  };
+  const toggleLabel = (labelId: string) =>
+    run({
+      _tag: "SetLabels",
+      taskId: task.id,
+      labelIds: assignedLabelIds.includes(labelId)
+        ? assignedLabelIds.filter((id) => id !== labelId)
+        : [...assignedLabelIds, labelId],
+    });
+  const removeAllLabels = () => run({ _tag: "SetLabels", taskId: task.id, labelIds: [] });
+  const setEstimate = (minutes: number | null) => run({ _tag: "UpdateTask", taskId: task.id, estimateMinutes: minutes });
+  const planFor = (day: string) => run({ _tag: "Plan", taskId: task.id, day });
+  const deleteTask = () => run({ _tag: "DeleteTask", taskId: task.id });
 
   return (
     <ContextMenu>
@@ -112,7 +89,7 @@ export function BacklogContextMenu({
                 <span
                   className="mr-2 inline-block h-3 w-3 shrink-0 rounded-sm border"
                   style={{
-                    backgroundColor: assignedLabelIds.has(label.id)
+                    backgroundColor: assignedLabelIds.includes(label.id)
                       ? label.color
                       : "transparent",
                     borderColor: label.color,
@@ -142,14 +119,11 @@ export function BacklogContextMenu({
 
         {/* Assign to Cycle sub-menu */}
         <ContextMenuSub>
-          <ContextMenuSubTrigger>Assign to Cycle</ContextMenuSubTrigger>
+          <ContextMenuSubTrigger>Plan for</ContextMenuSubTrigger>
           <ContextMenuSubContent>
-            {availableCycles.map((cycleId) => (
-              <ContextMenuItem
-                key={cycleId}
-                onClick={() => assignCycle(cycleId)}
-              >
-                {formatCycleDate(cycleId, today)}
+            {availableDays.map((day) => (
+              <ContextMenuItem key={day} onClick={() => planFor(day)}>
+                {formatDay(day, today)}
               </ContextMenuItem>
             ))}
           </ContextMenuSubContent>

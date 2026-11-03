@@ -12,13 +12,13 @@ import { ProgressRing } from "./ProgressRing";
 import { CycleChart } from "./CycleChart";
 import { CycleStatsPanel } from "./CycleStatsPanel";
 import { useToday } from "@/atoms/today";
-import { cyclePhase } from "@/data/time";
-import { dayParts, formatCycleDate } from "@/lib/format";
+import { dayPhase } from "@/lib/time";
+import { dayParts, formatDay } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { CycleStat } from "@/lib/types";
+import type { DayStat } from "@/data/Reads";
 
 interface CycleRowProps {
-  stat: CycleStat;
+  stat: DayStat;
   expanded?: boolean;
   onToggle?: () => void;
   isFirst?: boolean;
@@ -34,16 +34,13 @@ export function CycleRow({
 }: CycleRowProps) {
   const navigate = useNavigate();
   const today = useToday();
-  const date = dayParts(stat.cycleId);
-  const phase = cyclePhase(stat.cycleId, today);
+  const date = dayParts(stat.day);
+  const phase = dayPhase(stat.day, today);
   const isCurrent = phase === "today";
   const isFutureDay = phase === "future";
   const completionPct =
-    stat.totalItems > 0
-      ? Math.round((stat.completedItems / stat.totalItems) * 100)
-      : 0;
-  const isComplete =
-    stat.totalItems > 0 && stat.completedItems === stat.totalItems;
+    stat.plannedTasks > 0 ? Math.min(100, Math.round((stat.completedTasks / stat.plannedTasks) * 100)) : 0;
+  const isComplete = stat.plannedTasks > 0 && stat.completedTasks >= stat.plannedTasks;
 
   const dotVariant = isCurrent
     ? "current"
@@ -102,7 +99,7 @@ export function CycleRow({
         >
           {/* Cycle icon + name */}
           <span className="shrink-0 text-[13px] font-medium text-foreground">
-            {formatCycleDate(stat.cycleId, today)}
+            {formatDay(stat.day, today)}
           </span>
 
           {/* Status badge */}
@@ -125,10 +122,10 @@ export function CycleRow({
               variant={ringVariant}
             />
             <span className="text-[11px] tabular-nums text-muted-foreground">
-              {stat.completedItems} {isComplete ? "completed" : "done"}
+              {stat.completedTasks} {isComplete ? "completed" : "done"}
             </span>
             <span className="text-[11px] tabular-nums text-muted-foreground">
-              {stat.totalItems} scope
+              {stat.plannedTasks} planned
             </span>
           </div>
         </button>
@@ -146,7 +143,7 @@ export function CycleRow({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem
-                      onClick={() => navigate({ to: "/today/$date", params: { date: stat.cycleId } })}
+                      onClick={() => navigate({ to: "/today/$date", params: { date: stat.day } })}
                     >
                       View Cycle
                     </DropdownMenuItem>
@@ -156,7 +153,7 @@ export function CycleRow({
             )}
             <div className="flex items-stretch">
               <div className="min-w-0 flex-1 p-4">
-                <CycleChart cycleId={stat.cycleId} />
+                <CycleChart day={stat.day} />
               </div>
               <div className="border-l border-border" />
               <CycleStatsPanel stat={stat} />

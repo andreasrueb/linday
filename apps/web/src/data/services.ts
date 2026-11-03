@@ -1,21 +1,16 @@
 import * as Layer from "effect/Layer";
 import { Admin } from "./Admin";
-import { CycleItems } from "./CycleItems";
-import { Cycles } from "./Cycles";
-import { Labels } from "./Labels";
-import { Stats } from "./Stats";
-import { Tasks } from "./Tasks";
-import { TimeEntries } from "./TimeEntries";
+import { Commands } from "./Commands";
+import { IntegrationHooks, Integrations } from "./integrations";
+import { Reads } from "./Reads";
+import { StorageGuard } from "./StorageGuard";
 
-/** Every data service; needs a migrated `SqlClient`, `SecureRandom`, a time zone and `Reactivity`. */
-export const Services = Layer.mergeAll(
-  Tasks.layer,
-  Labels.layer,
-  CycleItems.layer,
-  TimeEntries.layer,
-  Stats.layer,
-  Cycles.layer,
-  Admin.layer,
+/**
+ * Every data service, with no integrations installed; needs a migrated
+ * `SqlClient`, `SecureRandom`, a time zone and `Reactivity`.
+ */
+export const Services = Layer.mergeAll(Commands.layer, Reads.layer, Admin.layer).pipe(
+  Layer.provideMerge(Layer.mergeAll(IntegrationHooks.none, Integrations.none, StorageGuard.layer)),
 );
 
-export { Admin, CycleItems, Cycles, Labels, Stats, Tasks, TimeEntries };
+export { Admin, Commands, Reads };

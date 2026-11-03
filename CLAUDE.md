@@ -50,13 +50,23 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
 `Schema` for data shapes and validation, `Context.Service` + `Layer` for services, tagged errors
 (`Schema.TaggedError`) for expected failures, `SecureRandom` for ids, `Clock` for the current time.
 
-- `packages/shared`: domain schemas (`Task`, `CycleItem`, ...).
-- `apps/web/src/data`: data services (`Tasks`, `CycleItems`, `Cycles`, `Admin`, ...), migrations,
-  `AppLayer` (browser) and `testing.ts` (in-memory database, `TestClock`, fixed time zone).
+- `packages/shared`: the domain model (`Task`, `TaskDay`, `TimeEntry`, ...), the
+  `Command` union and the pure `decide(command, context, env)` that turns a command into the list
+  of writes (`Change`s) or a `CommandRejected`. All rules live there: one running timer, the
+  midnight stop and split, carry-over, planning, ownership by integrations. `eventsOf(changes)`
+  derives the `DomainEvent`s; `derive.ts` holds read-time helpers (`runningMsOn`, `statusOnDay`).
+- `apps/web/src/data`: `Commands` (the only write path: loads the context, runs `decide`, writes,
+  calls the integration hooks, invalidates the touched tables after commit), `Reads` (one statement
+  per screen), `Admin` (backup, checked import, reset), `invariants.ts` (rules across rows),
+  `integrations.ts` (empty hooks for later integrations), migrations, `AppLayer` (browser) and
+  `testing.ts` (in-memory database, `TestClock`, fixed time zone, `countStatements`).
 - `apps/web/src/atoms`: the React side via `effect/reactivity` atoms and `@effect/atom-react`. Read
   with `useAtomValue` (an `AsyncResult`), write with `useAtomSet(fn, { mode: "promise" })`. Mutation
   atoms use `concurrent: true`, so a new call never interrupts (and rolls back) one in progress.
-  Give every atom a label (`Atom.withLabel`, or `live("name")` for queries).
+  Give every atom a label (`Atom.withLabel`, or `live("name", tables)` for queries, which also lists
+  the tables the query reads). Writes go through `commandFn` / `commandsFn`; the day board shows a
+  drop at once with `moveOnBoardFn`, which projects the commands with the same `decide`
+  (`lib/boardProjection.ts`) until the saved board replaces it.
 
 Most model knowledge is Effect 3. For the Effect 4 API, read the docs and source shipped in the
 package: `apps/web/node_modules/effect/AGENTS.md`, `ai-docs/` and `src/` there.
@@ -67,21 +77,26 @@ package: `apps/web/node_modules/effect/AGENTS.md`, `ai-docs/` and `src/` there.
   `Effect.fnUntraced` is for helpers inside an operation that already has one.
 - Queries are built once per service with `findAll` / `findOne` from `data/rows.ts` (`SqlSchema`
   with a request and a result schema). A failed query or a row not matching its schema dies.
+- Never write core tables outside `Commands`. A new behaviour is a command (or a change to one) in
+  `decide`, tested there first; `Commands` only needs a new context query or `Change` statement.
 - Users keep their data in the browser across releases: every schema change is a new file in
   `data/migrations/`, listed in `data/migrations.ts`. Never edit a migration that has shipped, and
   test a new one against data written under the previous schema.
 - `bun run check` also runs the Effect language service (`@effect/language-service`, configured
-  in `apps/web/tsconfig.json`). It rejects `Date`, `setTimeout`, `Math.random`, `console`,
-  `JSON.parse` and unnamed Effect functions; turn a rule off in one file only with a reason, as in
+  in `tsconfig.base.json`, so it covers `packages/shared` too). It rejects `Date`, `setTimeout`,
+  `Math.random`, `console`, `JSON.parse` and unnamed Effect functions; turn a rule off in one file
+  only with a reason, as in
   `// @effect-diagnostics preferSchemaOverJson:off - why`.
 
 ## Storage
 
 **SQLite in the browser** via `effect/sql` and `@effect/sql-sqlite-wasm`: wa-sqlite in a dedicated
 worker, stored in OPFS (offline-first, local-only). Queries run directly from the frontend, with no
-REST API layer. SQLite reports every changed table to `Reactivity`, which refreshes the atoms reading
-it, so writes need no manual refresh. OPFS allows one open connection, so the app runs in one tab at
-a time. Unit tests use the same services on `@effect/sql-sqlite-bun` in memory.
+REST API layer. Every command invalidates the tables it
+wrote once, after its transaction commits, which refreshes the atoms reading them (row hooks are
+off). OPFS allows one open connection, so the app runs in one tab at a time. Unit tests run the
+same services on the same wa-sqlite build in memory (`SqliteClient.makeMemory`), so constraints and
+SQL behave as in the browser.
 
 ## Testing
 
@@ -103,7 +118,7 @@ Use the cheapest suite that can catch the bug:
 
 | Suite   | Command            | Runs                                                            |
 | ------- | ------------------ | --------------------------------------------------------------- |
-| Unit    | `bun run test`     | `apps/web/src/**/*.test.ts` with `bun:test`: pure logic, and data services through `runTest` from `src/data/testing.ts` |
+| Unit    | `bun run test`     | `packages/shared/src/**/*.test.ts` (rules in `decide`) and `apps/web/src/**/*.test.ts` with `bun:test`: pure logic, and data services through `runTest` from `src/data/testing.ts` |
 | Browser | `bun run test:e2e` | `apps/web/e2e/*.spec.ts` with Playwright against the production build |
 
 Browser tests:

@@ -1,190 +1,219 @@
-import type { CycleItem, CycleItemStatus } from "@linday/shared";
+import type { Command, IntervalTime } from "@linday/shared";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import type { TaskChanges, TaskInput } from "@/data/Tasks";
-import type { MoveInput, PlanOptions } from "@/data/CycleItems";
-import type { CleanupType, Snapshot } from "@/data/Admin";
+import type { Snapshot } from "@/data/Admin";
 import type { TableName } from "@/data/schema";
-import { Admin, CycleItems, Cycles, Labels, Stats, Tasks, TimeEntries } from "@/data/services";
+import { Admin, Commands, Reads } from "@/data/services";
+import { projectBoard } from "@/lib/boardProjection";
+import { addDays } from "@/lib/time";
 import { live, runtime } from "./runtime";
 import { todayAtom } from "./today";
 
 // ---------------------------------------------------------------------------
-// Queries: AsyncResult atoms that refresh when their tables change
+// Queries: AsyncResult atoms that refresh when a table they read changes
 // ---------------------------------------------------------------------------
 
-export const tasksAtom = Atom.family((filter: "all" | "backlog") =>
-  runtime.atom(Tasks.use((tasks) => tasks.list({ backlog: filter === "backlog" }))).pipe(live(`tasks:${filter}`)),
+const BOARD_TABLES: ReadonlyArray<TableName> = [
+  "tasks",
+  "task_days",
+  "time_entries",
+  "task_transitions",
+  "task_labels",
+  "labels",
+];
+
+/** A day's board as saved, with each task's time on that day. */
+const savedBoardAtom = Atom.family((day: string) =>
+  runtime.atom(Reads.use((reads) => reads.board(day))).pipe(live(`board:${day}`, BOARD_TABLES)),
 );
 
+/** A day's board, showing a move at once and the saved board once it is written. */
+export const boardAtom = Atom.family((day: string) =>
+  Atom.optimistic(savedBoardAtom(day)).pipe(Atom.withLabel(`optimisticBoard:${day}`)),
+);
+
+/** Commands dropped on a day's board, with the time they were dropped at. */
+export interface BoardMove {
+  readonly commands: ReadonlyArray<Command>;
+  readonly nowMs: number;
+}
+
+const localZone = DateTime.zoneMakeLocal();
+
+/** Runs a board move, showing its result on `day`'s board before it is saved. */
+export const moveOnBoardFn = Atom.family((day: string) =>
+  Atom.optimisticFn(boardAtom(day), {
+    reducer: (current, move: BoardMove) =>
+      AsyncResult.map(current, (items) => projectBoard(items, move.commands, day, move.nowMs, localZone)),
+    fn: runtime.fn((move: BoardMove) => Commands.use((commands) => commands.executeAll(move.commands)), concurrent),
+  }).pipe(Atom.withLabel(`moveOnBoard:${day}`)),
+);
+
+/** Number of days the planning view shows, starting today. */
+export const PLANNING_DAYS = 10;
+
+/** The boards of the planning days starting at `from`. */
+export const planningAtom = Atom.family((from: string) =>
+  runtime
+    .atom(Reads.use((reads) => reads.planning(from, addDays(from, PLANNING_DAYS - 1))))
+    .pipe(live(`planning:${from}`, BOARD_TABLES)),
+);
+
+/** Unfinished tasks with nothing planned today or later. */
+export const backlogAtom = Atom.family((today: string) =>
+  runtime
+    .atom(Reads.use((reads) => reads.backlog(today)))
+    .pipe(live(`backlog:${today}`, ["tasks", "task_days", "time_entries", "task_labels", "labels"])),
+);
+
+/** A task with its days and entries; `None` once it is deleted. */
 export const taskAtom = Atom.family((id: string) =>
-  runtime.atom(Tasks.use((tasks) => tasks.get(id))).pipe(live(`task:${id}`)),
+  runtime.atom(Reads.use((reads) => reads.task(id))).pipe(live(`task:${id}`, BOARD_TABLES)),
 );
 
-export const labelsAtom = runtime.atom(Labels.use((labels) => labels.list)).pipe(live("labels"));
+export const statsAtom = runtime
+  .atom(Reads.use((reads) => reads.stats()))
+  .pipe(live("stats", ["tasks", "task_days", "time_entries", "task_transitions"]));
 
-export const cycleItemsAtom = Atom.family((cycleId: string) =>
-  runtime.atom(CycleItems.use((items) => items.list(cycleId))).pipe(live(`cycleItems:${cycleId}`)),
+export const dayChartAtom = Atom.family((day: string) =>
+  runtime.atom(Reads.use((reads) => reads.dayChart(day))).pipe(live(`dayChart:${day}`, ["tasks", "time_entries"])),
 );
 
-export const taskCycleItemsAtom = Atom.family((taskId: string) =>
-  runtime.atom(CycleItems.use((items) => items.listForTask(taskId))).pipe(live(`taskCycleItems:${taskId}`)),
+export const recentEntriesAtom = Atom.family((day: string) =>
+  runtime
+    .atom(Reads.use((reads) => reads.recentEntries(day)))
+    .pipe(live(`recentEntries:${day}`, ["tasks", "time_entries"])),
 );
 
-export const cycleStatsAtom = runtime.atom(Stats.use((stats) => stats.cycles())).pipe(live("cycleStats"));
+export const runningTimerAtom = runtime
+  .atom(Reads.use((reads) => reads.running))
+  .pipe(live("runningTimer", ["tasks"]));
 
-export const cycleTimeEntriesAtom = Atom.family((cycleId: string) =>
-  runtime.atom(Stats.use((stats) => stats.cycleTimeEntries(cycleId))).pipe(live(`cycleTimeEntries:${cycleId}`)),
-);
-
-export const recentCycleTimeEntriesAtom = Atom.family((excludeCycleId: string) =>
-  runtime.atom(Stats.use((stats) => stats.recentCycleTimeEntries(excludeCycleId))).pipe(
-    live(`recentCycleTimeEntries:${excludeCycleId}`),
-  ),
-);
+export const labelsAtom = runtime.atom(Reads.use((reads) => reads.labels)).pipe(live("labels", ["labels"]));
 
 export const tableRowsAtom = Atom.family((table: TableName) =>
-  runtime.atom(Admin.use((admin) => admin.listTable(table))).pipe(live(`tableRows:${table}`)),
+  runtime.atom(Admin.use((admin) => admin.listTable(table))).pipe(live(`tableRows:${table}`, [table])),
 );
 
 /**
- * Carries unfinished items over to today; re-runs when the day changes.
- * Succeeds with the day it ran for.
+ * Stops a timer left running at midnight and carries unfinished tasks to
+ * today; runs again whenever the day changes. Succeeds with the day it ran for.
+ * A refused day change (e.g. the clock is behind recorded time) is skipped, not
+ * a reason to keep the app from opening.
  */
-export const startupAtom = runtime.atom((get) =>
-  Effect.gen(function* () {
-    const day = yield* get.result(todayAtom);
-    yield* Cycles.use((cycles) => cycles.rollover);
-    return day;
-  }),
-).pipe(Atom.withLabel("startup"));
+export const startupAtom = runtime
+  .atom((get) =>
+    Effect.gen(function* () {
+      const day = yield* get.result(todayAtom);
+      yield* Commands.use((commands) => commands.execute({ _tag: "DayChange" })).pipe(
+        Effect.catchTag("CommandRejected", () => Effect.void),
+      );
+      return day;
+    }),
+  )
+  .pipe(Atom.withLabel("startup"));
 
 // ---------------------------------------------------------------------------
-// Mutations. All run concurrently: a new call must not interrupt (and so roll
+// Commands. All run concurrently: a new call must not interrupt (and so roll
 // back) one still running.
 // ---------------------------------------------------------------------------
 
 const concurrent = { concurrent: true } as const;
 
-export const createTaskFn = runtime.fn(
-  (input: TaskInput) => Tasks.use((tasks) => tasks.create(input)),
-  concurrent,
-).pipe(Atom.withLabel("createTask"));
-export const updateTaskFn = runtime.fn(
-  ({ id, changes }: { id: string; changes: TaskChanges }) => Tasks.use((tasks) => tasks.update(id, changes)),
-  concurrent,
-).pipe(Atom.withLabel("updateTask"));
-export const deleteTaskFn = runtime.fn((id: string) => Tasks.use((tasks) => tasks.delete(id)), concurrent).pipe(Atom.withLabel("deleteTask"));
-export const addLabelFn = runtime.fn(
-  ({ taskId, labelId }: { taskId: string; labelId: string }) =>
-    Tasks.use((tasks) => tasks.addLabel(taskId, labelId)),
-  concurrent,
-).pipe(Atom.withLabel("addLabel"));
-export const removeLabelFn = runtime.fn(
-  ({ taskId, labelId }: { taskId: string; labelId: string }) =>
-    Tasks.use((tasks) => tasks.removeLabel(taskId, labelId)),
-  concurrent,
-).pipe(Atom.withLabel("removeLabel"));
-export const createLabelFn = runtime.fn(
-  (input: { name: string; color: string }) => Labels.use((labels) => labels.create(input)),
-  concurrent,
-).pipe(Atom.withLabel("createLabel"));
+/** Runs any command; fails with `CommandRejected` when it is refused. */
+export const commandFn = runtime
+  .fn((command: Command) => Commands.use((commands) => commands.execute(command)), concurrent)
+  .pipe(Atom.withLabel("command"));
 
-export const assignFn = runtime.fn(
-  ({ taskId, cycleId, options }: { taskId: string; cycleId: string; options?: PlanOptions }) =>
-    CycleItems.use((items) => items.assign(taskId, cycleId, options)),
-  concurrent,
-).pipe(Atom.withLabel("assign"));
-export const unassignFn = runtime.fn(
-  ({ taskId, cycleId }: { taskId: string; cycleId: string }) =>
-    CycleItems.use((items) => items.unassign(taskId, cycleId)),
-  concurrent,
-).pipe(Atom.withLabel("unassign"));
-export const rescheduleFn = runtime.fn(
-  ({ id, cycleId, options }: { id: string; cycleId: string; options?: PlanOptions }) =>
-    CycleItems.use((items) => items.reschedule(id, cycleId, options)),
-  concurrent,
-).pipe(Atom.withLabel("reschedule"));
-export const moveItemFn = runtime.fn(
-  ({ id, input }: { id: string; input: MoveInput }) => CycleItems.use((items) => items.move(id, input)),
-  concurrent,
-).pipe(Atom.withLabel("moveItem"));
+/** Runs several commands as one: if one is refused, none of them is written. */
+export const commandsFn = runtime
+  .fn((commands: ReadonlyArray<Command>) => Commands.use((service) => service.executeAll(commands)), concurrent)
+  .pipe(Atom.withLabel("commands"));
 
-export const createTimeEntryFn = runtime.fn(
-  ({ cycleItemId, startedAt, endedAt }: { cycleItemId: string; startedAt: string; endedAt: string }) =>
-    TimeEntries.use((entries) => entries.create(cycleItemId, { startedAt, endedAt })),
-  concurrent,
-).pipe(Atom.withLabel("createTimeEntry"));
-export const updateTimeEntryFn = runtime.fn(
-  (input: { cycleItemId: string; id: string; startedAt: string; endedAt: string | null }) =>
-    TimeEntries.use((entries) =>
-      entries.update(input.cycleItemId, input.id, { startedAt: input.startedAt, endedAt: input.endedAt }),
-    ),
-  concurrent,
-).pipe(Atom.withLabel("updateTimeEntry"));
-export const deleteTimeEntryFn = runtime.fn(
-  ({ cycleItemId, id }: { cycleItemId: string; id: string }) =>
-    TimeEntries.use((entries) => entries.delete(cycleItemId, id)),
-  concurrent,
-).pipe(Atom.withLabel("deleteTimeEntry"));
+const newId = Effect.gen(function* () {
+  return yield* (yield* SecureRandom.SecureRandom).uuidV4();
+});
 
-export const exportJsonFn = runtime.fn(() => Admin.use((admin) => admin.exportJson), concurrent).pipe(Atom.withLabel("exportJson"));
-export const parseSnapshotFn = runtime.fn(
-  (json: string) => Admin.use((admin) => admin.parseSnapshot(json)),
-  concurrent,
-).pipe(Atom.withLabel("parseSnapshot"));
-export const importSnapshotFn = runtime.fn(
-  ({ snapshot, dryRun }: { snapshot: Snapshot; dryRun: boolean }) =>
-    Admin.use((admin) => admin.importSnapshot(snapshot, { dryRun })),
-  concurrent,
-).pipe(Atom.withLabel("importSnapshot"));
-export const analyzeCleanupFn = runtime.fn(() => Admin.use((admin) => admin.analyzeCleanup), concurrent).pipe(Atom.withLabel("analyzeCleanup"));
-export const applyCleanupFn = runtime.fn(
-  ({ types, dryRun }: { types: ReadonlyArray<CleanupType>; dryRun: boolean }) =>
-    Admin.use((admin) => admin.applyCleanup(types, { dryRun })),
-  concurrent,
-).pipe(Atom.withLabel("applyCleanup"));
-export const resetAllDataFn = runtime.fn(() => Admin.use((admin) => admin.resetAllData), concurrent).pipe(Atom.withLabel("resetAllData"));
-export const deleteRowsFn = runtime.fn(
-  ({ table, ids }: { table: Exclude<TableName, "task_labels">; ids: ReadonlyArray<string> }) =>
-    Admin.use((admin) => admin.deleteRows(table, ids)),
-  concurrent,
-).pipe(Atom.withLabel("deleteRows"));
+/** Creates a task at the end of the backlog, optionally labelled and planned; succeeds with its id. */
+export const createTaskFn = runtime
+  .fn(
+    (input: {
+      readonly title: string;
+      readonly description?: string | undefined;
+      readonly estimateMinutes?: number | undefined;
+      readonly labelId?: string | undefined;
+      readonly day?: string | undefined;
+    }) =>
+      Effect.gen(function* () {
+        const commands = yield* Commands;
+        const id = yield* newId;
+        yield* commands.execute({
+          _tag: "CreateTask",
+          id,
+          title: input.title,
+          ...(input.description === undefined ? {} : { description: input.description }),
+          ...(input.estimateMinutes === undefined ? {} : { estimateMinutes: input.estimateMinutes }),
+        });
+        if (input.labelId !== undefined) {
+          yield* commands.execute({ _tag: "SetLabels", taskId: id, labelIds: [input.labelId] });
+        }
+        if (input.day !== undefined) yield* commands.execute({ _tag: "Plan", taskId: id, day: input.day });
+        return id;
+      }),
+    concurrent,
+  )
+  .pipe(Atom.withLabel("createTask"));
+
+export const createLabelFn = runtime
+  .fn(
+    (input: { readonly name: string; readonly color: string }) =>
+      Effect.gen(function* () {
+        const id = yield* newId;
+        yield* (yield* Commands).execute({ _tag: "CreateLabel", id, ...input });
+        return id;
+      }),
+    concurrent,
+  )
+  .pipe(Atom.withLabel("createLabel"));
+
+export const addTimeEntryFn = runtime
+  .fn(
+    (input: { readonly taskId: string; readonly time: typeof IntervalTime.Type }) =>
+      Effect.gen(function* () {
+        const id = yield* newId;
+        yield* (yield* Commands).execute({ _tag: "AddTimeEntry", id, taskId: input.taskId, time: input.time });
+      }),
+    concurrent,
+  )
+  .pipe(Atom.withLabel("addTimeEntry"));
 
 // ---------------------------------------------------------------------------
-// The day board, with moves shown before they are saved
+// Administration
 // ---------------------------------------------------------------------------
 
-export interface BoardMove {
-  readonly id: string;
-  readonly status: CycleItemStatus;
-  readonly position: number;
-}
+export const exportJsonFn = runtime
+  .fn(() => Admin.use((admin) => admin.exportJson), concurrent)
+  .pipe(Atom.withLabel("exportJson"));
+export const parseSnapshotFn = runtime
+  .fn((json: string) => Admin.use((admin) => admin.parseSnapshot(json)), concurrent)
+  .pipe(Atom.withLabel("parseSnapshot"));
+export const importSnapshotFn = runtime
+  .fn(
+    ({ snapshot, dryRun }: { snapshot: Snapshot; dryRun: boolean }) =>
+      Admin.use((admin) => admin.importSnapshot(snapshot, { dryRun })),
+    concurrent,
+  )
+  .pipe(Atom.withLabel("importSnapshot"));
+export const resetAllDataFn = runtime
+  .fn(() => Admin.use((admin) => admin.resetAllData), concurrent)
+  .pipe(Atom.withLabel("resetAllData"));
 
-/** Apply a move to a board: starting an item pauses the other one in progress. */
-export const applyBoardMove = (items: ReadonlyArray<CycleItem>, move: BoardMove): CycleItem[] =>
-  items.map((item) =>
-    item.id === move.id
-      ? { ...item, status: move.status, position: move.position }
-      : move.status === "in_progress" && item.status === "in_progress"
-        ? { ...item, status: "todo" }
-        : item,
-  );
-
-/** A day's items, showing pending moves until the database confirms them. */
-export const boardAtom = Atom.family((cycleId: string) =>
-  Atom.optimistic(cycleItemsAtom(cycleId)).pipe(Atom.withLabel(`board:${cycleId}`)),
-);
-
-/** Move an item on a day's board; the board updates at once. */
-export const moveOnBoardFn = Atom.family((cycleId: string) =>
-  Atom.optimisticFn(boardAtom(cycleId), {
-    reducer: (current, move: BoardMove) => AsyncResult.map(current, (items) => applyBoardMove(items, move)),
-    fn: runtime.fn(
-      (move: BoardMove) =>
-        CycleItems.use((items) => items.move(move.id, { status: move.status, position: move.position })),
-      concurrent,
-    ),
-  }),
-);
+/** A rejected command's reason tag, or `undefined` for any other error. */
+export const rejectionReason = (error: unknown): string | undefined => {
+  const decoded = Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.Struct({ _tag: Schema.String }) }))(error);
+  return decoded._tag === "Some" ? decoded.value.reason._tag : undefined;
+};

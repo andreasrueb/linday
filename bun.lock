@@ -43,7 +43,6 @@
       },
       "devDependencies": {
         "@effect/language-service": "0.87.5",
-        "@effect/sql-sqlite-bun": "4.1.2",
         "@playwright/test": "^1.64.1",
         "@tailwindcss/vite": "^4.2.1",
         "@types/node": "^25.3.1",
@@ -59,6 +58,9 @@
       "version": "0.1.0",
       "dependencies": {
         "effect": "4.1.2",
+      },
+      "devDependencies": {
+        "@effect/language-service": "0.87.5",
       },
     },
   },
@@ -106,8 +108,6 @@
     "@effect/atom-react": ["@effect/atom-react@4.1.2", "", { "peerDependencies": { "effect": "^4.1.2", "react": ">=19.0.0 <20.0.0", "scheduler": ">=0.25.0 <0.29.0" } }, "sha512-XRAm4lks2kzNFQIz9QTGKR02CaDTR9VJNRXDjDAR8OzM15ybrK4YkB7OlFZ9U+hxXe3DXJZx7RU1/xI2Em2PGQ=="],
 
     "@effect/language-service": ["@effect/language-service@0.87.5", "", { "bin": { "effect-language-service": "cli.js" } }, "sha512-np/zJgk71/PyHxtoqyUKLYcpQhoRBI+L6+1Z0ILk35JSQ/lvXzwlwOwddYZLDkeC4bdF2ukKekqKlla/F88R5w=="],
-
-    "@effect/sql-sqlite-bun": ["@effect/sql-sqlite-bun@4.1.2", "", { "peerDependencies": { "effect": "^4.1.2" } }, "sha512-Cwe0fSqklOg8pjoY+i0rszSciI3WiKfauQc+k+okpcfTGqON45YZ3a9XmP4uUbk7dhim3qiPP92IjBjL6jDZgw=="],
 
     "@effect/sql-sqlite-wasm": ["@effect/sql-sqlite-wasm@4.1.2", "", { "peerDependencies": { "@effect/wa-sqlite": ">=0.1.2 <0.2.0", "effect": "^4.1.2" } }, "sha512-jP1EajihfpA0qoMfxxGyhY9p+1cHQbTjC/MZpimT8NHVJRsmUi0NuWCFIa2DJFyBGT/FFSaSiXSXLcOUEtcOrw=="],
 

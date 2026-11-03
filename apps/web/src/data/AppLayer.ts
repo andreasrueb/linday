@@ -11,11 +11,6 @@ import { Services } from "./services";
  */
 export const AppLayer = Services.pipe(
   Layer.provideMerge(
-    Layer.mergeAll(
-      DatabaseLive,
-      SecureRandom.layerWebCrypto,
-      DateTime.layerCurrentZoneLocal,
-      Reactivity.layer,
-    ),
+    Layer.mergeAll(DatabaseLive, SecureRandom.layerWebCrypto, DateTime.layerCurrentZoneLocal, Reactivity.layer),
   ),
 );

@@ -1,16 +1,16 @@
 import * as Atom from "effect/reactivity/Atom";
 import { AppLayer } from "@/data/AppLayer";
-import { TABLES } from "@/data/schema";
+import type { TableName } from "@/data/schema";
 
 /** Runs the data services for atoms; the database opens on first use. */
 export const runtime = Atom.runtime(AppLayer);
 
 /**
- * A query atom, labelled for debugging, that refreshes whenever a table
- * changes. SQLite reports every changed row to `Reactivity`, so queries need
- * no manual refresh after writes.
+ * A query atom, labelled for debugging, that refreshes when one of the tables
+ * it reads changes. Commands invalidate the tables they wrote once, after
+ * their transaction commits.
  */
 export const live =
-  (label: string) =>
+  (label: string, tables: ReadonlyArray<TableName>) =>
   <A extends Atom.Atom<any>>(atom: A): A =>
-    atom.pipe(Atom.withReactivity(TABLES), Atom.withLabel(label));
+    atom.pipe(Atom.withReactivity(tables), Atom.withLabel(label));

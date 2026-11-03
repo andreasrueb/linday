@@ -1,4 +1,5 @@
-import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-bun";
+import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-wasm";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,39 +7,58 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
+import { Commands } from "./Commands";
 import { ForeignKeys, namingTransforms } from "./Database";
+import { IntegrationHooks } from "./integrations";
 import { migrations } from "./migrations";
-import { Services } from "./services";
-
-const TestDatabase = Layer.mergeAll(SqliteMigrator.layer({ loader: migrations }), ForeignKeys).pipe(
-  Layer.provideMerge(SqliteClient.layer({ filename: ":memory:", ...namingTransforms })),
-);
+import { Reads } from "./Reads";
+import { Admin } from "./Admin";
+import { StorageGuard } from "./StorageGuard";
 
 /**
- * The services over a fresh in-memory database, with a `TestClock` (starting
- * at the Unix epoch; move it with `TestClock.setTime`) and a fixed time zone.
+ * A fresh in-memory database on the same SQLite build the browser runs
+ * (wa-sqlite), so constraints, JSON functions and query plans match the app.
  */
-export const testLayer = (timeZone = "Europe/Zurich") =>
-  Services.pipe(
+const TestSql = Layer.effectContext(
+  Effect.map(SqliteClient.makeMemory({ ...namingTransforms }), (client) =>
+    Context.make(SqliteClient.SqliteClient, client).pipe(Context.add(SqlClient.SqlClient, client)),
+  ),
+);
+
+const TestDatabase = Layer.mergeAll(SqliteMigrator.layer({ loader: migrations }), ForeignKeys).pipe(
+  Layer.provideMerge(TestSql),
+);
+
+export interface TestOptions {
+  readonly timeZone?: string;
+  /** Integration hooks, which may read the database; none by default. */
+  readonly hooks?: Layer.Layer<IntegrationHooks, never, SqlClient.SqlClient>;
+}
+
+/**
+ * Commands, reads and admin over a migrated database, with a `TestClock` (starting at the
+ * Unix epoch; move it with `setLocalTime`) and a fixed time zone.
+ */
+export const testLayer = (options: TestOptions = {}) =>
+  Layer.mergeAll(Commands.layer, Reads.layer, Admin.layer).pipe(
+    Layer.provideMerge(Layer.mergeAll(options.hooks ?? IntegrationHooks.none, StorageGuard.layer)),
     Layer.provideMerge(TestDatabase),
     Layer.provideMerge(TestClock.layer()),
     Layer.provideMerge(
       Layer.mergeAll(
         SecureRandom.layerWebCrypto,
-        DateTime.layerCurrentZoneNamed(timeZone),
+        DateTime.layerCurrentZoneNamed(options.timeZone ?? "Europe/Zurich"),
         Reactivity.layer,
       ),
     ),
   );
 
-type TestServices = Layer.Success<ReturnType<typeof testLayer>>;
+export type TestServices = Layer.Success<ReturnType<typeof testLayer>>;
 
 /** Run `effect` against a fresh test database. */
-export const runTest = <A, E>(
-  effect: Effect.Effect<A, E, TestServices>,
-  options?: { readonly timeZone?: string },
-): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(testLayer(options?.timeZone)), Effect.scoped));
+export const runTest = <A, E>(effect: Effect.Effect<A, E, TestServices>, options?: TestOptions): Promise<A> =>
+  Effect.runPromise(effect.pipe(Effect.provide(testLayer(options)), Effect.scoped));
 
 /** Set the test clock to a local time in the test's time zone, e.g. "2026-11-02T09:00". */
 export const setLocalTime = Effect.fnUntraced(function* (local: string) {
@@ -48,4 +68,26 @@ export const setLocalTime = Effect.fnUntraced(function* (local: string) {
   );
 });
 
-export { SqlClient };
+/**
+ * Runs `effect` and returns the SQL statements it ran. Every statement is a
+ * client span with its query text; transaction control (BEGIN, COMMIT, ...)
+ * has spans of its own without one, so it is not counted.
+ */
+export const countStatements = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+  const spans: Tracer.NativeSpan[] = [];
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      spans.push(span);
+      return span;
+    },
+  });
+  const result = yield* Effect.withTracer(effect, tracer);
+  const statements = spans
+    .filter((span) => span.kind === "client")
+    .flatMap((span) => {
+      const query = span.attributes.get("db.query.text");
+      return typeof query === "string" ? [query] : [];
+    });
+  return { result, statements };
+});

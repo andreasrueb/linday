@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as DateTime from "effect/DateTime";
-import type { CycleTimeEntry } from "@/lib/types";
 import {
+  type PlotEntry,
   computeAverageCurve,
   computeCumulativeCurve,
   computeEarnedValueCurve,
@@ -15,24 +15,20 @@ function local(time: string): DateTime.Zoned {
   return DateTime.makeZonedUnsafe(time, { timeZone: zone, adjustForTimeZone: true });
 }
 
-let nextId = 0;
 
 function makeEntry(
-  cycleItemId: string,
+  taskId: string,
   start: string,
   end: string,
-  status: CycleTimeEntry["cycleItemStatus"] = "todo",
+  done = false,
   estimateMinutes: number | null = null,
-): CycleTimeEntry {
+): PlotEntry {
   return {
-    id: `entry-${nextId++}`,
-    cycleItemId,
-    taskTitle: cycleItemId,
-    cycleItemStatus: status,
+    taskId,
+    done,
     estimateMinutes,
-    startedAt: DateTime.formatIso(local(start)),
-    endedAt: DateTime.formatIso(local(end)),
-    durationSeconds: null,
+    startedAtMs: DateTime.toEpochMillis(local(start)),
+    endedAtMs: DateTime.toEpochMillis(local(end)),
   };
 }
 
@@ -42,7 +38,7 @@ function expectNear(actual: number, expected: number, digits: number = 4): void 
 
 describe("cycle chart overlap normalization", () => {
   test("pushes overlapping entries forward sequentially", () => {
-    const entries: CycleTimeEntry[] = [
+    const entries: PlotEntry[] = [
       makeEntry("task-1", "2026-01-01T22:00", "2026-01-01T22:30"),
       makeEntry("task-2", "2026-01-01T22:20", "2026-01-01T23:00"),
     ];
@@ -57,7 +53,7 @@ describe("cycle chart overlap normalization", () => {
   });
 
   test("keeps cumulative curve monotonic in x with overlaps", () => {
-    const entries: CycleTimeEntry[] = [
+    const entries: PlotEntry[] = [
       makeEntry("task-1", "2026-01-01T22:00", "2026-01-01T22:30"),
       makeEntry("task-2", "2026-01-01T22:20", "2026-01-01T23:00"),
     ];
@@ -73,9 +69,9 @@ describe("cycle chart overlap normalization", () => {
   });
 
   test("keeps earned curve monotonic and applies completion jump", () => {
-    const entries: CycleTimeEntry[] = [
-      makeEntry("task-1", "2026-01-01T22:00", "2026-01-01T22:30", "done", 60),
-      makeEntry("task-2", "2026-01-01T22:20", "2026-01-01T23:00", "in_progress", 40),
+    const entries: PlotEntry[] = [
+      makeEntry("task-1", "2026-01-01T22:00", "2026-01-01T22:30", true, 60),
+      makeEntry("task-2", "2026-01-01T22:20", "2026-01-01T23:00", false, 40),
     ];
 
     const curve = computeEarnedValueCurve(entries, false, local("2026-01-01T23:30"));
@@ -93,7 +89,7 @@ describe("cycle chart overlap normalization", () => {
 describe("average curve", () => {
   test("groups entries by local day, so work just after midnight counts as one day", () => {
     // 00:30 in Zurich is 23:30 UTC on the previous day.
-    const entries: CycleTimeEntry[] = [
+    const entries: PlotEntry[] = [
       makeEntry("task-1", "2026-01-02T00:30", "2026-01-02T01:30"),
       makeEntry("task-2", "2026-01-02T09:00", "2026-01-02T10:00"),
     ];

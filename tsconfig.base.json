@@ -17,6 +17,36 @@
     "noImplicitOverride": true,
     "noUnusedLocals": false,
     "noUnusedParameters": false,
-    "noPropertyAccessFromIndexSignature": false
+    "noPropertyAccessFromIndexSignature": false,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "effectFn": ["span", "suggested-span"],
+        "diagnosticSeverity": {
+          "importFromBarrel": "error",
+          "effectFnOpportunity": "error",
+          "runEffectInsideEffect": "error",
+          "tryCatchInEffectGen": "error",
+          "schemaSyncInEffect": "error",
+          "catchUnfailableEffect": "error",
+          "unnecessaryEffectGen": "error",
+          "effectSucceedWithVoid": "error",
+          "unnecessaryFailYieldableError": "error",
+          "preferSchemaOverJson": "error",
+          "cryptoRandomUUID": "error",
+          "cryptoRandomUUIDInEffect": "error",
+          "globalRandom": "error",
+          "globalRandomInEffect": "error",
+          "globalDate": "error",
+          "globalDateInEffect": "error",
+          "globalTimers": "error",
+          "globalTimersInEffect": "error",
+          "globalConsole": "error",
+          "globalConsoleInEffect": "error",
+          "globalFetch": "error",
+          "globalFetchInEffect": "error"
+        }
+      }
+    ]
   }
 }

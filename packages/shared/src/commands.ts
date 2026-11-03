@@ -1,0 +1,117 @@
+import * as Schema from "effect/Schema";
+import { Day, Millis, Minutes, Title } from "./model";
+
+/** Who issued a command: the user, or an integration applying remote changes. */
+export const Origin = Schema.Union([
+  Schema.TaggedStruct("User", {}),
+  Schema.TaggedStruct("Integration", { integrationId: Schema.String }),
+]);
+export type Origin = typeof Origin.Type;
+
+export const userOrigin: Origin = { _tag: "User" };
+
+/** Where a row goes: right after `afterTaskId`, or first with `null`. */
+export const Placement = Schema.Struct({ afterTaskId: Schema.NullOr(Schema.String) });
+export type Placement = typeof Placement.Type;
+
+export const CreateTask = Schema.TaggedStruct("CreateTask", {
+  id: Schema.String,
+  title: Title,
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  estimateMinutes: Schema.optionalKey(Schema.NullOr(Minutes)),
+});
+export const UpdateTask = Schema.TaggedStruct("UpdateTask", {
+  taskId: Schema.String,
+  title: Schema.optionalKey(Title),
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  estimateMinutes: Schema.optionalKey(Schema.NullOr(Minutes)),
+});
+export const DeleteTask = Schema.TaggedStruct("DeleteTask", { taskId: Schema.String });
+export const ReorderTask = Schema.TaggedStruct("ReorderTask", {
+  taskId: Schema.String,
+  afterTaskId: Schema.NullOr(Schema.String),
+});
+export const SetLabels = Schema.TaggedStruct("SetLabels", {
+  taskId: Schema.String,
+  labelIds: Schema.Array(Schema.String),
+});
+export const CreateLabel = Schema.TaggedStruct("CreateLabel", {
+  id: Schema.String,
+  name: Title,
+  color: Schema.String,
+});
+
+export const Start = Schema.TaggedStruct("Start", { taskId: Schema.String });
+export const Pause = Schema.TaggedStruct("Pause", { taskId: Schema.String, atMs: Schema.optionalKey(Millis) });
+export const CorrectRunningStart = Schema.TaggedStruct("CorrectRunningStart", {
+  taskId: Schema.String,
+  atMs: Millis,
+});
+export const DiscardRunningSegment = Schema.TaggedStruct("DiscardRunningSegment", { taskId: Schema.String });
+export const Finish = Schema.TaggedStruct("Finish", { taskId: Schema.String });
+export const Reopen = Schema.TaggedStruct("Reopen", { taskId: Schema.String });
+
+export const Plan = Schema.TaggedStruct("Plan", {
+  taskId: Schema.String,
+  day: Day,
+  plannedMinutes: Schema.optionalKey(Schema.NullOr(Minutes)),
+  placement: Schema.optionalKey(Placement),
+});
+export const Unplan = Schema.TaggedStruct("Unplan", { taskId: Schema.String, day: Day });
+export const Reschedule = Schema.TaggedStruct("Reschedule", {
+  taskId: Schema.String,
+  from: Day,
+  to: Day,
+  placement: Schema.optionalKey(Placement),
+});
+export const Reorder = Schema.TaggedStruct("Reorder", { taskId: Schema.String, day: Day, placement: Placement });
+
+/** Tracked time with both ends. */
+export const IntervalTime = Schema.TaggedStruct("Interval", { startedAtMs: Millis, endedAtMs: Millis });
+/** Tracked time known only as a duration on a day (integrations only). */
+export const DurationTime = Schema.TaggedStruct("Duration", {
+  day: Day,
+  durationMs: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+
+export const AddTimeEntry = Schema.TaggedStruct("AddTimeEntry", {
+  /** Caller-generated, so retrying a duration-only entry is a no-op. */
+  id: Schema.String,
+  taskId: Schema.String,
+  time: Schema.Union([IntervalTime, DurationTime]),
+});
+export const EditTimeEntry = Schema.TaggedStruct("EditTimeEntry", {
+  entryId: Schema.String,
+  time: Schema.Union([
+    IntervalTime,
+    Schema.TaggedStruct("Duration", { durationMs: Schema.Int.check(Schema.isGreaterThan(0)) }),
+  ]),
+});
+export const DeleteTimeEntry = Schema.TaggedStruct("DeleteTimeEntry", { entryId: Schema.String });
+
+/** Stops a timer left running at midnight and carries unfinished tasks to today. */
+export const DayChange = Schema.TaggedStruct("DayChange", {});
+
+export const Command = Schema.Union([
+  CreateTask,
+  UpdateTask,
+  DeleteTask,
+  ReorderTask,
+  SetLabels,
+  CreateLabel,
+  Start,
+  Pause,
+  CorrectRunningStart,
+  DiscardRunningSegment,
+  Finish,
+  Reopen,
+  Plan,
+  Unplan,
+  Reschedule,
+  Reorder,
+  AddTimeEntry,
+  EditTimeEntry,
+  DeleteTimeEntry,
+  DayChange,
+]);
+export type Command = typeof Command.Type;

@@ -1,54 +1,53 @@
 import { useState, useMemo, useCallback } from "react";
+import * as DateTime from "effect/DateTime";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import {
-  DragDropContext,
-  Droppable,
-  Draggable,
-  type DropResult,
-} from "@hello-pangea/dnd";
+import { DragDropContext, Droppable, Draggable, type DropResult } from "@hello-pangea/dnd";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
+import type { BoardColumn, Command } from "@linday/shared";
 import { TodoCard } from "@/components/todo/TodoCard";
-import { StatusBadge } from "@/components/todo/StatusBadge";
+import { type BadgeStatus, StatusBadge } from "@/components/todo/StatusBadge";
+import { type Card, toCard } from "@/lib/cards";
 import { boardAtom, moveOnBoardFn } from "@/atoms/data";
 import { useNow } from "@/atoms/clock";
 import { useToday } from "@/atoms/today";
-import { addDays, cyclePhase, trackedSeconds } from "@/data/time";
-import { formatCycleDate, formatDuration } from "@/lib/format";
+import type { BoardItem } from "@/data/Reads";
+import { addDays, dayPhase } from "@/lib/time";
+import { formatDay, formatMs } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { CycleItem, CycleItemStatus } from "@/lib/types";
 
 interface TodayViewProps {
-  /** Optional date to open the board on (e.g. a future cycle from sidebar) */
+  /** Optional date to open the board on (e.g. a future day from the sidebar) */
   initialDate?: string | null;
 }
 
-const STATUS_COLUMNS: { id: CycleItemStatus; label: string }[] = [
-  { id: "todo", label: "Todo" },
-  { id: "in_progress", label: "In Progress" },
-  { id: "done", label: "Done" },
+const COLUMNS: { id: BoardColumn; label: string; badge: BadgeStatus }[] = [
+  { id: "todo", label: "Todo", badge: "todo" },
+  { id: "inProgress", label: "In Progress", badge: "in_progress" },
+  { id: "done", label: "Done", badge: "done" },
 ];
 
-/** Generate position value for inserting at a given index in a list. */
-function calcPosition(items: ReadonlyArray<CycleItem>, destIndex: number): number {
-  if (items.length === 0) return 1000;
+const NO_ITEMS: ReadonlyArray<BoardItem> = [];
 
-  const first = items[0]!;
-  const last = items[items.length - 1]!;
-
-  if (destIndex <= 0) {
-    return first.position - 1000;
+/** The commands that move `card` into `to`, after `afterTaskId` on `day`. */
+const commandsForDrop = (card: Card, to: BoardColumn, day: string, afterTaskId: string | null): Command[] => {
+  const { task } = card.item;
+  const commands: Command[] = [];
+  if (to !== card.column) {
+    if (to === "inProgress") {
+      if (task.status === "done") commands.push({ _tag: "Reopen", taskId: task.id });
+      commands.push({ _tag: "Start", taskId: task.id });
+    } else if (to === "todo") {
+      if (task.runningSinceMs !== null) commands.push({ _tag: "Pause", taskId: task.id });
+      if (task.status === "done") commands.push({ _tag: "Reopen", taskId: task.id });
+    } else if (task.status !== "done") {
+      commands.push({ _tag: "Finish", taskId: task.id });
+    }
   }
-  if (destIndex >= items.length) {
-    return last.position + 1000;
-  }
-  const prev = items[destIndex - 1]!;
-  const next = items[destIndex]!;
-  return (prev.position + next.position) / 2;
-}
-
-const NO_ITEMS: ReadonlyArray<CycleItem> = [];
+  commands.push({ _tag: "Reorder", taskId: task.id, day, placement: { afterTaskId } });
+  return commands;
+};
 
 export function TodayView({ initialDate }: TodayViewProps) {
   const navigate = useNavigate();
@@ -56,139 +55,68 @@ export function TodayView({ initialDate }: TodayViewProps) {
   const today = useToday();
   const [currentDate, setCurrentDate] = useState(() => initialDate ?? today);
 
-  // A drop into In Progress on a future day waits here until the user
-  // confirms it. While it is set, the warning banner shows.
-  const [pendingStart, setPendingStart] = useState<{
-    itemId: string;
-    position: number;
-  } | null>(null);
-
-  const isFutureCycle = cyclePhase(currentDate, today) === "future";
+  // Starting work from another day's board starts it now, on today: that
+  // waits here until the user confirms it.
+  const [pendingStart, setPendingStart] = useState<ReadonlyArray<Command> | null>(null);
 
   const board = useAtomValue(boardAtom(currentDate));
-  const moveOnBoard = useAtomSet(moveOnBoardFn(currentDate), { mode: "promise" });
-  const items = AsyncResult.getOrElse(board, () => NO_ITEMS);
-
-  // Split items into 3 groups by status
-  const columnItems = useMemo(() => {
-    const groups: Record<string, CycleItem[]> = {
-      todo: [],
-      in_progress: [],
-      done: [],
-    };
-
-    for (const item of items) {
-      const bucket = groups[item.status];
-      if (bucket) {
-        bucket.push(item);
-      } else {
-        groups.todo!.push(item);
-      }
-    }
-
-    for (const list of Object.values(groups)) {
-      // Fresh arrays built above, so sorting in place is safe.
-      list.sort((a, b) => a.position - b.position);
-    }
-
-    return groups;
-  }, [items]);
-
-  // Summary stats
-  const totalEstimateMinutes = useMemo(
-    () => items.reduce((sum, t) => sum + (t.estimateMinutes ?? 0), 0),
-    [items],
-  );
-
-  const now = useNow(
-    items.some((item) => item.timeEntries.some((entry) => entry.endedAt === null)),
-  );
-  const totalTracked = items.reduce(
-    (sum, item) => sum + trackedSeconds(item.timeEntries, now),
-    0,
-  );
-
-  const completedCount = useMemo(
-    () => items.filter((t) => t.status === "done").length,
-    [items],
-  );
-
-  // Navigation
-  // A pending start belongs to the day it was made on.
-  const goToPreviousDay = useCallback(() => {
-    setPendingStart(null);
-    setCurrentDate((prev) => addDays(prev, -1));
-  }, []);
-
-  const goToNextDay = useCallback(() => {
-    setPendingStart(null);
-    setCurrentDate((prev) => addDays(prev, 1));
-  }, []);
-
-  const goToToday = useCallback(() => {
-    setPendingStart(null);
-    setCurrentDate(today);
-  }, [today]);
-
-  // Execute a move (shared between normal drag-end and confirmed future-cycle move).
-  // The board shows it at once; queries refresh once it is saved.
-  const executeMove = useCallback(
-    async (itemId: string, newStatus: CycleItemStatus, position: number) => {
-      await moveOnBoard({ id: itemId, status: newStatus, position });
-    },
+  const moveOnBoard = useAtomSet(moveOnBoardFn(currentDate));
+  const runCommands = useCallback(
+    (commands: ReadonlyArray<Command>) =>
+      moveOnBoard({ commands, nowMs: DateTime.toEpochMillis(DateTime.nowUnsafe()) }),
     [moveOnBoard],
   );
+  const items = AsyncResult.getOrElse(board, () => NO_ITEMS);
+  const now = useNow(items.some((item) => item.task.runningSinceMs !== null));
 
-  // Drag and drop
+  const cards = useMemo(() => items.map((item) => toCard(item, currentDate, today, now)), [items, currentDate, today, now]);
+  const columnCards = useMemo(() => {
+    const groups: Record<BoardColumn, Card[]> = { todo: [], inProgress: [], done: [] };
+    // Items come in board order, so each column keeps it.
+    for (const card of cards) groups[card.column].push(card);
+    return groups;
+  }, [cards]);
+
+  const plannedMinutes = items.reduce((sum, item) => sum + (item.plannedMinutes ?? 0), 0);
+  const trackedMs = cards.reduce((sum, card) => sum + card.trackedMs, 0);
+
+  // A pending start belongs to the day it was made on.
+  const goToDay = useCallback((day: string) => {
+    setPendingStart(null);
+    setCurrentDate(day);
+  }, []);
+
   const handleDragEnd = useCallback(
-    async (result: DropResult) => {
+    (result: DropResult) => {
       const { source, destination, draggableId } = result;
-
       if (!destination) return;
-      if (
-        source.droppableId === destination.droppableId &&
-        source.index === destination.index
-      ) {
+      if (source.droppableId === destination.droppableId && source.index === destination.index) return;
+
+      const card = cards.find((c) => c.item.task.id === draggableId);
+      if (!card) return;
+      const to = destination.droppableId as BoardColumn;
+      const others = columnCards[to].filter((c) => c.item.task.id !== draggableId);
+      const afterTaskId = destination.index > 0 ? (others[destination.index - 1]?.item.task.id ?? null) : null;
+      const commands = commandsForDrop(card, to, currentDate, afterTaskId);
+
+      if (to === "inProgress" && card.column !== "inProgress" && currentDate !== today) {
+        setPendingStart(commands);
         return;
       }
-
-      const itemId = draggableId;
-      const item = items.find((t) => t.id === itemId);
-      if (!item) return;
-
-      const newStatus = destination.droppableId as CycleItemStatus;
-      const destIndex = destination.index;
-
-      const destItems = (columnItems[newStatus] ?? []).filter(
-        (t) => t.id !== itemId,
-      );
-
-      const position = calcPosition(destItems, destIndex);
-
-      // Warn if trying to start work on a future cycle
-      if (newStatus === "in_progress" && isFutureCycle) {
-        setPendingStart({ itemId, position });
-        return;
-      }
-
-      await executeMove(itemId, newStatus, position);
+      runCommands(commands);
     },
-    [items, columnItems, isFutureCycle, executeMove],
+    [cards, columnCards, currentDate, today, runCommands],
   );
 
-  const confirmFutureCycleMove = useCallback(async () => {
+  const confirmStart = useCallback(() => {
     if (!pendingStart) return;
     setPendingStart(null);
-    await executeMove(pendingStart.itemId, "in_progress", pendingStart.position);
-  }, [pendingStart, executeMove]);
-
-  const cancelFutureCycleMove = useCallback(() => setPendingStart(null), []);
+    runCommands(pendingStart);
+  }, [pendingStart, runCommands]);
 
   if (AsyncResult.isInitial(board)) {
     return (
-      <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
-        Loading...
-      </div>
+      <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">Loading...</div>
     );
   }
 
@@ -206,20 +134,20 @@ export function TodayView({ initialDate }: TodayViewProps) {
       <div className="flex items-center justify-between border-b px-4 py-2.5">
         <div className="flex items-center gap-1">
           <button
-            onClick={goToPreviousDay}
+            onClick={() => goToDay(addDays(currentDate, -1))}
             aria-label="Previous day"
             className="rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
           <button
-            onClick={goToToday}
+            onClick={() => goToDay(today)}
             className="rounded px-2 py-0.5 text-[13px] font-semibold hover:bg-accent/60"
           >
-            {formatCycleDate(currentDate, today)}
+            {formatDay(currentDate, today)}
           </button>
           <button
-            onClick={goToNextDay}
+            onClick={() => goToDay(addDays(currentDate, 1))}
             aria-label="Next day"
             className="rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
           >
@@ -229,11 +157,10 @@ export function TodayView({ initialDate }: TodayViewProps) {
 
         <div className="flex items-center gap-4 text-[11px] text-muted-foreground">
           <span>
-            {completedCount}/{items.length} done
+            {columnCards.done.length}/{cards.length} done
           </span>
           <span>
-            {formatDuration(totalEstimateMinutes * 60)} est &middot;{" "}
-            {formatDuration(totalTracked)} tracked
+            {formatMs(plannedMinutes * 60_000)} planned &middot; {formatMs(trackedMs)} tracked
           </span>
         </div>
       </div>
@@ -241,59 +168,44 @@ export function TodayView({ initialDate }: TodayViewProps) {
       {/* Kanban columns */}
       <DragDropContext onDragEnd={handleDragEnd}>
         <div className="flex min-h-0 flex-1">
-          {STATUS_COLUMNS.map((col) => {
-            const colItems = columnItems[col.id] ?? [];
+          {COLUMNS.map((col) => {
+            const colCards = columnCards[col.id];
             return (
-              <div
-                key={col.id}
-                className="flex flex-1 flex-col border-r last:border-r-0"
-              >
-                {/* Column header */}
+              <div key={col.id} className="flex flex-1 flex-col border-r last:border-r-0">
                 <div className="border-b px-3 py-2">
                   <div className="flex items-center gap-2">
-                    <StatusBadge status={col.id} size={12} />
+                    <StatusBadge status={col.badge} size={12} />
                     <h3 className="text-[13px] font-medium">{col.label}</h3>
-                    <span className="text-[11px] text-muted-foreground">
-                      {colItems.length}
-                    </span>
+                    <span className="text-[11px] text-muted-foreground">{colCards.length}</span>
                   </div>
                 </div>
 
-                {/* Droppable area */}
                 <Droppable droppableId={col.id}>
                   {(provided, snapshot) => (
                     <div
                       ref={provided.innerRef}
                       {...provided.droppableProps}
-                      className={cn(
-                        "min-h-0 flex-1 overflow-y-auto p-1",
-                        snapshot.isDraggingOver && "bg-accent/30",
-                      )}
+                      className={cn("min-h-0 flex-1 overflow-y-auto p-1", snapshot.isDraggingOver && "bg-accent/30")}
                     >
                       <div className="flex flex-col">
-                        {colItems.map((item, index) => (
-                          <Draggable
-                            key={item.id}
-                            draggableId={item.id}
-                            index={index}
-                          >
+                        {colCards.map((card, index) => (
+                          <Draggable key={card.item.task.id} draggableId={card.item.task.id} index={index}>
                             {(dragProvided, dragSnapshot) => (
                               <div
                                 ref={dragProvided.innerRef}
                                 {...dragProvided.draggableProps}
                                 {...dragProvided.dragHandleProps}
-                                className={cn(
-                                  dragSnapshot.isDragging && "opacity-80",
-                                )}
+                                className={cn(dragSnapshot.isDragging && "opacity-80")}
                               >
                                 <TodoCard
-                                  title={item.task.title}
-                                  status={item.status}
-                                  estimateMinutes={item.estimateMinutes}
-                                  labels={item.task.labels}
-                                  timeEntries={item.timeEntries}
-                                  createdAt={item.task.createdAt}
-                                  onClick={() => onTodoClick(item.task.id)}
+                                  title={card.item.task.title}
+                                  status={card.badge}
+                                  estimateMinutes={card.minutes}
+                                  labels={card.item.task.labels}
+                                  trackedMs={card.trackedMs}
+                                  createdAtMs={card.item.task.createdAtMs}
+                                  badge={card.item.kind === "carried" ? "Carried over" : undefined}
+                                  onClick={() => onTodoClick(card.item.task.id)}
                                 />
                               </div>
                             )}
@@ -310,33 +222,38 @@ export function TodayView({ initialDate }: TodayViewProps) {
         </div>
       </DragDropContext>
 
-      {/* Future cycle warning dialog */}
+      {/* Starting from another day's board */}
       {pendingStart && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="mx-4 w-full max-w-sm rounded-lg border bg-card p-4 shadow-lg">
+          <div
+            role="dialog"
+            aria-label="Start now"
+            className="mx-4 w-full max-w-sm rounded-lg border bg-card p-4 shadow-lg"
+          >
             <div className="flex items-start gap-3">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-100">
                 <AlertTriangle className="h-4 w-4 text-amber-600" />
               </div>
               <div className="space-y-1">
-                <h3 className="text-[13px] font-semibold">Future cycle</h3>
+                <h3 className="text-[13px] font-semibold">Start now?</h3>
                 <p className="text-[12px] text-muted-foreground">
-                  This todo is assigned to a future day ({formatCycleDate(currentDate, today)}). Starting work on it now will begin tracking time against that cycle.
+                  This board is for {formatDay(currentDate, today).toLowerCase()} ({dayPhase(currentDate, today)}).
+                  Starting work tracks time from now and puts the task on today&apos;s board.
                 </p>
               </div>
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <button
-                onClick={cancelFutureCycleMove}
+                onClick={() => setPendingStart(null)}
                 className="rounded-md border px-3 py-1.5 text-[12px] font-medium hover:bg-accent/60"
               >
                 Cancel
               </button>
               <button
-                onClick={confirmFutureCycleMove}
+                onClick={confirmStart}
                 className="rounded-md bg-primary px-3 py-1.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
               >
-                Start anyway
+                Start now
               </button>
             </div>
           </div>

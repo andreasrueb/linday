@@ -1,12 +1,12 @@
 import { Triangle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatEstimate, formatShortDate } from "@/lib/format";
-import { StatusBadge } from "@/components/todo/StatusBadge";
+import { StatusBadge, taskBadge } from "@/components/todo/StatusBadge";
 import { LabelBadge } from "@/components/todo/LabelBadge";
-import type { Task } from "@/lib/types";
+import type { TaskSummary } from "@/data/Reads";
 
 interface BacklogRowProps {
-  task: Task;
+  task: TaskSummary;
   onClick?: () => void;
   className?: string;
 }
@@ -24,7 +24,7 @@ export function BacklogRow({ task, onClick, className }: BacklogRowProps) {
       )}
     >
       {/* Status icon */}
-      <StatusBadge status={task.status} size={14} />
+      <StatusBadge status={taskBadge(task.status, task.runningSinceMs !== null)} size={14} />
 
       {/* Title — takes remaining space, truncates */}
       <span className="min-w-0 flex-1 truncate font-medium text-foreground">
@@ -52,7 +52,7 @@ export function BacklogRow({ task, onClick, className }: BacklogRowProps) {
 
         {/* Created date */}
         <span className="w-14 text-right text-[11px] text-muted-foreground/60">
-          {formatShortDate(task.createdAt)}
+          {formatShortDate(task.createdAtMs)}
         </span>
       </div>
     </div>

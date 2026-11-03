@@ -1,10 +1,3 @@
-/** Every table, for invalidating queries after bulk writes. */
-export const TABLES = [
-  "tasks",
-  "labels",
-  "task_labels",
-  "cycle_items",
-  "time_entries",
-  "status_transitions",
-] as const;
+/** Every table, for reactivity keys and for invalidating after bulk writes. */
+export const TABLES = ["tasks", "task_days", "time_entries", "task_transitions", "labels", "task_labels"] as const;
 export type TableName = (typeof TABLES)[number];

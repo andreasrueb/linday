@@ -1,0 +1,125 @@
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+/** A local calendar date, `YYYY-MM-DD`, that exists (no 30 February). */
+export const Day = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
+  Schema.makeFilter((day: string) =>
+    Option.match(DateTime.make(`${day}T00:00:00Z`), {
+      onNone: () => "not a calendar date",
+      onSome: (parsed) => DateTime.formatIsoDate(parsed) === day || "not a calendar date",
+    }),
+  ),
+);
+export type Day = typeof Day.Type;
+
+/** An instant in epoch milliseconds. */
+export const Millis = Schema.Int;
+
+/** A non-negative number of minutes. */
+export const Minutes = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** Text that is not empty once trimmed. */
+export const Title = Schema.String.check(
+  Schema.makeFilter((text: string) => text.trim().length > 0 || "must not be empty"),
+);
+
+/**
+ * `ready`: never worked on. `started`: work has begun; the timer runs when
+ * `runningSinceMs` is set, otherwise the task is paused. `done`: finished.
+ */
+export const TaskStatus = Schema.Literals(["ready", "started", "done"]);
+export type TaskStatus = typeof TaskStatus.Type;
+
+export const Task = Schema.Struct({
+  id: Schema.String,
+  title: Title,
+  description: Schema.NullOr(Schema.String),
+  estimateMinutes: Schema.NullOr(Minutes),
+  position: Schema.Finite,
+  status: TaskStatus,
+  runningSinceMs: Schema.NullOr(Millis),
+  doneAtMs: Schema.NullOr(Millis),
+  doneDay: Schema.NullOr(Day),
+  createdAtMs: Millis,
+  updatedAtMs: Millis,
+});
+export type Task = typeof Task.Type;
+
+/**
+ * Why a task is on a day's board: planned by the user, carried over from an
+ * earlier day, only worked on, or removed by the user from a day that keeps the
+ * row as a record. Ordered by rank (see `dayKindRank`).
+ */
+export const DayKind = Schema.Literals(["planned", "carried", "worked", "unplanned"]);
+export type DayKind = typeof DayKind.Type;
+
+const kindRanks: Record<DayKind, number> = { unplanned: 0, worked: 1, carried: 2, planned: 3 };
+
+/** `planned > carried > worked > unplanned`. */
+export const dayKindRank = (kind: DayKind): number => kindRanks[kind];
+
+/** Kinds that can carry a planned budget; the others always have `plannedMinutes: null`. */
+export const isPlanKind = (kind: DayKind): boolean => kind === "planned" || kind === "carried";
+
+export const TaskDay = Schema.Struct({
+  taskId: Schema.String,
+  day: Day,
+  kind: DayKind,
+  position: Schema.Finite,
+  plannedMinutes: Schema.NullOr(Minutes),
+  createdAtMs: Millis,
+});
+export type TaskDay = typeof TaskDay.Type;
+
+export const EntrySource = Schema.Literals(["timer", "manual", "integration"]);
+export type EntrySource = typeof EntrySource.Type;
+
+/**
+ * A closed piece of tracked time. Either an interval (`startedAtMs <
+ * endedAtMs`, within one local day) or, for integrations that keep only
+ * durations per day, duration-only (both ends `null`, source `integration`).
+ */
+export const TimeEntry = Schema.Struct({
+  id: Schema.String,
+  taskId: Schema.String,
+  day: Day,
+  startedAtMs: Schema.NullOr(Millis),
+  endedAtMs: Schema.NullOr(Millis),
+  durationMs: Schema.Int.check(Schema.isGreaterThan(0)),
+  source: EntrySource,
+});
+export type TimeEntry = typeof TimeEntry.Type;
+
+/** An interval entry: both ends set. */
+export interface IntervalEntry extends TimeEntry {
+  readonly startedAtMs: number;
+  readonly endedAtMs: number;
+}
+
+export const isInterval = (entry: TimeEntry): entry is IntervalEntry =>
+  entry.startedAtMs !== null && entry.endedAtMs !== null;
+
+/** One status change of a task, in order of `seq`. */
+export const TaskTransition = Schema.Struct({
+  seq: Schema.Int,
+  taskId: Schema.String,
+  fromStatus: TaskStatus,
+  toStatus: TaskStatus,
+  atMs: Millis,
+  day: Day,
+});
+export type TaskTransition = typeof TaskTransition.Type;
+
+export const Label = Schema.Struct({
+  id: Schema.String,
+  name: Title,
+  /** `name` trimmed, NFC-normalized and lower-cased: unique among labels. */
+  nameKey: Schema.String,
+  color: Schema.String,
+});
+export type Label = typeof Label.Type;
+
+/** The key that makes two label names the same label. */
+export const labelNameKey = (name: string): string => name.trim().normalize("NFC").toLowerCase();

@@ -8,22 +8,20 @@ import {
 import { cn } from "@/lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { cycleStatsAtom, tasksAtom } from "@/atoms/data";
+import { backlogAtom, statsAtom } from "@/atoms/data";
 import { useToday } from "@/atoms/today";
-import { cyclePhase } from "@/data/time";
-import { formatCycleDate } from "@/lib/format";
+import { dayPhase } from "@/lib/time";
+import { formatDay } from "@/lib/format";
 
 export function Sidebar() {
   const today = useToday();
-  const stats = AsyncResult.getOrElse(useAtomValue(cycleStatsAtom), () => []);
+  const { days } = AsyncResult.getOrElse(useAtomValue(statsAtom), () => ({ days: [], running: null }));
   const location = useLocation();
   const pathname = location.pathname;
-  const backlogTasks = AsyncResult.getOrElse(useAtomValue(tasksAtom("backlog")), () => []);
+  const backlogTasks = AsyncResult.getOrElse(useAtomValue(backlogAtom(today)), () => []);
 
-  // Future cycles that have assigned items
-  const futureCycles = stats
-    .filter((s) => cyclePhase(s.cycleId, today) === "future")
-    .sort((a, b) => a.cycleId.localeCompare(b.cycleId));
+  // Future days with planned tasks
+  const futureCycles = days.filter((s) => dayPhase(s.day, today) === "future" && s.plannedTasks > 0);
 
   return (
     <aside className="flex h-full w-52 flex-col border-r border-sidebar-border bg-sidebar">
@@ -96,17 +94,17 @@ export function Sidebar() {
               {/* Future cycle dates with assigned items */}
               {futureCycles.map((stat) => (
                 <Link
-                  key={stat.cycleId}
+                  key={stat.day}
                   to="/today/$date"
-                  params={{ date: stat.cycleId }}
+                  params={{ date: stat.day }}
                   className={cn(
                     "rounded px-2 py-0.5 text-left text-[12px] hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
-                    pathname === `/today/${stat.cycleId}`
+                    pathname === `/today/${stat.day}`
                       ? "text-sidebar-foreground font-medium"
                       : "text-sidebar-foreground/60",
                   )}
                 >
-                  {formatCycleDate(stat.cycleId, today)}
+                  {formatDay(stat.day, today)}
                 </Link>
               ))}
             </div>

@@ -6,21 +6,18 @@ import { migrations } from "./migrations";
 
 /**
  * The browser database: SQLite in a dedicated worker, stored in the origin
- * private file system (OPFS). Writes report the changed tables to
- * `Reactivity`, which refreshes the queries that read them.
+ * private file system (OPFS). Row hooks are off: the command executor
+ * invalidates the tables it touched once, after commit.
  */
 const SqlLive = SqliteClient.layer({
   worker: Effect.acquireRelease(
-    Effect.sync(
-      () => new Worker(new URL("./db.worker.ts", import.meta.url), { type: "module" }),
-    ),
+    Effect.sync(() => new Worker(new URL("./db.worker.ts", import.meta.url), { type: "module" })),
     (worker) => Effect.sync(() => worker.terminate()),
   ),
-  installReactivityHooks: true,
+  installReactivityHooks: false,
   ...namingTransforms,
 });
 
-export const DatabaseLive = Layer.mergeAll(
-  SqliteMigrator.layer({ loader: migrations }),
-  ForeignKeys,
-).pipe(Layer.provideMerge(SqlLive));
+export const DatabaseLive = Layer.mergeAll(SqliteMigrator.layer({ loader: migrations }), ForeignKeys).pipe(
+  Layer.provideMerge(SqlLive),
+);

@@ -1,52 +1,47 @@
-import { CycleItemStatus, Label, TimeEntry } from "@linday/shared";
+import { Label, Task, TaskDay, TaskTransition, TimeEntry } from "@linday/shared";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
-import type * as SqlError from "effect/sql/SqlError";
 import { SnapshotInvalid } from "./errors";
-import { CycleItemRow, findAll, run, TaskRow } from "./rows";
+import { findViolations } from "./invariants";
+import { findAll, run } from "./rows";
 import { TABLES, type TableName } from "./schema";
-import { nowIso } from "./time";
+import { StorageGuard } from "./StorageGuard";
 
 const TaskLabelRow = Schema.Struct({ taskId: Schema.String, labelId: Schema.String });
-const StatusTransitionRow = Schema.Struct({
-  id: Schema.String,
-  cycleItemId: Schema.String,
-  fromStatus: Schema.NullOr(CycleItemStatus),
-  toStatus: CycleItemStatus,
-  transitionedAt: Schema.String,
-});
 
 /** A full backup of the database, as exported to and imported from JSON. */
 export const Snapshot = Schema.Struct({
-  version: Schema.Literal(2),
-  exportedAt: Schema.String,
-  tasks: Schema.Array(TaskRow),
+  version: Schema.Literal(1),
+  exportedAtMs: Schema.Int,
   labels: Schema.Array(Label),
+  tasks: Schema.Array(Task),
   taskLabels: Schema.Array(TaskLabelRow),
-  cycleItems: Schema.Array(CycleItemRow),
+  taskDays: Schema.Array(TaskDay),
   timeEntries: Schema.Array(TimeEntry),
-  statusTransitions: Schema.Array(StatusTransitionRow),
+  taskTransitions: Schema.Array(TaskTransition),
 });
 export type Snapshot = typeof Snapshot.Type;
 
-/** A snapshot as the JSON text of a backup file. */
-const SnapshotJson = Schema.fromJsonString(Snapshot);
 const encodeSnapshotJson = Schema.encodeEffect(Schema.fromJsonString(Snapshot, { space: 2 }));
-const decodeSnapshotJson = Schema.decodeUnknownEffect(SnapshotJson);
+const decodeSnapshotJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Snapshot));
 
-/** Snapshot keys in insert order: every row's parents come before it. */
+/** Snapshot keys with their tables, parents before children. */
 const SNAPSHOT_TABLES = [
   ["labels", "labels"],
   ["tasks", "tasks"],
   ["taskLabels", "task_labels"],
-  ["cycleItems", "cycle_items"],
+  ["taskDays", "task_days"],
   ["timeEntries", "time_entries"],
-  ["statusTransitions", "status_transitions"],
-] as const satisfies ReadonlyArray<readonly [keyof Snapshot, TableName]>;
+  ["taskTransitions", "task_transitions"],
+] as const satisfies ReadonlyArray<readonly [Exclude<keyof Snapshot, "version" | "exportedAtMs">, TableName]>;
 
 export type TableCounts = Partial<Record<TableName, number>>;
 
@@ -56,55 +51,32 @@ export interface ImportResult {
   readonly insertedCounts: TableCounts;
 }
 
-export type CleanupType = "duplicate_labels" | "empty_tasks" | "invalid_time_entries";
-
-export interface CleanupFinding {
-  readonly type: CleanupType;
-  readonly description: string;
-  readonly count: number;
-  /** Rows to delete. */
-  readonly ids: ReadonlyArray<string>;
-}
-
-export interface CleanupResult {
-  readonly dryRun: boolean;
-  readonly applied: ReadonlyArray<CleanupType>;
-  readonly deletedCounts: TableCounts;
-}
-
-const CLEANUP_TABLE: Record<CleanupType, TableName> = {
-  duplicate_labels: "labels",
-  empty_tasks: "tasks",
-  invalid_time_entries: "time_entries",
-};
-
-const CountRow = Schema.Struct({ count: Schema.Number });
-const IdRow = Schema.Struct({ id: Schema.String });
-const DuplicateLabelRow = Schema.Struct({ normalized: Schema.String, ids: Schema.String });
+const CountRow = Schema.Struct({ count: Schema.Int });
 const AnyRow = Schema.Record(Schema.String, Schema.Unknown);
 
 /** Insert in batches, below SQLite's limit on bound parameters. */
 const BATCH = 100;
+
+/** Rolls a dry run back after it ran every check. */
+class DryRun extends Data.TaggedError("DryRun")<{ readonly result: ImportResult }> {}
 
 export class Admin extends Context.Service<
   Admin,
   {
     readonly exportSnapshot: Effect.Effect<Snapshot>;
     /** The snapshot as the JSON text of a backup file. */
-    readonly exportJson: Effect.Effect<{ readonly exportedAt: string; readonly json: string }>;
+    readonly exportJson: Effect.Effect<{ readonly exportedAtMs: number; readonly json: string }>;
     /** Parse a JSON backup; every problem is listed in the error. */
     parseSnapshot(json: string): Effect.Effect<Snapshot, SnapshotInvalid>;
-    /** Replace all data with the snapshot, or with `dryRun` only count what would change. */
-    importSnapshot(snapshot: Snapshot, options: { readonly dryRun: boolean }): Effect.Effect<ImportResult>;
-    readonly analyzeCleanup: Effect.Effect<ReadonlyArray<CleanupFinding>>;
-    applyCleanup(
-      types: ReadonlyArray<CleanupType>,
-      options: { readonly dryRun: boolean },
-    ): Effect.Effect<CleanupResult>;
+    /**
+     * Replace all data with the snapshot, checked against every rule across
+     * rows; with `dryRun` only report what would change. A real import stops
+     * all commands until the app reloads.
+     */
+    importSnapshot(snapshot: Snapshot, options: { readonly dryRun: boolean }): Effect.Effect<ImportResult, SnapshotInvalid>;
+    /** Delete everything; stops all commands until the app reloads. */
     readonly resetAllData: Effect.Effect<void>;
     listTable(table: TableName): Effect.Effect<ReadonlyArray<Record<string, unknown>>>;
-    /** Delete rows by id; `task_labels` has no id column and is not supported. */
-    deleteRows(table: Exclude<TableName, "task_labels">, ids: ReadonlyArray<string>): Effect.Effect<void>;
   }
 >()("linday/data/Admin") {
   static readonly layer = Layer.effect(
@@ -112,56 +84,53 @@ export class Admin extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const reactivity = yield* Reactivity.Reactivity;
+      const { replaced } = yield* StorageGuard;
+      const zone = yield* DateTime.CurrentTimeZone;
 
+      /** One transaction; inside it, invalidations wait for the commit. */
       const transactional = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        sql.withTransaction(effect).pipe(Effect.catchTag("SqlError", Effect.die));
+        sql.withTransaction(effect).pipe(
+          Effect.catchTag("SqlError", Effect.die),
+          Effect.provideService(Reactivity.Reactivity, reactivity),
+        );
 
-      // Deleting a whole table skips SQLite's change notifications, so the
-      // queries reading it are refreshed explicitly.
-      const invalidateAll = reactivity.invalidate(TABLES);
+      // Fetched inside the transaction, so the invalidation waits for the commit.
+      const invalidateAll = Effect.gen(function* () {
+        yield* (yield* Reactivity.Reactivity).invalidate(TABLES);
+      });
 
-      const Table = Schema.Literals(TABLES);
-      const countRows = findAll({
-        Request: Table,
-        Result: CountRow,
-        execute: (table) => sql`SELECT COUNT(*) AS count FROM ${sql(table)}`,
-      });
-      const count = (table: TableName) =>
-        countRows(table).pipe(Effect.map(([row]) => row?.count ?? 0));
-      const allRows = findAll({
-        Request: Table,
-        Result: AnyRow,
-        execute: (table) => sql`SELECT * FROM ${sql(table)}`,
-      });
-      const ordered = <S extends Schema.Constraint & { readonly DecodingServices: never }>(
-        Result: S,
-        query: () => Effect.Effect<ReadonlyArray<unknown>, SqlError.SqlError>,
-      ) => findAll({ Request: Schema.Void, Result, execute: query });
-      const exportQueries = {
-        tasks: ordered(TaskRow, () => sql`SELECT * FROM tasks ORDER BY created_at, id`),
-        labels: ordered(Label, () => sql`SELECT * FROM labels ORDER BY name, id`),
-        taskLabels: ordered(TaskLabelRow, () => sql`SELECT * FROM task_labels ORDER BY task_id, label_id`),
-        cycleItems: ordered(CycleItemRow, () => sql`SELECT * FROM cycle_items ORDER BY created_at, id`),
-        timeEntries: ordered(TimeEntry, () => sql`SELECT * FROM time_entries ORDER BY started_at, id`),
-        statusTransitions: ordered(
-          StatusTransitionRow,
-          () => sql`SELECT * FROM status_transitions ORDER BY transitioned_at, id`,
-        ),
+      const tableRows = {
+        labels: findAll({ Request: Schema.Void, Result: Label, execute: () => sql`SELECT * FROM labels ORDER BY id` }),
+        tasks: findAll({ Request: Schema.Void, Result: Task, execute: () => sql`SELECT * FROM tasks ORDER BY id` }),
+        taskLabels: findAll({
+          Request: Schema.Void,
+          Result: TaskLabelRow,
+          execute: () => sql`SELECT * FROM task_labels ORDER BY task_id, label_id`,
+        }),
+        taskDays: findAll({
+          Request: Schema.Void,
+          Result: TaskDay,
+          execute: () => sql`SELECT * FROM task_days ORDER BY task_id, day`,
+        }),
+        timeEntries: findAll({
+          Request: Schema.Void,
+          Result: TimeEntry,
+          execute: () => sql`SELECT * FROM time_entries ORDER BY id`,
+        }),
+        taskTransitions: findAll({
+          Request: Schema.Void,
+          Result: TaskTransition,
+          execute: () => sql`SELECT * FROM task_transitions ORDER BY seq`,
+        }),
       };
-      const duplicateLabels = ordered(
-        DuplicateLabelRow,
-        () => sql`
-          SELECT LOWER(TRIM(name)) AS normalized, GROUP_CONCAT(id) AS ids
-          FROM labels GROUP BY LOWER(TRIM(name)) HAVING COUNT(*) > 1`,
-      );
-      const emptyTasks = ordered(IdRow, () => sql`SELECT id FROM tasks WHERE TRIM(title) = ''`);
-      const invalidEntries = ordered(
-        IdRow,
-        () => sql`SELECT id FROM time_entries WHERE duration_seconds IS NOT NULL AND duration_seconds <= 0`,
-      );
 
+      const count = (table: TableName) =>
+        findAll({ Request: Schema.Void, Result: CountRow, execute: () => sql`SELECT COUNT(*) AS count FROM ${sql(table)}` })().pipe(
+          Effect.map(([row]) => row?.count ?? 0),
+        );
+
+      // Children first, so no row is left pointing at a deleted parent.
       const deleteAll = Effect.forEach(
-        // Children first, so no row outlives its parent mid-way.
         [...SNAPSHOT_TABLES].reverse(),
         ([, table]) => run(sql`DELETE FROM ${sql(table)}`),
         { discard: true },
@@ -169,25 +138,25 @@ export class Admin extends Context.Service<
 
       const exportSnapshot = Effect.gen(function* () {
         return {
-          version: 2,
-          exportedAt: yield* nowIso,
-          tasks: yield* exportQueries.tasks(),
-          labels: yield* exportQueries.labels(),
-          taskLabels: yield* exportQueries.taskLabels(),
-          cycleItems: yield* exportQueries.cycleItems(),
-          timeEntries: yield* exportQueries.timeEntries(),
-          statusTransitions: yield* exportQueries.statusTransitions(),
-        } satisfies Snapshot;
-      }).pipe(Effect.withSpan("Admin.exportSnapshot"));
+          version: 1 as const,
+          exportedAtMs: yield* Clock.currentTimeMillis,
+          labels: yield* tableRows.labels(),
+          tasks: yield* tableRows.tasks(),
+          taskLabels: yield* tableRows.taskLabels(),
+          taskDays: yield* tableRows.taskDays(),
+          timeEntries: yield* tableRows.timeEntries(),
+          taskTransitions: yield* tableRows.taskTransitions(),
+        };
+      }).pipe(transactional, Effect.withSpan("Admin.exportSnapshot"));
 
       const exportJson = Effect.gen(function* () {
         const snapshot = yield* exportSnapshot;
         const json = yield* encodeSnapshotJson(snapshot).pipe(Effect.orDie);
-        return { exportedAt: snapshot.exportedAt, json };
+        return { exportedAtMs: snapshot.exportedAtMs, json };
       }).pipe(Effect.withSpan("Admin.exportJson"));
 
       const parseSnapshot = Effect.fn("Admin.parseSnapshot")(function* (json: string) {
-        return yield* decodeSnapshotJson(json, { errors: "all" }).pipe(
+        return yield* decodeSnapshotJson(json).pipe(
           Effect.mapError((error) => new SnapshotInvalid({ issues: error.message.split("\n") })),
         );
       });
@@ -196,115 +165,51 @@ export class Admin extends Context.Service<
         snapshot: Snapshot,
         options: { readonly dryRun: boolean },
       ) {
-        const deletedCounts: TableCounts = {};
-        const insertedCounts: TableCounts = {};
-        for (const [key, table] of SNAPSHOT_TABLES) {
-          deletedCounts[table] = yield* count(table);
-          insertedCounts[table] = snapshot[key].length;
-        }
-        if (options.dryRun) return { dryRun: true, deletedCounts, insertedCounts };
-
-        yield* transactional(
-          Effect.gen(function* () {
-            yield* deleteAll;
-            for (const [key, table] of SNAPSHOT_TABLES) {
-              const rows: ReadonlyArray<Record<string, unknown>> = snapshot[key];
-              for (let i = 0; i < rows.length; i += BATCH) {
-                const [first, ...rest] = rows.slice(i, i + BATCH);
-                yield* run(sql`INSERT INTO ${sql(table)} ${sql.insert([first!, ...rest])}`);
-              }
+        const replace = Effect.gen(function* () {
+          const deletedCounts: TableCounts = {};
+          for (const [, table] of SNAPSHOT_TABLES) deletedCounts[table] = yield* count(table);
+          yield* deleteAll;
+          const insertedCounts: TableCounts = {};
+          for (const [key, table] of SNAPSHOT_TABLES) {
+            const rows: ReadonlyArray<Record<string, unknown>> = snapshot[key];
+            for (let i = 0; i < rows.length; i += BATCH) {
+              const [first, ...rest] = rows.slice(i, i + BATCH);
+              if (first !== undefined) yield* sql`INSERT INTO ${sql(table)} ${sql.insert([first, ...rest])}`;
             }
-          }),
-        );
-        yield* invalidateAll;
-        return { dryRun: false, deletedCounts, insertedCounts };
-      });
-
-      const analyzeCleanup = Effect.gen(function* () {
-        const findings: CleanupFinding[] = [];
-
-        for (const row of yield* duplicateLabels()) {
-          const ids = row.ids.split(",");
-          // The first label is kept.
-          findings.push({
-            type: "duplicate_labels",
-            description: `Label "${row.normalized}" exists ${ids.length} times`,
-            count: ids.length - 1,
-            ids: ids.slice(1),
-          });
-        }
-
-        const empty = yield* emptyTasks();
-        if (empty.length > 0) {
-          findings.push({
-            type: "empty_tasks",
-            description: `${empty.length} task(s) with an empty title`,
-            count: empty.length,
-            ids: empty.map((row) => row.id),
-          });
-        }
-
-        const invalid = yield* invalidEntries();
-        if (invalid.length > 0) {
-          findings.push({
-            type: "invalid_time_entries",
-            description: `${invalid.length} time entry(ies) with zero or negative duration`,
-            count: invalid.length,
-            ids: invalid.map((row) => row.id),
-          });
-        }
-        return findings;
-      }).pipe(Effect.withSpan("Admin.analyzeCleanup"));
-
-      const applyCleanup = Effect.fn("Admin.applyCleanup")(function* (
-        types: ReadonlyArray<CleanupType>,
-        options: { readonly dryRun: boolean },
-      ) {
-        const findings = (yield* analyzeCleanup).filter((finding) => types.includes(finding.type));
-        const deletedCounts: TableCounts = {};
-        for (const finding of findings) {
-          const table = CLEANUP_TABLE[finding.type];
-          deletedCounts[table] = (deletedCounts[table] ?? 0) + finding.ids.length;
-        }
-        if (!options.dryRun) {
-          yield* transactional(
-            Effect.forEach(
-              findings,
-              (finding) =>
-                run(sql`DELETE FROM ${sql(CLEANUP_TABLE[finding.type])} WHERE id IN ${sql.in(finding.ids)}`),
-              { discard: true },
-            ),
+            insertedCounts[table] = rows.length;
+          }
+          const violations = yield* findViolations.pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.provideService(DateTime.CurrentTimeZone, zone),
           );
-        }
-        return {
-          dryRun: options.dryRun,
-          applied: findings.map((finding) => finding.type),
-          deletedCounts,
-        };
+          if (violations.length > 0) return yield* new SnapshotInvalid({ issues: violations });
+          const result: ImportResult = { dryRun: options.dryRun, deletedCounts, insertedCounts };
+          if (options.dryRun) return yield* new DryRun({ result });
+          yield* Ref.set(replaced, true);
+          yield* invalidateAll;
+          return result;
+        });
+        return yield* replace.pipe(
+          // A row the schema refuses is an invalid snapshot too.
+          Effect.catchTag("SqlError", (error) => Effect.fail(new SnapshotInvalid({ issues: [error.message] }))),
+          (effect) => sql.withTransaction(effect),
+          Effect.catchTag("SqlError", Effect.die),
+          Effect.provideService(Reactivity.Reactivity, reactivity),
+          Effect.catchTag("DryRun", (dryRun) => Effect.succeed(dryRun.result)),
+        );
       });
 
-      return Admin.of({
-        exportSnapshot,
-        exportJson,
-        parseSnapshot,
-        importSnapshot,
-        analyzeCleanup,
-        applyCleanup,
-        resetAllData: transactional(deleteAll).pipe(
-          Effect.andThen(invalidateAll),
-          Effect.withSpan("Admin.resetAllData"),
-        ),
-        listTable: Effect.fn("Admin.listTable")(function* (table: TableName) {
-          return yield* allRows(table);
-        }),
-        deleteRows: Effect.fn("Admin.deleteRows")(function* (
-          table: Exclude<TableName, "task_labels">,
-          ids: ReadonlyArray<string>,
-        ) {
-          if (ids.length === 0) return;
-          yield* transactional(run(sql`DELETE FROM ${sql(table)} WHERE id IN ${sql.in(ids)}`));
-        }),
+      const resetAllData = Effect.gen(function* () {
+        yield* deleteAll;
+        yield* Ref.set(replaced, true);
+        yield* invalidateAll;
+      }).pipe(transactional, Effect.withSpan("Admin.resetAllData"));
+
+      const listTable = Effect.fn("Admin.listTable")(function* (table: TableName) {
+        return yield* findAll({ Request: Schema.Void, Result: AnyRow, execute: () => sql`SELECT * FROM ${sql(table)}` })();
       });
+
+      return Admin.of({ exportSnapshot, exportJson, parseSnapshot, importSnapshot, resetAllData, listTable });
     }),
   );
 }

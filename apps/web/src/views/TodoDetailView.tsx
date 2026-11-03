@@ -1,44 +1,48 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useRouter } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
+import { dayOf, type Command } from "@linday/shared";
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import {
-  Breadcrumb,
-  BreadcrumbList,
-  BreadcrumbItem,
-  BreadcrumbPage,
-} from "@/components/ui/breadcrumb";
-import { StatusBadge } from "@/components/todo/StatusBadge";
+import { Breadcrumb, BreadcrumbList, BreadcrumbItem, BreadcrumbPage } from "@/components/ui/breadcrumb";
+import { type BadgeStatus, StatusBadge, taskBadge } from "@/components/todo/StatusBadge";
 import { EstimatePicker } from "@/components/todo/EstimatePicker";
 import { LabelPicker } from "@/components/todo/LabelPicker";
 import { LabelBadge } from "@/components/todo/LabelBadge";
 import { TimeEntryList } from "@/components/todo/TimeEntryList";
-import { taskAtom, taskCycleItemsAtom, updateTaskFn } from "@/atoms/data";
+import { commandFn, commandsFn, taskAtom } from "@/atoms/data";
 import { useToday } from "@/atoms/today";
-import { formatCycleDate } from "@/lib/format";
+import { formatDay } from "@/lib/format";
 
 interface TodoDetailViewProps {
   todoId: string;
 }
 
-const STATUS_LABELS: Record<string, string> = {
+const STATUS_LABELS: Record<BadgeStatus, string> = {
   backlog: "Backlog",
-  planned: "Planned",
+  todo: "Not started",
+  paused: "Paused",
   in_progress: "In Progress",
   done: "Done",
-  todo: "Todo",
 };
+
+const KIND_LABELS = { planned: "Planned", carried: "Carried over", worked: "Worked", unplanned: "Removed" } as const;
+
+const localZone = DateTime.zoneMakeLocal();
 
 export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
   const router = useRouter();
   const onBack = () => router.history.back();
 
-  const taskResult = useAtomValue(taskAtom(taskId));
-  const cycleItems = AsyncResult.getOrElse(useAtomValue(taskCycleItemsAtom(taskId)), () => []);
-  const task = AsyncResult.getOrElse(taskResult, () => null);
-  const updateTask = useAtomSet(updateTaskFn, { mode: "promise" });
+  const detailResult = useAtomValue(taskAtom(taskId));
+  const detail = Option.getOrNull(AsyncResult.getOrElse(detailResult, () => Option.none()));
+  const task = detail?.task ?? null;
+  const runCommand = useAtomSet(commandFn);
+  const runCommands = useAtomSet(commandsFn);
   const today = useToday();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -53,41 +57,59 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
     if (savedDescription !== undefined) setDescription(savedDescription ?? "");
   }, [savedDescription]);
 
-  const handleTitleBlur = useCallback(async () => {
+  const handleTitleBlur = useCallback(() => {
     const trimmed = title.trim();
-    if (!task || trimmed === task.title) return;
-    await updateTask({ id: taskId, changes: { title: trimmed } });
-  }, [title, task, taskId, updateTask]);
-
-  const handleDescriptionBlur = useCallback(async () => {
     if (!task) return;
-    const newDesc = description || null;
-    if (newDesc === (task.description ?? "")) return;
-    await updateTask({ id: taskId, changes: { description: newDesc } });
-  }, [description, task, taskId, updateTask]);
+    // A blank title is not saved; the saved one comes back.
+    if (trimmed === "" || trimmed === task.title) {
+      setTitle(task.title);
+      return;
+    }
+    runCommand({ _tag: "UpdateTask", taskId, title: trimmed });
+  }, [title, task, taskId, runCommand]);
+
+  const handleDescriptionBlur = useCallback(() => {
+    if (!task) return;
+    const next = description === "" ? null : description;
+    if (next === task.description) return;
+    runCommand({ _tag: "UpdateTask", taskId, description: next });
+  }, [description, task, taskId, runCommand]);
 
   const handleEstimateChange = useCallback(
-    async (minutes: number | null) => {
-      await updateTask({ id: taskId, changes: { estimateMinutes: minutes } });
-    },
-    [taskId, updateTask],
+    (minutes: number | null) => runCommand({ _tag: "UpdateTask", taskId, estimateMinutes: minutes }),
+    [taskId, runCommand],
   );
 
-  if (AsyncResult.isInitial(taskResult)) {
+  if (AsyncResult.isInitial(detailResult)) {
     return (
-      <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
-        Loading...
-      </div>
+      <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">Loading...</div>
     );
   }
 
-  if (!task) {
+  if (!detail || !task) {
     return (
-      <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
-        Task not found
-      </div>
+      <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">Task not found</div>
     );
   }
+
+  const running = task.runningSinceMs !== null;
+  const badge = taskBadge(task.status, running);
+  const actions: Array<{ label: string; commands: Command[] }> =
+    task.status === "done"
+      ? [{ label: "Reopen", commands: [{ _tag: "Reopen", taskId }] }]
+      : [
+          running
+            ? { label: "Pause", commands: [{ _tag: "Pause", taskId }] }
+            : { label: task.status === "started" ? "Resume" : "Start", commands: [{ _tag: "Start", taskId }] },
+          { label: "Finish", commands: [{ _tag: "Finish", taskId }] },
+        ];
+
+  // Every day the task was on, or has time on, newest first.
+  const runningDay = task.runningSinceMs === null ? null : dayOf(task.runningSinceMs, localZone);
+  const days = [
+    ...new Set([...detail.days.map((d) => d.day), ...detail.entries.map((e) => e.day), ...(runningDay ? [runningDay] : [])]),
+  ].sort((a, b) => b.localeCompare(a));
+  const kindOf = new Map(detail.days.map((d) => [d.day, d.kind]));
 
   return (
     <div className="flex h-full flex-col">
@@ -146,14 +168,27 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
         {/* Right properties panel */}
         <div className="w-64 shrink-0 overflow-y-auto border-l bg-muted/20">
           <div className="flex flex-col gap-3 p-4">
-            {/* Status (read-only, derived from cycle_items) */}
+            {/* Status, with the actions that change it */}
             <div>
               <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 Status
               </span>
               <div className="mt-1 flex items-center gap-2 px-2 py-1.5 text-[13px]">
-                <StatusBadge status={task.status} />
-                <span>{STATUS_LABELS[task.status] ?? task.status}</span>
+                <StatusBadge status={badge} />
+                <span>{STATUS_LABELS[badge]}</span>
+              </div>
+              <div className="mt-1 flex gap-1.5 px-2">
+                {actions.map((action) => (
+                  <Button
+                    key={action.label}
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-[12px]"
+                    onClick={() => runCommands(action.commands)}
+                  >
+                    {action.label}
+                  </Button>
+                ))}
               </div>
             </div>
 
@@ -179,30 +214,27 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
 
             <Separator />
 
-            {/* Time Tracked — show entries grouped by cycle_item */}
+            {/* Time tracked, per day */}
             <div>
               <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 Time Tracked
               </span>
               <div className="mt-1">
-                {cycleItems.length === 0 ? (
-                  <div className="px-2 py-1.5 text-[13px] text-muted-foreground">
-                    No time entries yet
-                  </div>
+                {days.length === 0 ? (
+                  <div className="px-2 py-1.5 text-[13px] text-muted-foreground">No time entries yet</div>
                 ) : (
                   <div className="flex flex-col gap-2">
-                    {cycleItems.map((item) => (
-                      <div key={item.id}>
-                        <div className="flex items-center gap-1.5 px-2 py-0.5">
-                          <StatusBadge status={item.status} size={10} />
-                          <span className="text-[11px] text-muted-foreground">
-                            {formatCycleDate(item.cycleId, today)}
-                          </span>
+                    {days.map((day) => (
+                      <div key={day}>
+                        <div className="flex items-center gap-1.5 px-2 py-0.5 text-[11px] text-muted-foreground">
+                          <span>{formatDay(day, today)}</span>
+                          {kindOf.has(day) && <span>&middot; {KIND_LABELS[kindOf.get(day)!]}</span>}
                         </div>
                         <TimeEntryList
-                          cycleItemId={item.id}
-                          cycleDate={item.cycleId}
-                          timeEntries={item.timeEntries}
+                          taskId={taskId}
+                          day={day}
+                          entries={detail.entries.filter((e) => e.day === day)}
+                          runningSinceMs={runningDay === day ? task.runningSinceMs : null}
                         />
                       </div>
                     ))}

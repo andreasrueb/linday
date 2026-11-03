@@ -10,5 +10,6 @@ declare module "bun:test" {
     toHaveLength(expected: number): void;
     toBeGreaterThanOrEqual(expected: number): void;
     rejects: { toThrow(message?: string): Promise<void> };
+    not: { toEqual(expected: unknown): void };
   };
 }

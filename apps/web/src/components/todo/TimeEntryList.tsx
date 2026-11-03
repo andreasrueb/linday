@@ -2,132 +2,95 @@ import { useState } from "react";
 import { useAtomSet } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import { ChevronDown, ChevronRight, Pencil, Plus, Trash2, X } from "lucide-react";
+import { isInterval, type TimeEntry } from "@linday/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
-import { createTimeEntryFn, deleteTimeEntryFn, updateTimeEntryFn } from "@/atoms/data";
+import { addTimeEntryFn, commandFn, rejectionReason } from "@/atoms/data";
 import { useNow } from "@/atoms/clock";
-import { useToday } from "@/atoms/today";
-import { localTimeToIso, trackedSeconds } from "@/data/time";
-import { formatClock, formatDuration, localDayOf } from "@/lib/format";
-import type { TimeEntry } from "@/lib/types";
+import { localTimeToMs } from "@/lib/time";
+import { formatClock, formatMs } from "@/lib/format";
 
 interface TimeEntryListProps {
-  cycleItemId: string;
-  /** The cycle date (YYYY-MM-DD) — used as the base date when adding entries. */
-  cycleDate?: string;
-  timeEntries: ReadonlyArray<TimeEntry>;
+  taskId: string;
+  /** The day (YYYY-MM-DD) the entries belong to; new entries go on it. */
+  day: string;
+  entries: ReadonlyArray<TimeEntry>;
+  /** Start of the running segment when it is on this day. */
+  runningSinceMs: number | null;
 }
 
 const localZone = DateTime.zoneMakeLocal();
 
-/** A typed local time on `day` as an ISO instant, or null if it is not a valid time. */
-const toInstant = (day: string, time: string) => localTimeToIso(day, time, localZone);
-
-/** Start and end as ISO strings, or null while either is not a valid time. */
-function entryRange(day: string, start: string, end: string) {
-  const startedAt = toInstant(day, start);
-  const endedAt = toInstant(day, end);
-  return startedAt && endedAt ? { startedAt, endedAt } : null;
+/** Start and end on `day`, or null while either is not a valid time. */
+function range(day: string, start: string, end: string) {
+  const startedAtMs = localTimeToMs(day, start, localZone);
+  const endedAtMs = localTimeToMs(day, end, localZone);
+  return startedAtMs !== null && endedAtMs !== null ? { _tag: "Interval" as const, startedAtMs, endedAtMs } : null;
 }
+
+const MESSAGES: Record<string, string> = {
+  TimeOverlap: "This overlaps time already recorded.",
+  InvalidInterval: "The end must be after the start and not in the future.",
+  CrossesMidnight: "An entry stays within one day; add a second one for the rest.",
+  ClockMovedBackwards: "The start cannot be before time already recorded.",
+  OwnedByIntegration: "This time is managed by an integration.",
+};
 
 /** At most one entry is edited, or one added, at a time. */
 type EditorState =
   | { mode: "idle" }
   | { mode: "editing"; entryId: string; start: string; end: string }
+  | { mode: "editingRunning"; start: string }
   | { mode: "adding"; start: string; end: string };
 
 const IDLE: EditorState = { mode: "idle" };
 
-export function TimeEntryList({ cycleItemId, cycleDate, timeEntries }: TimeEntryListProps) {
-  const now = useNow(timeEntries.some((entry) => entry.endedAt === null));
-  const elapsed = trackedSeconds(timeEntries, now);
-  const today = useToday();
+export function TimeEntryList({ taskId, day, entries, runningSinceMs }: TimeEntryListProps) {
+  const now = useNow(runningSinceMs !== null);
+  const runningMs = runningSinceMs === null ? 0 : Math.max(0, now - runningSinceMs);
+  const totalMs = entries.reduce((sum, entry) => sum + entry.durationMs, 0) + runningMs;
   const [expanded, setExpanded] = useState(false);
   const [editor, setEditor] = useState<EditorState>(IDLE);
   const [error, setError] = useState<string | null>(null);
-  const updateEntry = useAtomSet(updateTimeEntryFn, { mode: "promise" });
-  const createEntry = useAtomSet(createTimeEntryFn, { mode: "promise" });
-  const removeEntry = useAtomSet(deleteTimeEntryFn, { mode: "promise" });
+  const runCommand = useAtomSet(commandFn, { mode: "promise" });
+  const addEntry = useAtomSet(addTimeEntryFn, { mode: "promise" });
 
   /** Run a write; on failure keep the editor open and show why. */
   const attempt = async (write: () => Promise<unknown>) => {
     try {
       await write();
       setError(null);
-      return true;
+      setEditor(IDLE);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      return false;
+      const reason = rejectionReason(err);
+      setError((reason && MESSAGES[reason]) ?? "This could not be saved.");
     }
   };
 
-  const startEditing = (entry: TimeEntry) => {
-    setEditor({
-      mode: "editing",
-      entryId: entry.id,
-      start: formatClock(entry.startedAt),
-      end: entry.endedAt ? formatClock(entry.endedAt) : "",
-    });
-    setError(null);
-  };
-
-  // A running entry keeps running: only its start can change. It stops when
-  // the item leaves In Progress.
-  const editedTimes = (entry: TimeEntry) => {
-    if (editor.mode !== "editing") return null;
-    if (entry.endedAt === null) {
-      const startedAt = toInstant(localDayOf(entry.startedAt), editor.start);
-      return startedAt ? { startedAt, endedAt: null } : null;
-    }
-    return entryRange(localDayOf(entry.startedAt), editor.start, editor.end);
-  };
-
-  const saveEdit = async (entry: TimeEntry) => {
-    const times = editedTimes(entry);
-    if (!times) return;
-    if (await attempt(() => updateEntry({ cycleItemId, id: entry.id, ...times }))) {
-      setEditor(IDLE);
-    }
-  };
-
-  const deleteEntry = async (entryId: string) => {
-    await attempt(() => removeEntry({ cycleItemId, id: entryId }));
-  };
-
-  const addDay = cycleDate ?? today;
-  const addedTimes =
-    editor.mode === "adding" ? entryRange(addDay, editor.start, editor.end) : null;
-
-  const addEntry = async () => {
-    if (!addedTimes) return;
-    if (await attempt(() => createEntry({ cycleItemId, ...addedTimes }))) {
-      setEditor(IDLE);
-    }
-  };
+  const edited = editor.mode === "editing" ? range(day, editor.start, editor.end) : null;
+  const added = editor.mode === "adding" ? range(day, editor.start, editor.end) : null;
+  const correctedStart = editor.mode === "editingRunning" ? localTimeToMs(day, editor.start, localZone) : null;
+  const count = entries.length + (runningSinceMs === null ? 0 : 1);
 
   return (
     <div>
       {/* Total time + expand toggle */}
       <button
         onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full items-center gap-2 px-2 py-1.5 text-sm hover:bg-accent rounded-sm"
+        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent"
       >
-        {expanded ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-        )}
-        <span className="font-medium">{formatDuration(elapsed)}</span>
+        {expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" />}
+        <span className="font-medium">{formatMs(totalMs)}</span>
         <span className="text-muted-foreground">
-          ({timeEntries.length} {timeEntries.length === 1 ? "entry" : "entries"})
+          ({count} {count === 1 ? "entry" : "entries"})
         </span>
       </button>
 
       {expanded && (
         <div className="mt-1 flex flex-col gap-1 pl-2">
-          {timeEntries.map((entry) => (
+          {entries.map((entry) => (
             <div key={entry.id} className="flex items-center gap-1.5 text-xs">
               {editor.mode === "editing" && editor.entryId === entry.id ? (
                 <>
@@ -138,88 +101,133 @@ export function TimeEntryList({ cycleItemId, cycleDate, timeEntries }: TimeEntry
                     placeholder="HH:mm"
                   />
                   <span>-</span>
-                  {entry.endedAt === null ? (
-                    <span className="text-muted-foreground">Running</span>
-                  ) : (
-                    <Input
-                      value={editor.end}
-                      onChange={(e) => setEditor({ ...editor, end: e.target.value })}
-                      className="h-6 w-16 px-1 text-xs"
-                      placeholder="HH:mm"
-                    />
-                  )}
+                  <Input
+                    value={editor.end}
+                    onChange={(e) => setEditor({ ...editor, end: e.target.value })}
+                    className="h-6 w-16 px-1 text-xs"
+                    placeholder="HH:mm"
+                  />
                   <Button
                     variant="ghost"
                     size="sm"
                     className="h-6 px-1.5 text-xs"
-                    disabled={editedTimes(entry) === null}
-                    onClick={() => saveEdit(entry)}
+                    disabled={edited === null}
+                    onClick={() =>
+                      edited && attempt(() => runCommand({ _tag: "EditTimeEntry", entryId: entry.id, time: edited }))
+                    }
                   >
                     Save
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 w-6 p-0"
-                    onClick={() => {
-                    setEditor(IDLE);
-                    setError(null);
-                  }}
-                  >
+                  <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={() => setEditor(IDLE)}>
                     <X className="h-3 w-3" />
                   </Button>
                 </>
               ) : (
                 <>
                   <span className="text-muted-foreground">
-                    {formatClock(entry.startedAt)}
-                    {" - "}
-                    {entry.endedAt ? formatClock(entry.endedAt) : "Running"}
+                    {isInterval(entry) ? `${formatClock(entry.startedAtMs)} - ${formatClock(entry.endedAtMs)}` : "Synced"}
                   </span>
-                  <span className="font-medium">{formatDuration(trackedSeconds([entry], now))}</span>
-                  <div className="ml-auto flex items-center gap-0.5">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-5 w-5 p-0"
-                      onClick={() => startEditing(entry)}
-                    >
-                      <Pencil className="h-3 w-3" />
-                    </Button>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-5 w-5 p-0 text-muted-foreground hover:text-destructive"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-3" side="top" align="end">
-                        <p className="text-xs mb-2">Delete this time entry?</p>
-                        <div className="flex justify-end gap-1.5">
-                          <PopoverPrimitive.Close asChild>
-                            <Button variant="ghost" size="sm" className="h-6 px-2 text-xs">
-                              Cancel
-                            </Button>
-                          </PopoverPrimitive.Close>
+                  <span className="font-medium">{formatMs(entry.durationMs)}</span>
+                  {isInterval(entry) && (
+                    <div className="ml-auto flex items-center gap-0.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-5 w-5 p-0"
+                        aria-label="Edit entry"
+                        onClick={() =>
+                          setEditor({
+                            mode: "editing",
+                            entryId: entry.id,
+                            start: formatClock(entry.startedAtMs),
+                            end: formatClock(entry.endedAtMs),
+                          })
+                        }
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </Button>
+                      <Popover>
+                        <PopoverTrigger asChild>
                           <Button
-                            variant="destructive"
+                            variant="ghost"
                             size="sm"
-                            className="h-6 px-2 text-xs"
-                            onClick={() => deleteEntry(entry.id)}
+                            aria-label="Delete entry"
+                            className="h-5 w-5 p-0 text-muted-foreground hover:text-destructive"
                           >
-                            Delete
+                            <Trash2 className="h-3 w-3" />
                           </Button>
-                        </div>
-                      </PopoverContent>
-                    </Popover>
-                  </div>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-auto p-3" side="top" align="end">
+                          <p className="mb-2 text-xs">Delete this time entry?</p>
+                          <div className="flex justify-end gap-1.5">
+                            <PopoverPrimitive.Close asChild>
+                              <Button variant="ghost" size="sm" className="h-6 px-2 text-xs">
+                                Cancel
+                              </Button>
+                            </PopoverPrimitive.Close>
+                            <Button
+                              variant="destructive"
+                              size="sm"
+                              className="h-6 px-2 text-xs"
+                              onClick={() => attempt(() => runCommand({ _tag: "DeleteTimeEntry", entryId: entry.id }))}
+                            >
+                              Delete
+                            </Button>
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+                  )}
                 </>
               )}
             </div>
           ))}
+
+          {/* The running segment: only its start can change */}
+          {runningSinceMs !== null && (
+            <div className="flex items-center gap-1.5 text-xs">
+              {editor.mode === "editingRunning" ? (
+                <>
+                  <Input
+                    value={editor.start}
+                    onChange={(e) => setEditor({ mode: "editingRunning", start: e.target.value })}
+                    className="h-6 w-16 px-1 text-xs"
+                    placeholder="HH:mm"
+                  />
+                  <span className="text-muted-foreground">- Running</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-1.5 text-xs"
+                    disabled={correctedStart === null}
+                    onClick={() =>
+                      correctedStart !== null &&
+                      attempt(() => runCommand({ _tag: "CorrectRunningStart", taskId, atMs: correctedStart }))
+                    }
+                  >
+                    Save
+                  </Button>
+                  <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={() => setEditor(IDLE)}>
+                    <X className="h-3 w-3" />
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span className="text-amber-600">{formatClock(runningSinceMs)} - Running</span>
+                  <span className="font-medium">{formatMs(runningMs)}</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="ml-auto h-5 w-5 p-0"
+                    aria-label="Edit running start"
+                    onClick={() => setEditor({ mode: "editingRunning", start: formatClock(runningSinceMs) })}
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
 
           {error && (
             <p role="alert" className="text-xs text-destructive">
@@ -247,20 +255,12 @@ export function TimeEntryList({ cycleItemId, cycleDate, timeEntries }: TimeEntry
                 variant="ghost"
                 size="sm"
                 className="h-6 px-1.5 text-xs"
-                disabled={addedTimes === null}
-                onClick={addEntry}
+                disabled={added === null}
+                onClick={() => added && attempt(() => addEntry({ taskId, time: added }))}
               >
                 Add
               </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-6 w-6 p-0"
-                onClick={() => {
-                    setEditor(IDLE);
-                    setError(null);
-                  }}
-              >
+              <Button variant="ghost" size="sm" className="h-6 w-6 p-0" onClick={() => setEditor(IDLE)}>
                 <X className="h-3 w-3" />
               </Button>
             </div>
@@ -269,7 +269,10 @@ export function TimeEntryList({ cycleItemId, cycleDate, timeEntries }: TimeEntry
               variant="ghost"
               size="sm"
               className="h-6 justify-start gap-1 px-1 text-xs text-muted-foreground"
-              onClick={() => setEditor({ mode: "adding", start: "", end: "" })}
+              onClick={() => {
+                setError(null);
+                setEditor({ mode: "adding", start: "", end: "" });
+              }}
             >
               <Plus className="h-3 w-3" />
               Add entry

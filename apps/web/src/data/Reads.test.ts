@@ -1,0 +1,308 @@
+import { expect, test } from "bun:test";
+import type { Command, Origin } from "@linday/shared";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { Commands } from "./Commands";
+import { Reads } from "./Reads";
+import { countStatements, runTest, setLocalTime } from "./testing";
+
+const everhour: Origin = { _tag: "Integration", integrationId: "everhour" };
+const ms = (local: string) =>
+  DateTime.toEpochMillis(DateTime.makeZonedUnsafe(local, { timeZone: "Europe/Zurich", adjustForTimeZone: true }));
+const minutes = (n: number) => n * 60_000;
+
+const run = Effect.fn("run")(function* (commands: ReadonlyArray<Command>, origin?: Origin) {
+  for (const command of commands) yield* (yield* Commands).execute(command, origin);
+});
+
+/**
+ * Two days of use: a task worked on, carried over, finished, reopened and
+ * finished again; one only planned; one removed from a day; one planned for
+ * later; one carried from an earlier day; one never planned; one removed from
+ * today; one finished on the first day; and time pulled
+ * from an integration for a task that is running now (3 November, 11:20).
+ */
+const seed = Effect.gen(function* () {
+  yield* setLocalTime("2026-11-02T08:00");
+  yield* run([
+    { _tag: "CreateTask", id: "a", title: "Write", estimateMinutes: 120 },
+    { _tag: "CreateTask", id: "b", title: "Review" },
+    { _tag: "CreateTask", id: "c", title: "Hidden" },
+    { _tag: "CreateTask", id: "d", title: "Later" },
+    { _tag: "CreateTask", id: "e", title: "Old" },
+    { _tag: "CreateTask", id: "f", title: "Never planned" },
+    { _tag: "CreateTask", id: "g", title: "Dropped today" },
+    { _tag: "CreateTask", id: "h", title: "Done yesterday" },
+    { _tag: "CreateLabel", id: "l1", name: "work", color: "blue" },
+    { _tag: "CreateLabel", id: "l2", name: "Ärger", color: "red" },
+    { _tag: "SetLabels", taskId: "a", labelIds: ["l1", "l2"] },
+    { _tag: "Plan", taskId: "a", day: "2026-11-02", plannedMinutes: 60 },
+    { _tag: "Plan", taskId: "b", day: "2026-11-02" },
+    { _tag: "Plan", taskId: "c", day: "2026-11-02" },
+    { _tag: "Plan", taskId: "d", day: "2026-11-04" },
+    { _tag: "Plan", taskId: "e", day: "2026-11-01" },
+  ]);
+  yield* setLocalTime("2026-11-02T09:00");
+  yield* run([{ _tag: "Start", taskId: "a" }]);
+  yield* setLocalTime("2026-11-02T10:00");
+  yield* run([
+    { _tag: "Pause", taskId: "a" },
+    { _tag: "Unplan", taskId: "c", day: "2026-11-02" },
+    { _tag: "Finish", taskId: "h" },
+  ]);
+  yield* setLocalTime("2026-11-03T08:00");
+  yield* run([
+    { _tag: "DayChange" },
+    { _tag: "Plan", taskId: "g", day: "2026-11-03" },
+    { _tag: "Unplan", taskId: "g", day: "2026-11-03" },
+  ]);
+  yield* setLocalTime("2026-11-03T09:00");
+  yield* run([{ _tag: "Start", taskId: "a" }]);
+  yield* setLocalTime("2026-11-03T09:30");
+  yield* run([{ _tag: "Finish", taskId: "a" }]);
+  yield* setLocalTime("2026-11-03T10:00");
+  yield* run([{ _tag: "Reopen", taskId: "a" }]);
+  yield* setLocalTime("2026-11-03T10:05");
+  yield* run([{ _tag: "Finish", taskId: "a" }]);
+  yield* run(
+    [
+      {
+        _tag: "AddTimeEntry",
+        id: "everhour:1",
+        taskId: "b",
+        time: { _tag: "Duration", day: "2026-11-03", durationMs: minutes(30) },
+      },
+    ],
+    everhour,
+  );
+  yield* setLocalTime("2026-11-03T11:00");
+  yield* run([{ _tag: "Start", taskId: "b" }]);
+  yield* setLocalTime("2026-11-03T11:20");
+});
+
+const labelsOfA = [
+  { id: "l2", name: "Ärger", nameKey: "ärger", color: "red" },
+  { id: "l1", name: "work", nameKey: "work", color: "blue" },
+];
+
+const summary = (id: string, title: string, overrides: Record<string, unknown> = {}) => ({
+  id,
+  title,
+  description: null,
+  estimateMinutes: null,
+  position: 1000 * " abcdefgh".indexOf(id),
+  status: "ready",
+  runningSinceMs: null,
+  doneDay: null,
+  createdAtMs: ms("2026-11-02T08:00"),
+  trackedTotalMs: 0,
+  labels: [],
+  ...overrides,
+});
+
+const taskA = summary("a", "Write", {
+  estimateMinutes: 120,
+  status: "done",
+  doneDay: "2026-11-03",
+  trackedTotalMs: minutes(90),
+  labels: labelsOfA,
+});
+const taskB = summary("b", "Review", {
+  status: "started",
+  runningSinceMs: ms("2026-11-03T11:00"),
+  trackedTotalMs: minutes(30),
+});
+const taskE = summary("e", "Old");
+
+const timerEntry = (taskId: string, from: string, to: string) => ({
+  taskId,
+  day: from.slice(0, 10),
+  startedAtMs: ms(from),
+  endedAtMs: ms(to),
+  durationMs: ms(to) - ms(from),
+  source: "timer",
+});
+const pulledEntry = {
+  id: "everhour:1",
+  taskId: "b",
+  day: "2026-11-03",
+  startedAtMs: null,
+  endedAtMs: null,
+  durationMs: minutes(30),
+  source: "integration",
+};
+
+/** Entry ids made by the timer are random; compare everything else. */
+const withoutTimerIds = <E extends { id: string; source: string }>(entries: ReadonlyArray<E>) =>
+  entries.map((entry) => (entry.source === "timer" ? { ...entry, id: "timer" } : entry));
+
+test("a past board shows its visible rows in order, with that day's time and the status at its end", async () => {
+  const { result, statements } = await runTest(
+    Effect.gen(function* () {
+      yield* seed;
+      return yield* countStatements((yield* Reads).board("2026-11-02"));
+    }),
+  );
+  expect(result.map((item) => ({ ...item, entries: withoutTimerIds(item.entries) }))).toEqual([
+    {
+      task: taskA,
+      day: "2026-11-02",
+      kind: "planned",
+      position: 1000,
+      plannedMinutes: 60,
+      trackedOnDayMs: minutes(60),
+      statusAsOfDay: "started",
+      entries: [{ id: "timer", ...timerEntry("a", "2026-11-02T09:00", "2026-11-02T10:00") }],
+    },
+    {
+      task: taskB,
+      day: "2026-11-02",
+      kind: "planned",
+      position: 2000,
+      plannedMinutes: null,
+      trackedOnDayMs: 0,
+      statusAsOfDay: "ready",
+      entries: [],
+    },
+    {
+      task: summary("h", "Done yesterday", { status: "done", doneDay: "2026-11-02" }),
+      day: "2026-11-02",
+      kind: "worked",
+      position: 3000,
+      plannedMinutes: null,
+      trackedOnDayMs: 0,
+      statusAsOfDay: "done",
+      entries: [],
+    },
+  ]);
+  expect(statements).toHaveLength(1);
+});
+
+test("today's board lists carried tasks after each other, with pulled duration-only time", async () => {
+  const { result, statements } = await runTest(
+    Effect.gen(function* () {
+      yield* seed;
+      return yield* countStatements((yield* Reads).board("2026-11-03"));
+    }),
+  );
+  expect(
+    result.map((item) => [item.task.id, item.kind, item.position, item.trackedOnDayMs, withoutTimerIds(item.entries)]),
+  ).toEqual([
+    ["a", "carried", 1000, minutes(30), [{ id: "timer", ...timerEntry("a", "2026-11-03T09:00", "2026-11-03T09:30") }]],
+    ["e", "carried", 2000, 0, []],
+    ["b", "carried", 3000, minutes(30), [pulledEntry]],
+  ]);
+  expect(statements).toHaveLength(1);
+});
+
+test("the planning range reads every day in one statement", async () => {
+  const { result, statements } = await runTest(
+    Effect.gen(function* () {
+      yield* seed;
+      return yield* countStatements((yield* Reads).planning("2026-11-03", "2026-11-05"));
+    }),
+  );
+  expect(result.map((item) => [item.day, item.task.id, item.kind])).toEqual([
+    ["2026-11-03", "a", "carried"],
+    ["2026-11-03", "e", "carried"],
+    ["2026-11-03", "b", "carried"],
+    ["2026-11-04", "d", "planned"],
+  ]);
+  expect(result[1]?.task).toEqual(taskE);
+  expect(statements).toHaveLength(1);
+});
+
+test("the backlog holds unfinished tasks with nothing visible today or later, also ones removed from a day", async () => {
+  const { result, statements } = await runTest(
+    Effect.gen(function* () {
+      yield* seed;
+      return yield* countStatements((yield* Reads).backlog("2026-11-03"));
+    }),
+  );
+  expect(result).toEqual([summary("c", "Hidden"), summary("f", "Never planned"), summary("g", "Dropped today")]);
+  expect(statements).toHaveLength(1);
+});
+
+test("a task's detail has its days and entries from one snapshot", async () => {
+  const { result, statements } = await runTest(
+    Effect.gen(function* () {
+      yield* seed;
+      const reads = yield* Reads;
+      return yield* countStatements(
+        Effect.all({ found: reads.task("a"), missing: reads.task("nope") }),
+      );
+    }),
+  );
+  const found = Option.getOrThrow(result.found);
+  expect({
+    task: found.task,
+    days: found.days.map((d) => [d.day, d.kind, d.plannedMinutes]),
+    entries: found.entries.map((e) => [e.day, e.durationMs]),
+    missing: result.missing,
+  }).toEqual({
+    task: taskA,
+    days: [
+      ["2026-11-02", "planned", 60],
+      ["2026-11-03", "carried", null],
+    ],
+    entries: [
+      ["2026-11-02", minutes(60)],
+      ["2026-11-03", minutes(30)],
+    ],
+    missing: Option.none(),
+  });
+  // Three statements for the found task, one for the missing one.
+  expect(statements).toHaveLength(4);
+});
+
+test("statistics count plans, worked time and completions per day, with the running timer", async () => {
+  const { result, statements } = await runTest(
+    Effect.gen(function* () {
+      yield* seed;
+      return yield* countStatements((yield* Reads).stats());
+    }),
+  );
+  const day = (d: string, plannedTasks: number, plannedMinutes: number, workedTasks: number, tracked: number, completed: number) => ({
+    day: d,
+    plannedTasks,
+    plannedMinutes,
+    workedTasks,
+    trackedMs: minutes(tracked),
+    completedTasks: completed,
+  });
+  expect(result).toEqual({
+    days: [
+      day("2026-11-01", 1, 0, 0, 0, 0),
+      // c was removed from the 2nd and h only worked on, so neither counts as planned.
+      day("2026-11-02", 2, 60, 1, 60, 1),
+      // a was finished twice on the 3rd: one completion.
+      day("2026-11-03", 3, 0, 2, 60, 1),
+      day("2026-11-04", 1, 0, 0, 0, 0),
+    ],
+    running: { taskId: "b", title: "Review", runningSinceMs: ms("2026-11-03T11:00") },
+  });
+  expect(statements).toHaveLength(2);
+});
+
+test("a day's chart has its entries with task titles and the running timer; earlier days come separately", async () => {
+  const result = await runTest(
+    Effect.gen(function* () {
+      yield* seed;
+      const reads = yield* Reads;
+      return { chart: yield* reads.dayChart("2026-11-03"), recent: yield* reads.recentEntries("2026-11-03") };
+    }),
+  );
+  expect({
+    entries: result.chart.entries.map((e) => [e.title, e.startedAtMs, e.durationMs]),
+    running: result.chart.running?.taskId,
+    recent: result.recent.map((e) => [e.title, e.day, e.durationMs]),
+  }).toEqual({
+    entries: [
+      ["Review", null, minutes(30)],
+      ["Write", ms("2026-11-03T09:00"), minutes(30)],
+    ],
+    running: "b",
+    recent: [["Write", "2026-11-02", minutes(60)]],
+  });
+});

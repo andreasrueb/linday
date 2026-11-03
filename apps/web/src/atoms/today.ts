@@ -5,7 +5,7 @@ import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useAtomValue } from "@effect/atom-react";
-import { millisUntilNextDay, today } from "@/data/time";
+import { millisUntilNextDay, today } from "@/lib/time";
 import { runtime } from "./runtime";
 
 /** Wait until just after the next local midnight, then read the date. */

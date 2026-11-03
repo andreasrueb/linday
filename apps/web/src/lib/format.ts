@@ -1,20 +1,20 @@
 import * as DateTime from "effect/DateTime";
-import { addDays } from "@/data/time";
+import { addDays } from "@/lib/time";
 
 const localZone = DateTime.zoneMakeLocal();
 
-/** An ISO instant in the browser's time zone. */
-const local = (iso: string) => DateTime.makeZonedUnsafe(iso, { timeZone: localZone });
+/** An instant (epoch milliseconds) in the browser's time zone. */
+const local = (ms: number) => DateTime.makeZonedUnsafe(ms, { timeZone: localZone });
 
 /** A day (YYYY-MM-DD) at noon UTC, which formats as that calendar day in UTC. */
 const calendarDay = (day: string) => DateTime.makeUnsafe(`${day}T12:00:00Z`);
 
 /** "Today", "Tomorrow", "Yesterday", or e.g. "Mon, Nov 2", relative to `today`. */
-export function formatCycleDate(cycleId: string, today: string): string {
-  if (cycleId === today) return "Today";
-  if (cycleId === addDays(today, 1)) return "Tomorrow";
-  if (cycleId === addDays(today, -1)) return "Yesterday";
-  return DateTime.formatUtc(calendarDay(cycleId), {
+export function formatDay(day: string, today: string): string {
+  if (day === today) return "Today";
+  if (day === addDays(today, 1)) return "Tomorrow";
+  if (day === addDays(today, -1)) return "Yesterday";
+  return DateTime.formatUtc(calendarDay(day), {
     locale: "en-US",
     weekday: "short",
     month: "short",
@@ -31,14 +31,14 @@ export function dayParts(day: string): { month: string; day: string } {
   };
 }
 
-/** e.g. "Nov 2", for an ISO instant in local time. */
-export function formatShortDate(iso: string): string {
-  return DateTime.format(local(iso), { locale: "en-US", month: "short", day: "numeric" });
+/** e.g. "Nov 2", for an instant in local time. */
+export function formatShortDate(ms: number): string {
+  return DateTime.format(local(ms), { locale: "en-US", month: "short", day: "numeric" });
 }
 
-/** Local "HH:mm" of an ISO instant. */
-export function formatClock(iso: string): string {
-  return DateTime.format(local(iso), {
+/** Local "HH:mm" of an instant. */
+export function formatClock(ms: number): string {
+  return DateTime.format(local(ms), {
     locale: "en-US",
     hour: "2-digit",
     minute: "2-digit",
@@ -46,9 +46,14 @@ export function formatClock(iso: string): string {
   });
 }
 
-/** The local day (YYYY-MM-DD) of an ISO instant. */
-export function localDayOf(iso: string): string {
-  return DateTime.formatIsoDate(local(iso));
+/** The local day (YYYY-MM-DD) of an instant. */
+export function localDayOf(ms: number): string {
+  return DateTime.formatIsoDate(local(ms));
+}
+
+/** A duration in milliseconds, e.g. "1h 30m". */
+export function formatMs(ms: number): string {
+  return formatDuration(Math.floor(ms / 1000));
 }
 
 export function formatDuration(seconds: number): string {

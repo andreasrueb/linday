@@ -2,7 +2,6 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { DataExplorerTable } from "@/components/settings/DataExplorerTable";
 import { ExportImportCard } from "@/components/settings/ExportImportCard";
-import { CleanupCard } from "@/components/settings/CleanupCard";
 import { DangerZoneCard } from "@/components/settings/DangerZoneCard";
 
 const TABS = ["General", "Admin Explorer"] as const;
@@ -49,7 +48,6 @@ export function SettingsView() {
           <div className="mx-auto flex max-w-3xl flex-col gap-5">
             <DataExplorerTable />
             <ExportImportCard />
-            <CleanupCard />
             <DangerZoneCard />
           </div>
         )}

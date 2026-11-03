@@ -1,6 +1,6 @@
 import { ChevronRight, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { Label } from "@/lib/types";
+import type { Label } from "@linday/shared";
 
 interface BacklogGroupHeaderProps {
   label: Label | null;

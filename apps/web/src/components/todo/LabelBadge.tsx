@@ -1,4 +1,4 @@
-import type { Label } from "@/lib/types";
+import type { Label } from "@linday/shared";
 
 interface LabelBadgeProps {
   label: Label;

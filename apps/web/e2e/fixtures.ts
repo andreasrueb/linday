@@ -1,4 +1,4 @@
-import { expect, test as base } from "@playwright/test";
+import { expect, type Page, test as base } from "@playwright/test";
 
 /**
  * Playwright's `test`, failing any test whose page throws an uncaught
@@ -27,3 +27,12 @@ export const test = base.extend<{ pageErrorGuard: void }>({
 });
 
 export { expect };
+
+/** Drag with small mouse steps, which @hello-pangea/dnd needs to start a drag. */
+export async function dragTo(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x, from.y + 10, { steps: 5 });
+  await page.mouse.move(to.x, to.y, { steps: 20 });
+  await page.mouse.up();
+}

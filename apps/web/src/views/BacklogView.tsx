@@ -7,14 +7,12 @@ import {
   type DropResult,
 } from "@hello-pangea/dnd";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
-import { addLabelFn, createTaskFn, tasksAtom } from "@/atoms/data";
-import { runtime } from "@/atoms/runtime";
-import { Tasks } from "@/data/services";
+import type { Command, Label } from "@linday/shared";
+import { backlogAtom, commandsFn, createTaskFn } from "@/atoms/data";
+import { useToday } from "@/atoms/today";
+import type { TaskSummary } from "@/data/Reads";
 import { cn } from "@/lib/utils";
-import type { Task, TaskStatus, Label } from "@/lib/types";
 
 import { BacklogRow } from "@/components/backlog/BacklogRow";
 import { BacklogGroupHeader } from "@/components/backlog/BacklogGroupHeader";
@@ -22,55 +20,9 @@ import { BacklogContextMenu } from "@/components/backlog/BacklogContextMenu";
 import { CreateTodoDialog } from "@/components/todo/CreateTodoDialog";
 
 const NO_LABEL_DROPPABLE = "__no_label__";
+const NO_TASKS: ReadonlyArray<TaskSummary> = [];
 
-/** Generate position value for inserting at a given index in a list. */
-function calcPosition(items: { position: number }[], destIndex: number): number {
-  if (items.length === 0) return 1000;
-  if (destIndex <= 0) return items[0]!.position - 1000;
-  if (destIndex >= items.length)
-    return items[items.length - 1]!.position + 1000;
-  return (items[destIndex - 1]!.position + items[destIndex]!.position) / 2;
-}
-
-/** A drag in the backlog: new position, and the label groups left and entered. */
-interface BacklogMove {
-  readonly taskId: string;
-  readonly position: number;
-  readonly fromLabelId: string | null;
-  /** Undefined when the task stays in its group; null for "No Label". */
-  readonly toLabel?: Label | null;
-}
-
-const applyBacklogMove = (tasks: ReadonlyArray<Task>, move: BacklogMove): Task[] =>
-  tasks.map((task) => {
-    if (task.id !== move.taskId) return task;
-    if (move.toLabel === undefined) return { ...task, position: move.position };
-    const kept = task.labels.filter((label) => label.id !== move.fromLabelId);
-    return {
-      ...task,
-      position: move.position,
-      labels: move.toLabel ? [move.toLabel, ...kept.filter((l) => l.id !== move.toLabel!.id)] : kept,
-    };
-  });
-
-/** The backlog, showing drags before they are saved. */
-const backlogAtom = Atom.optimistic(tasksAtom("backlog")).pipe(Atom.withLabel("backlog"));
-
-const moveInBacklogFn = Atom.optimisticFn(backlogAtom, {
-  reducer: (current, move: BacklogMove) =>
-    AsyncResult.map(current, (tasks) => applyBacklogMove(tasks, move)),
-  fn: runtime.fn(
-    (move: BacklogMove) =>
-      Effect.gen(function* () {
-        const tasks = yield* Tasks;
-        yield* tasks.update(move.taskId, { position: move.position });
-        if (move.toLabel === undefined) return;
-        if (move.fromLabelId) yield* tasks.removeLabel(move.taskId, move.fromLabelId);
-        if (move.toLabel) yield* tasks.addLabel(move.taskId, move.toLabel.id);
-      }),
-    { concurrent: true },
-  ),
-}).pipe(Atom.withLabel("moveInBacklog"));
+type Task = TaskSummary;
 
 interface LabelGroup {
   label: Label | null;
@@ -79,11 +31,11 @@ interface LabelGroup {
 }
 
 export function BacklogView() {
-  const result = useAtomValue(backlogAtom);
-  const tasks: ReadonlyArray<Task> = AsyncResult.getOrElse(result, () => []);
+  const today = useToday();
+  const result = useAtomValue(backlogAtom(today));
+  const tasks = AsyncResult.getOrElse(result, () => NO_TASKS);
   const createTask = useAtomSet(createTaskFn, { mode: "promise" });
-  const addLabel = useAtomSet(addLabelFn, { mode: "promise" });
-  const moveInBacklog = useAtomSet(moveInBacklogFn);
+  const runCommands = useAtomSet(commandsFn);
 
   // UI state
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
@@ -167,34 +119,15 @@ export function BacklogView() {
   }, []);
 
   const handleCreateTodo = useCallback(
-    async (data: {
-      title: string;
-      description?: string;
-      status?: TaskStatus;
-      estimateMinutes?: number;
-    }) => {
-      const position =
-        tasks.length > 0
-          ? tasks[tasks.length - 1]!.position + 1000
-          : 1000;
-
-      const created = await createTask({
-        title: data.title,
-        description: data.description,
-        estimateMinutes: data.estimateMinutes,
-        position,
-      });
-
-      // If created from a label group, auto-assign that label
-      if (createForLabelId) {
-        await addLabel({ taskId: created.id, labelId: createForLabelId });
-      }
+    async (data: { title: string; description?: string; estimateMinutes?: number }) => {
+      // Created from a label group: the task gets that label.
+      await createTask({ ...data, labelId: createForLabelId ?? undefined });
     },
-    [tasks, createForLabelId, createTask, addLabel],
+    [createForLabelId, createTask],
   );
 
   const handleDragEnd = useCallback(
-    async (result: DropResult) => {
+    (result: DropResult) => {
       const { source, destination, draggableId } = result;
 
       if (!destination) return;
@@ -218,21 +151,18 @@ export function BacklogView() {
         (t) => t.id !== taskId,
       );
 
-      const position = calcPosition(destItems, destIndex);
-
-      if (source.droppableId === targetDroppable) {
-        moveInBacklog({ taskId, position, fromLabelId: null });
-        return;
+      const afterTaskId = destIndex > 0 ? (destItems[destIndex - 1]?.id ?? null) : null;
+      const commands: Command[] = [{ _tag: "ReorderTask", taskId, afterTaskId }];
+      if (source.droppableId !== targetDroppable) {
+        // Moving between groups also moves the task to the target's label.
+        const fromLabelId = source.droppableId === NO_LABEL_DROPPABLE ? null : source.droppableId;
+        const toLabel: Label | null = targetDroppable === NO_LABEL_DROPPABLE ? null : (destGroup?.label ?? null);
+        const kept = task.labels.map((label) => label.id).filter((id) => id !== fromLabelId && id !== toLabel?.id);
+        commands.push({ _tag: "SetLabels", taskId, labelIds: toLabel ? [toLabel.id, ...kept] : kept });
       }
-      // Moving between groups also moves the task to the target's label.
-      moveInBacklog({
-        taskId,
-        position,
-        fromLabelId: source.droppableId === NO_LABEL_DROPPABLE ? null : source.droppableId,
-        toLabel: targetDroppable === NO_LABEL_DROPPABLE ? null : (destGroup?.label ?? null),
-      });
+      runCommands(commands);
     },
-    [tasks, groups, moveInBacklog],
+    [tasks, groups, runCommands],
   );
 
   if (AsyncResult.isInitial(result)) {

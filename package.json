@@ -5,9 +5,9 @@
   "scripts": {
     "dev": "bun run --cwd apps/web dev",
     "build": "bun run --cwd apps/web build",
-    "test": "bun run --cwd apps/web test",
+    "test": "bun run --cwd packages/shared test && bun run --cwd apps/web test",
     "test:e2e": "bun run --cwd apps/web test:e2e",
-    "check": "bun run --cwd apps/web check"
+    "check": "bun run --cwd apps/web check && bun run --cwd packages/shared check"
   },
   "workspaces": [
     "apps/*",

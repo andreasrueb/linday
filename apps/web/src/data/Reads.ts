@@ -1,0 +1,331 @@
+import { Day, DayKind, Label, Minutes, TaskDay, TaskStatus, TimeEntry } from "@linday/shared";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { findAll, findOne } from "./rows";
+
+/*
+ * What the screens read. Every read is one statement, or a few in one read
+ * transaction so they see one snapshot. Labels and entries come back as JSON
+ * arrays from the same statement instead of one query per card. The running
+ * segment is never in these totals: it lives on the task row
+ * (`runningSinceMs`) and screens add it with `runningMsOn`.
+ */
+
+/** A task as lists and cards show it. */
+export const TaskSummary = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  description: Schema.NullOr(Schema.String),
+  estimateMinutes: Schema.NullOr(Minutes),
+  position: Schema.Finite,
+  status: TaskStatus,
+  runningSinceMs: Schema.NullOr(Schema.Int),
+  doneDay: Schema.NullOr(Day),
+  createdAtMs: Schema.Int,
+  /** Closed time tracked on the task, on all days. */
+  trackedTotalMs: Schema.Int,
+  labels: Schema.Array(Label),
+});
+export type TaskSummary = typeof TaskSummary.Type;
+
+/** A task on one day's board. Hidden (`unplanned`) rows are never returned. */
+export const PlanItem = Schema.Struct({
+  task: TaskSummary,
+  day: Day,
+  kind: DayKind,
+  position: Schema.Finite,
+  plannedMinutes: Schema.NullOr(Minutes),
+  /** Closed time tracked on this day. */
+  trackedOnDayMs: Schema.Int,
+  /** The status the task had at the end of this day (see `statusOnDay`). */
+  statusAsOfDay: TaskStatus,
+});
+export type PlanItem = typeof PlanItem.Type;
+
+export const BoardItem = Schema.Struct({ ...PlanItem.fields, entries: Schema.Array(TimeEntry) });
+export type BoardItem = typeof BoardItem.Type;
+
+export interface TaskDetail {
+  readonly task: TaskSummary;
+  readonly days: ReadonlyArray<TaskDay>;
+  readonly entries: ReadonlyArray<TimeEntry>;
+}
+
+/** One day of the statistics: plans, worked time and completions. */
+export const DayStat = Schema.Struct({
+  day: Day,
+  /** Tasks shown on the day's board as planned or carried. */
+  plannedTasks: Schema.Int,
+  /** Sum of the explicit per-day budgets; a task's total estimate is never counted per day. */
+  plannedMinutes: Schema.Int,
+  /** Tasks with time on the day. */
+  workedTasks: Schema.Int,
+  trackedMs: Schema.Int,
+  /** Tasks that were finished on the day, even if reopened later. */
+  completedTasks: Schema.Int,
+});
+export type DayStat = typeof DayStat.Type;
+
+export const RunningTimer = Schema.Struct({
+  taskId: Schema.String,
+  title: Schema.String,
+  runningSinceMs: Schema.Int,
+});
+export type RunningTimer = typeof RunningTimer.Type;
+
+export const ChartEntry = Schema.Struct({
+  ...TimeEntry.fields,
+  title: Schema.String,
+  estimateMinutes: Schema.NullOr(Minutes),
+  /** The day the task was done, if it is done now. */
+  doneDay: Schema.NullOr(Day),
+});
+export type ChartEntry = typeof ChartEntry.Type;
+
+export interface DayRange {
+  readonly from?: string | undefined;
+  readonly to?: string | undefined;
+}
+
+const SummaryRow = Schema.Struct({
+  ...TaskSummary.fields,
+  labels: Schema.fromJsonString(Schema.Array(Label)),
+});
+const PlanRow = Schema.Struct({
+  ...SummaryRow.fields,
+  day: Day,
+  kind: DayKind,
+  dayPosition: Schema.Finite,
+  plannedMinutes: Schema.NullOr(Minutes),
+  trackedOnDayMs: Schema.Int,
+  statusAsOfDay: TaskStatus,
+});
+const BoardRow = Schema.Struct({ ...PlanRow.fields, entries: Schema.fromJsonString(Schema.Array(TimeEntry)) });
+const Range = Schema.Struct({ from: Day, to: Day });
+
+const byNameKey = (a: Label, b: Label) => a.nameKey.localeCompare(b.nameKey);
+const byStart = (a: TimeEntry, b: TimeEntry) =>
+  (a.startedAtMs ?? -1) - (b.startedAtMs ?? -1) || a.id.localeCompare(b.id);
+
+const toSummary = (row: typeof SummaryRow.Type): TaskSummary => ({
+  id: row.id,
+  title: row.title,
+  description: row.description,
+  estimateMinutes: row.estimateMinutes,
+  position: row.position,
+  status: row.status,
+  runningSinceMs: row.runningSinceMs,
+  doneDay: row.doneDay,
+  createdAtMs: row.createdAtMs,
+  trackedTotalMs: row.trackedTotalMs,
+  labels: [...row.labels].sort(byNameKey),
+});
+
+const toPlanItem = (row: typeof PlanRow.Type): PlanItem => ({
+  task: toSummary(row),
+  day: row.day,
+  kind: row.kind,
+  position: row.dayPosition,
+  plannedMinutes: row.plannedMinutes,
+  trackedOnDayMs: row.trackedOnDayMs,
+  statusAsOfDay: row.statusAsOfDay,
+});
+
+export class Reads extends Context.Service<
+  Reads,
+  {
+    /** The tasks on `day`'s board in board order, with that day's entries. */
+    board(day: string): Effect.Effect<ReadonlyArray<BoardItem>>;
+    /** The boards of every day in `[from, to]`, by day and board order. */
+    planning(from: string, to: string): Effect.Effect<ReadonlyArray<PlanItem>>;
+    /** Unfinished tasks with no visible row today or later, in backlog order. */
+    backlog(today: string): Effect.Effect<ReadonlyArray<TaskSummary>>;
+    task(id: string): Effect.Effect<Option.Option<TaskDetail>>;
+    /** Statistics per day that has plans, time or completions, with the running timer. */
+    stats(range?: DayRange): Effect.Effect<{ days: ReadonlyArray<DayStat>; running: RunningTimer | null }>;
+    /** A day's entries with their task, with the running timer, for its chart. */
+    dayChart(day: string): Effect.Effect<{ entries: ReadonlyArray<ChartEntry>; running: RunningTimer | null }>;
+    /** The entries of the latest `limit` days with time before `day`. */
+    recentEntries(day: string, limit?: number): Effect.Effect<ReadonlyArray<ChartEntry>>;
+    labels: Effect.Effect<ReadonlyArray<Label>>;
+    /** The running timer, if any. */
+    running: Effect.Effect<RunningTimer | null>;
+  }
+>()("linday/data/Reads") {
+  static readonly layer = Layer.effect(
+    Reads,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+
+      const summaryColumns = sql`
+        t.id, t.title, t.description, t.estimate_minutes, t.position, t.status, t.running_since_ms, t.done_day,
+        t.created_at_ms,
+        COALESCE((SELECT SUM(e.duration_ms) FROM time_entries e WHERE e.task_id = t.id), 0) AS tracked_total_ms,
+        (SELECT json_group_array(json_object('id', l.id, 'name', l.name, 'nameKey', l.name_key, 'color', l.color))
+           FROM task_labels tl JOIN labels l ON l.id = tl.label_id WHERE tl.task_id = t.id) AS labels`;
+
+      const planColumns = sql`${summaryColumns},
+        d.day, d.kind, d.position AS day_position, d.planned_minutes,
+        COALESCE((SELECT SUM(e.duration_ms) FROM time_entries e WHERE e.task_id = t.id AND e.day = d.day), 0)
+          AS tracked_on_day_ms,
+        COALESCE((SELECT tt.to_status FROM task_transitions tt
+                  WHERE tt.task_id = t.id AND tt.day <= d.day ORDER BY tt.seq DESC LIMIT 1), 'ready')
+          AS status_as_of_day`;
+
+      const boardRows = findAll({
+        Request: Day,
+        Result: BoardRow,
+        execute: (day) => sql`
+          SELECT ${planColumns},
+            (SELECT json_group_array(json_object(
+                'id', e.id, 'taskId', e.task_id, 'day', e.day, 'startedAtMs', e.started_at_ms,
+                'endedAtMs', e.ended_at_ms, 'durationMs', e.duration_ms, 'source', e.source))
+               FROM time_entries e WHERE e.task_id = t.id AND e.day = d.day) AS entries
+          FROM task_days d JOIN tasks t ON t.id = d.task_id
+          WHERE d.day = ${day} AND d.kind != 'unplanned'
+          ORDER BY d.position, d.task_id`,
+      });
+      const planRows = findAll({
+        Request: Range,
+        Result: PlanRow,
+        execute: ({ from, to }) => sql`
+          SELECT ${planColumns}
+          FROM task_days d JOIN tasks t ON t.id = d.task_id
+          WHERE d.day BETWEEN ${from} AND ${to} AND d.kind != 'unplanned'
+          ORDER BY d.day, d.position, d.task_id`,
+      });
+      const backlogRows = findAll({
+        Request: Day,
+        Result: SummaryRow,
+        execute: (today) => sql`
+          SELECT ${summaryColumns} FROM tasks t
+          WHERE t.status != 'done'
+            AND NOT EXISTS (SELECT 1 FROM task_days d
+                            WHERE d.task_id = t.id AND d.day >= ${today} AND d.kind != 'unplanned')
+          ORDER BY t.position, t.id`,
+      });
+      const taskRow = findOne({
+        Request: Schema.String,
+        Result: SummaryRow,
+        execute: (id) => sql`SELECT ${summaryColumns} FROM tasks t WHERE t.id = ${id}`,
+      });
+      const daysOfTask = findAll({
+        Request: Schema.String,
+        Result: TaskDay,
+        execute: (id) => sql`SELECT * FROM task_days WHERE task_id = ${id} ORDER BY day`,
+      });
+      const entriesOfTask = findAll({
+        Request: Schema.String,
+        Result: TimeEntry,
+        execute: (id) => sql`SELECT * FROM time_entries WHERE task_id = ${id} ORDER BY day, started_at_ms, id`,
+      });
+      const dayStats = findAll({
+        Request: Range,
+        Result: DayStat,
+        execute: ({ from, to }) => sql`
+          WITH
+            plans AS (
+              SELECT day, SUM(kind IN ('planned', 'carried')) AS planned_tasks,
+                     COALESCE(SUM(planned_minutes), 0) AS planned_minutes
+              FROM task_days WHERE day BETWEEN ${from} AND ${to} GROUP BY day),
+            work AS (
+              SELECT day, COUNT(DISTINCT task_id) AS worked_tasks, SUM(duration_ms) AS tracked_ms
+              FROM time_entries WHERE day BETWEEN ${from} AND ${to} GROUP BY day),
+            done AS (
+              SELECT day, COUNT(DISTINCT task_id) AS completed_tasks
+              FROM task_transitions WHERE to_status = 'done' AND day BETWEEN ${from} AND ${to} GROUP BY day),
+            days AS (SELECT day FROM plans UNION SELECT day FROM work UNION SELECT day FROM done)
+          SELECT days.day,
+                 COALESCE(plans.planned_tasks, 0) AS planned_tasks,
+                 COALESCE(plans.planned_minutes, 0) AS planned_minutes,
+                 COALESCE(work.worked_tasks, 0) AS worked_tasks,
+                 COALESCE(work.tracked_ms, 0) AS tracked_ms,
+                 COALESCE(done.completed_tasks, 0) AS completed_tasks
+          FROM days
+          LEFT JOIN plans ON plans.day = days.day
+          LEFT JOIN work ON work.day = days.day
+          LEFT JOIN done ON done.day = days.day
+          ORDER BY days.day`,
+      });
+      const runningTimer = findOne({
+        Request: Schema.Void,
+        Result: RunningTimer,
+        execute: () => sql`
+          SELECT id AS task_id, title, running_since_ms FROM tasks WHERE running_since_ms IS NOT NULL`,
+      });
+      const chartEntries = findAll({
+        Request: Day,
+        Result: ChartEntry,
+        execute: (day) => sql`
+          SELECT e.*, t.title, t.estimate_minutes, t.done_day FROM time_entries e JOIN tasks t ON t.id = e.task_id
+          WHERE e.day = ${day} ORDER BY e.started_at_ms, e.id`,
+      });
+      const recentChartEntries = findAll({
+        Request: Schema.Struct({ day: Day, limit: Schema.Int }),
+        Result: ChartEntry,
+        execute: ({ day, limit }) => sql`
+          SELECT e.*, t.title, t.estimate_minutes, t.done_day FROM time_entries e JOIN tasks t ON t.id = e.task_id
+          WHERE e.day IN (SELECT DISTINCT day FROM time_entries WHERE day < ${day} ORDER BY day DESC LIMIT ${limit})
+          ORDER BY e.day, e.started_at_ms, e.id`,
+      });
+      const allLabels = findAll({
+        Request: Schema.Void,
+        Result: Label,
+        execute: () => sql`SELECT * FROM labels`,
+      });
+
+      /** Several statements that must see one snapshot. */
+      const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        sql.withTransaction(effect).pipe(Effect.catchTag("SqlError", Effect.die));
+
+      return Reads.of({
+        board: Effect.fn("Reads.board")(function* (day: string) {
+          return (yield* boardRows(day)).map(
+            (row): BoardItem => ({ ...toPlanItem(row), entries: [...row.entries].sort(byStart) }),
+          );
+        }),
+        planning: Effect.fn("Reads.planning")(function* (from: string, to: string) {
+          return (yield* planRows({ from, to })).map(toPlanItem);
+        }),
+        backlog: Effect.fn("Reads.backlog")(function* (today: string) {
+          return (yield* backlogRows(today)).map(toSummary);
+        }),
+        task: Effect.fn("Reads.task")(
+          function* (id: string) {
+            const row = yield* taskRow(id);
+            if (Option.isNone(row)) return Option.none<TaskDetail>();
+            return Option.some<TaskDetail>({
+              task: toSummary(row.value),
+              days: yield* daysOfTask(id),
+              entries: yield* entriesOfTask(id),
+            });
+          },
+          snapshot,
+        ),
+        stats: Effect.fn("Reads.stats")(
+          function* (range: DayRange = {}) {
+            const days = yield* dayStats({ from: range.from ?? "0000-01-01", to: range.to ?? "9999-12-31" });
+            return { days, running: Option.getOrNull(yield* runningTimer()) };
+          },
+          snapshot,
+        ),
+        dayChart: Effect.fn("Reads.dayChart")(
+          function* (day: string) {
+            const entries = yield* chartEntries(day);
+            return { entries, running: Option.getOrNull(yield* runningTimer()) };
+          },
+          snapshot,
+        ),
+        recentEntries: Effect.fn("Reads.recentEntries")(function* (day: string, limit = 7) {
+          return yield* recentChartEntries({ day, limit });
+        }),
+        labels: Effect.map(allLabels(), (labels) => [...labels].sort(byNameKey)),
+        running: Effect.map(runningTimer(), Option.getOrNull),
+      });
+    }),
+  );
+}

@@ -9,11 +9,14 @@ import { PatternLines } from "@visx/pattern";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { cycleTimeEntriesAtom, recentCycleTimeEntriesAtom } from "@/atoms/data";
+import { isInterval, startOfDay } from "@linday/shared";
+import { dayChartAtom, recentEntriesAtom } from "@/atoms/data";
 import { useNow } from "@/atoms/clock";
 import { useToday } from "@/atoms/today";
-import { cyclePhase } from "@/data/time";
+import type { ChartEntry, RunningTimer } from "@/data/Reads";
+import { dayPhase } from "@/lib/time";
 import {
+  type PlotEntry,
   computeAverageCurve,
   computeCumulativeCurve,
   computeEarnedValueCurve,
@@ -21,7 +24,7 @@ import {
 import type { Point } from "./cycleChartMath";
 
 interface CycleChartProps {
-  cycleId: string;
+  day: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -44,26 +47,26 @@ const MARGIN = { top: 16, right: 12, bottom: 32, left: 36 };
 function CycleChartInner({
   width,
   height,
-  cycleId,
+  day,
   todayCurve,
   earnedCurve,
   avgCurve,
   minHour,
   maxHour,
   maxMinutes,
-  isTodayCycle,
+  isToday,
   nowHour,
 }: {
   width: number;
   height: number;
-  cycleId: string;
+  day: string;
   todayCurve: Point[];
   earnedCurve: Point[];
   avgCurve: Point[];
   minHour: number;
   maxHour: number;
   maxMinutes: number;
-  isTodayCycle: boolean;
+  isToday: boolean;
   nowHour: number;
 }) {
   if (width < 10) return null;
@@ -98,7 +101,7 @@ function CycleChartInner({
     yTickValues.push(m);
   }
 
-  const patternId = `off-hours-stripes-${cycleId}`;
+  const patternId = `off-hours-stripes-${day}`;
   // Non-core zones: before CORE_START and after CORE_END
   const offLeftX1 = 0;
   const offLeftX2 = xScale(CORE_START);
@@ -232,7 +235,7 @@ function CycleChartInner({
         )}
 
         {/* "Now" marker */}
-        {isTodayCycle && nowHour >= minHour && nowHour <= maxHour && (
+        {isToday && nowHour >= minHour && nowHour <= maxHour && (
           <line
             x1={xScale(nowHour)}
             y1={0}
@@ -290,18 +293,59 @@ function CycleChartInner({
 // Outer component (data fetching + responsive wrapper)
 // ---------------------------------------------------------------------------
 
-export function CycleChart({ cycleId }: CycleChartProps) {
-  const currentResult = useAtomValue(cycleTimeEntriesAtom(cycleId));
-  const recentResult = useAtomValue(recentCycleTimeEntriesAtom(cycleId));
-  const entries = useMemo(() => [...AsyncResult.getOrElse(currentResult, () => [])], [currentResult]);
+/** Interval entries as the chart plots them; duration-only time has no place on a clock axis. */
+const toPlotEntries = (entries: ReadonlyArray<ChartEntry>): PlotEntry[] =>
+  entries.flatMap((entry) =>
+    isInterval(entry)
+      ? [
+          {
+            taskId: entry.taskId,
+            done: entry.doneDay === entry.day,
+            estimateMinutes: entry.estimateMinutes,
+            startedAtMs: entry.startedAtMs,
+            endedAtMs: entry.endedAtMs,
+          },
+        ]
+      : [],
+  );
+
+/** The running segment's part on `day`, as an open entry. */
+const runningEntry = (running: RunningTimer | null, day: string): PlotEntry[] =>
+  running === null
+    ? []
+    : [
+        {
+          taskId: running.taskId,
+          done: false,
+          estimateMinutes: null,
+          startedAtMs: Math.max(running.runningSinceMs, startOfDay(day, localZone)),
+          endedAtMs: null,
+        },
+      ];
+
+export function CycleChart({ day }: CycleChartProps) {
+  const currentResult = useAtomValue(dayChartAtom(day));
+  const recentResult = useAtomValue(recentEntriesAtom(day));
+  const today = useToday();
+  const isToday = dayPhase(day, today) === "today";
+  const entries = useMemo(
+    () =>
+      AsyncResult.match(currentResult, {
+        onInitial: () => [],
+        onFailure: () => [],
+        onSuccess: ({ value }) => [
+          ...toPlotEntries(value.entries),
+          ...(isToday ? runningEntry(value.running, day) : []),
+        ],
+      }),
+    [currentResult, isToday, day],
+  );
   const recentEntries = useMemo(
-    () => [...AsyncResult.getOrElse(recentResult, () => [])],
+    () => toPlotEntries(AsyncResult.getOrElse(recentResult, () => [])),
     [recentResult],
   );
 
-  const today = useToday();
-  const isTodayCycle = cyclePhase(cycleId, today) === "today";
-  const nowMillis = useNow(isTodayCycle);
+  const nowMillis = useNow(isToday);
   const now = useMemo(
     () => DateTime.makeZonedUnsafe(nowMillis, { timeZone: localZone }),
     [nowMillis],
@@ -309,15 +353,15 @@ export function CycleChart({ cycleId }: CycleChartProps) {
   const nowHour = DateTime.getPart(now, "hour") + DateTime.getPart(now, "minute") / 60;
 
   const { todayCurve, earnedCurve, avgCurve, minHour, maxHour, maxMinutes } = useMemo(() => {
-    const todayCurve = computeCumulativeCurve(entries, isTodayCycle, now);
-    const earnedCurve = computeEarnedValueCurve(entries, isTodayCycle, now);
+    const todayCurve = computeCumulativeCurve(entries, isToday, now);
+    const earnedCurve = computeEarnedValueCurve(entries, isToday, now);
     const avgCurve = computeAverageCurve(recentEntries, localZone);
 
     const min = DAY_START;
     let max = DAY_END;
     for (const p of todayCurve) max = Math.max(max, Math.ceil(p.x));
     for (const p of earnedCurve) max = Math.max(max, Math.ceil(p.x));
-    if (isTodayCycle) max = Math.max(max, Math.ceil(nowHour));
+    if (isToday) max = Math.max(max, Math.ceil(nowHour));
 
     // Always show at least 10h to leave room for overtime above the 8h target
     const OVERTIME_HEADROOM = 10 * 60;
@@ -328,7 +372,7 @@ export function CycleChart({ cycleId }: CycleChartProps) {
     maxMin = Math.ceil(maxMin / 60) * 60;
 
     return { todayCurve, earnedCurve, avgCurve, minHour: min, maxHour: max, maxMinutes: maxMin };
-  }, [entries, recentEntries, isTodayCycle, now, nowHour]);
+  }, [entries, recentEntries, isToday, now, nowHour]);
 
   if (AsyncResult.isFailure(currentResult) || AsyncResult.isFailure(recentResult)) {
     return (
@@ -360,14 +404,14 @@ export function CycleChart({ cycleId }: CycleChartProps) {
         <CycleChartInner
           width={width}
           height={208}
-          cycleId={cycleId}
+          day={day}
           todayCurve={todayCurve}
           earnedCurve={earnedCurve}
           avgCurve={avgCurve}
           minHour={minHour}
           maxHour={maxHour}
           maxMinutes={maxMinutes}
-          isTodayCycle={isTodayCycle}
+          isToday={isToday}
           nowHour={nowHour}
         />
       )}

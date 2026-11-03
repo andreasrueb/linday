@@ -1,14 +1,4 @@
-import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures";
-
-/** Drag with small mouse steps, which @hello-pangea/dnd needs to start a drag. */
-async function dragTo(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move(from.x, from.y + 10, { steps: 5 });
-  await page.mouse.move(to.x, to.y, { steps: 20 });
-  await page.mouse.up();
-}
+import { dragTo, expect, test } from "./fixtures";
 
 test("a task planned for today moves on to the new day when the app stays open past midnight", async ({
   page,
@@ -56,7 +46,7 @@ test("a task planned for today moves on to the new day when the app stays open p
   await expect(main.getByRole("button", { name: "Today", exact: true })).toBeVisible();
   await expect(main.getByText(title)).toBeVisible();
 
-  // The carried-over copy was saved, not only rendered.
+  // Being carried over was saved, not only rendered.
   await page.reload();
   await expect(main.getByRole("button", { name: "Today", exact: true })).toBeVisible();
   await expect(main.getByText(title)).toBeVisible();

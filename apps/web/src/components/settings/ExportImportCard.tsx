@@ -8,6 +8,8 @@ import {
 } from "lucide-react";
 import { useAtomSet } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { exportJsonFn, importSnapshotFn, parseSnapshotFn } from "@/atoms/data";
@@ -29,6 +31,15 @@ type ImportState =
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
+
+/** The problems listed by a `SnapshotInvalid` error, or `undefined` for any other error. */
+const snapshotIssues = (err: unknown): ReadonlyArray<string> | undefined =>
+  Option.getOrUndefined(
+    Option.map(
+      Schema.decodeUnknownOption(Schema.TaggedStruct("SnapshotInvalid", { issues: Schema.Array(Schema.String) }))(err),
+      (error) => error.issues,
+    ),
+  );
 
 /** Offer `json` to the browser as a file download. */
 function downloadJson(json: string, fileName: string): void {
@@ -56,11 +67,11 @@ export function ExportImportCard() {
   const handleExport = useCallback(async () => {
     setExportError(null);
     try {
-      const { json, exportedAt } = await exportJson();
+      const { json, exportedAtMs } = await exportJson();
       downloadJson(json, `linday-backup-${today}.json`);
       setExportedAt(
         DateTime.format(
-          DateTime.makeZonedUnsafe(exportedAt, { timeZone: DateTime.zoneMakeLocal() }),
+          DateTime.makeZonedUnsafe(exportedAtMs, { timeZone: DateTime.zoneMakeLocal() }),
           { timeStyle: "medium" },
         ),
       );
@@ -80,11 +91,9 @@ export function ExportImportCard() {
         setImportState({ step: "file_selected", fileName: file.name, snapshot });
       } catch (err) {
         // parseSnapshot fails with SnapshotInvalid, listing every problem.
-        if (typeof err === "object" && err !== null && "_tag" in err && err._tag === "SnapshotInvalid") {
-          setImportState({
-            step: "validation_errors",
-            errors: (err as unknown as { issues: ReadonlyArray<string> }).issues,
-          });
+        const issues = snapshotIssues(err);
+        if (issues) {
+          setImportState({ step: "validation_errors", errors: issues });
         } else {
           setImportState({ step: "error", message: errorMessage(err, "Failed to read file") });
         }
@@ -106,10 +115,11 @@ export function ExportImportCard() {
         snapshot: importState.snapshot,
       });
     } catch (err) {
-      setImportState({
-        step: "error",
-        message: errorMessage(err, "Preview failed"),
-      });
+      // The backup breaks a rule (e.g. overlapping time): list every problem.
+      const issues = snapshotIssues(err);
+      setImportState(
+        issues ? { step: "validation_errors", errors: issues } : { step: "error", message: errorMessage(err, "Preview failed") },
+      );
     }
   }, [importState, importSnapshot]);
 
