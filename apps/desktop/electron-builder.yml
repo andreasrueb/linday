@@ -1,0 +1,16 @@
+# Local, unsigned builds for Apple Silicon. Signing, notarization and
+# auto-update come with the first release.
+appId: dev.linday.app
+productName: Linday
+directories:
+  output: release
+files:
+  - dist/**
+  - resources/**
+  - package.json
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: [arm64]
+  identity: null

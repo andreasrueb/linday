@@ -4,10 +4,13 @@
   "version": "0.2.0",
   "scripts": {
     "dev": "bun run --cwd apps/web dev",
+    "dev:desktop": "bun run --cwd apps/desktop dev",
     "build": "bun run --cwd apps/web build",
-    "test": "bun run --cwd packages/shared test && bun run --cwd apps/web test",
+    "package:desktop": "bun run --cwd apps/desktop package",
+    "test": "bun run --cwd packages/shared test && bun run --cwd apps/web test && bun run --cwd apps/desktop test",
     "test:e2e": "bun run --cwd apps/web test:e2e",
-    "check": "bun run --cwd apps/web check && bun run --cwd packages/shared check"
+    "test:e2e:desktop": "bun run --cwd apps/desktop test:e2e",
+    "check": "bun run --cwd apps/web check && bun run --cwd packages/shared check && bun run --cwd apps/desktop check"
   },
   "workspaces": [
     "apps/*",

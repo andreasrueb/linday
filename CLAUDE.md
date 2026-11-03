@@ -15,12 +15,16 @@ Use Bun as the package manager (not npm/pnpm/yarn):
 
 ## Development
 
-This is a **web-first monorepo**. The primary app is `apps/web`.
+This monorepo holds the web app `apps/web` and the macOS desktop app `apps/desktop`, an Electron
+shell around the same web build.
 
 - `bun run dev` — start the web app (`apps/web`) in Vite
+- `bun run dev:desktop` — start Vite on a free port and open Electron against it
 - `bun run build` — build the web app
-- `bun run test` — run web tests
+- `bun run package:desktop` — build an unsigned arm64 `.dmg` into `apps/desktop/release`
+- `bun run test` — run unit tests
 - `bun run test:e2e` — run the Playwright browser tests
+- `bun run test:e2e:desktop` — run the Playwright Electron tests
 - `bun run check` — run TypeScript checks
 
 ## Dev Environment
@@ -88,6 +92,25 @@ package: `apps/web/node_modules/effect/AGENTS.md`, `ai-docs/` and `src/` there.
   only with a reason, as in
   `// @effect-diagnostics preferSchemaOverJson:off - why`.
 
+## Desktop
+
+`apps/desktop` is the macOS app: the window shows the web build, and a menu bar item shows the
+running timer. The web app stays the whole app; the desktop shell adds only native features.
+
+- The packaged app serves the web build from `app://linday` (`protocol.handle` on a standard,
+  secure scheme), a fixed origin, so the OPFS database persists across releases. Never change the
+  scheme or host: users would lose their data. Development loads the Vite server instead
+  (`LINDAY_DEV_URL`), with its own data directory ("Linday Dev").
+- The renderer is sandboxed. The preload (`preload.ts`) exposes `window.lindayDesktop`, typed in
+  `apps/web/src/lib/desktop.ts`; the web app checks for it and runs without it in a browser.
+  `DesktopSync` reports the running timer and pauses it on request; the main process validates
+  every IPC payload with `Schema`.
+- Closing the window hides it: the renderer holds the database and keeps the menu bar current.
+  The app quits from the menu bar or with ⌘Q. A single instance lock keeps a second launch from
+  opening the database twice.
+- The main process and preload are bundled with `bun build` (no runtime `node_modules`), so
+  electron-builder packs only `dist/` and `resources/`.
+
 ## Storage
 
 **SQLite in the browser** via `effect/sql` and `@effect/sql-sqlite-wasm`: wa-sqlite in a dedicated
@@ -118,8 +141,9 @@ Use the cheapest suite that can catch the bug:
 
 | Suite   | Command            | Runs                                                            |
 | ------- | ------------------ | --------------------------------------------------------------- |
-| Unit    | `bun run test`     | `packages/shared/src/**/*.test.ts` (rules in `decide`) and `apps/web/src/**/*.test.ts` with `bun:test`: pure logic, and data services through `runTest` from `src/data/testing.ts` |
+| Unit    | `bun run test`     | `packages/shared/src/**/*.test.ts` (rules in `decide`), `apps/web/src/**/*.test.ts` and `apps/desktop/src/**/*.test.ts` with `bun:test`: pure logic, and data services through `runTest` from `src/data/testing.ts` |
 | Browser | `bun run test:e2e` | `apps/web/e2e/*.spec.ts` with Playwright against the production build |
+| Desktop | `bun run test:e2e:desktop` | `apps/desktop/e2e/*.spec.ts` with Playwright's Electron support against the built app; only for what the browser suite cannot reach (menu bar, window lifecycle, `app://` storage) |
 
 Browser tests:
 
@@ -132,3 +156,6 @@ Browser tests:
 - Wait for the state you need (Playwright's auto-waiting `expect`), never for time.
 - Install the browser once with `bunx playwright install chromium` in `apps/web`. Set
   `E2E_BASE_URL` to run against an already running app instead of a fresh build.
+- Electron tests import from `apps/desktop/e2e/fixtures` and start the app with `launchDesktop()`
+  (again for a restart; the data directory stays). Set `E2E_PACKAGED_APP` to the executable in
+  `release/mac-arm64/Linday.app` to test a packaged build.

@@ -21,6 +21,7 @@ node_modules
 dist
 dist-ssr
 apps/*/dist
+apps/desktop/release
 coverage
 
 # Logs

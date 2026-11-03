@@ -1,0 +1,165 @@
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, net, protocol, shell, Tray } from "electron";
+import { existsSync, statSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import { Channels } from "./channels";
+import { RunningReport, trayTitle, type RunningTimer } from "./running";
+
+/**
+ * The packaged app serves the web build from app://linday. A standard, secure
+ * scheme gives it a fixed origin, and with it a persistent OPFS database, in
+ * every release. In development (LINDAY_DEV_URL) the window loads the Vite
+ * server instead, whose origin keeps its own data.
+ */
+const SCHEME = "app";
+const APP_ORIGIN = `${SCHEME}://linday`;
+const DEV_URL = process.env.LINDAY_DEV_URL;
+const START_URL = DEV_URL ?? `${APP_ORIGIN}/today`;
+const RENDERER_DIR = path.join(import.meta.dirname, "renderer");
+const RESOURCES_DIR = path.join(import.meta.dirname, "..", "resources");
+
+// Before `ready`: the data directory decides the single instance lock too.
+if (process.env.LINDAY_USER_DATA) app.setPath("userData", process.env.LINDAY_USER_DATA);
+else if (DEV_URL) app.setPath("userData", path.join(app.getPath("appData"), "Linday Dev"));
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+]);
+
+/** A file of the web build; client routes (no file extension) get index.html. */
+const serveRenderer = (request: Request): Promise<Response> | Response => {
+  const pathname = decodeURIComponent(new URL(request.url).pathname);
+  const file = path.join(RENDERER_DIR, pathname);
+  if (!file.startsWith(RENDERER_DIR + path.sep)) return new Response(null, { status: 404 });
+  if (existsSync(file) && statSync(file).isFile()) return net.fetch(pathToFileURL(file).toString());
+  if (path.extname(pathname) === "") return net.fetch(pathToFileURL(path.join(RENDERER_DIR, "index.html")).toString());
+  return new Response(null, { status: 404 });
+};
+
+let window: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let running: RunningTimer | null = null;
+let quitting = false;
+
+const showWindow = () => {
+  if (window === null) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+};
+
+const createWindow = () => {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
+    title: "Linday",
+    webPreferences: {
+      preload: path.join(import.meta.dirname, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+    },
+  });
+  win.once("ready-to-show", () => win.show());
+
+  // Closing hides the window: the renderer holds the database and keeps the
+  // menu bar timer up to date, so it runs until the app quits.
+  win.on("close", (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    win.hide();
+  });
+
+  const origin = new URL(START_URL).origin;
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (new URL(url).origin !== origin) event.preventDefault();
+  });
+
+  void win.loadURL(START_URL);
+  return win;
+};
+
+const renderTray = Effect.map(Clock.currentTimeMillis, (nowMs) =>
+  tray?.setTitle(trayTitle(running, nowMs), { fontType: "monospacedDigit" }),
+);
+
+let trayMenu: Menu | null = null;
+
+const buildTrayMenu = () => {
+  const timer = running;
+  trayMenu = Menu.buildFromTemplate([
+    ...(timer === null
+      ? [{ label: "No timer running", enabled: false }]
+      : [
+          { label: timer.title, enabled: false },
+          {
+            id: "pause",
+            label: "Pause Timer",
+            click: () => window?.webContents.send(Channels.pause, timer.taskId),
+          },
+        ]),
+    { type: "separator" },
+    { id: "open", label: "Open Linday", click: showWindow },
+    { type: "separator" },
+    { label: "Quit Linday", role: "quit" },
+  ]);
+  tray?.setContextMenu(trayMenu);
+};
+
+const decodeReport = Schema.decodeUnknownOption(RunningReport);
+
+const createTray = () => {
+  const icon = nativeImage.createFromPath(path.join(RESOURCES_DIR, "trayTemplate.png"));
+  icon.setTemplateImage(true);
+  tray = new Tray(icon);
+  tray.setToolTip("Linday");
+  buildTrayMenu();
+
+  ipcMain.on(Channels.running, (event, payload: unknown) => {
+    if (event.sender !== window?.webContents) return;
+    const report = decodeReport(payload);
+    if (Option.isNone(report)) return;
+    running = report.value;
+    buildTrayMenu();
+    Effect.runSync(renderTray);
+  });
+
+  // The window reports changes only; the elapsed time ticks here, so it stays
+  // current while the window is hidden and its timers are throttled.
+  Effect.runFork(Effect.repeat(renderTray, Schedule.spaced("1 second")));
+
+  // Lets the Electron tests read the menu bar and click its menu.
+  if (process.env.LINDAY_E2E === "1") {
+    Object.assign(globalThis, {
+      lindayTray: { title: () => tray?.getTitle(), click: (id: string) => trayMenu?.getMenuItemById(id)?.click() },
+    });
+  }
+};
+
+if (!app.requestSingleInstanceLock()) {
+  // OPFS allows one open database: a second launch shows the running app.
+  app.quit();
+} else {
+  app.on("second-instance", showWindow);
+  app.on("before-quit", () => {
+    quitting = true;
+  });
+  app.on("activate", showWindow);
+
+  void app.whenReady().then(() => {
+    if (DEV_URL === undefined) protocol.handle(SCHEME, serveRenderer);
+    window = createWindow();
+    createTray();
+  });
+}
