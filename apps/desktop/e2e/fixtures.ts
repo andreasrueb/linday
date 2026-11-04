@@ -1,5 +1,12 @@
 import path from "node:path";
-import { _electron, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
+import {
+  _electron,
+  type BrowserContext,
+  type ElectronApplication,
+  expect,
+  type Page,
+  test as base,
+} from "@playwright/test";
 
 const MAIN = path.resolve(import.meta.dirname, "../dist/main.js");
 /** Set E2E_PACKAGED_APP to an app's executable to test a packaged build instead. */
@@ -9,6 +16,8 @@ const PACKAGED_APP = process.env.E2E_PACKAGED_APP;
 export interface Desktop {
   readonly app: ElectronApplication;
   readonly window: Page;
+  /** The data directory, the same for every launch in a test. */
+  readonly userData: string;
   /** The text next to the menu bar icon. */
   trayTitle(): Promise<string>;
   /** Clicks a menu bar menu item by id ("pause", "open"). */
@@ -29,23 +38,32 @@ interface TestGlobals {
   readonly lindayTray: { title(): string; click(id: string): void };
 }
 
+export interface LaunchOptions {
+  /** Runs before the window loads, e.g. to route its requests. */
+  readonly beforeWindow?: (context: BrowserContext) => Promise<void>;
+}
+
 /**
  * Electron tests launch the app with `launchDesktop`, any number of times,
  * on one data directory per test. A test fails if a window throws or logs a
  * console error; the app is closed at the end.
  */
-export const test = base.extend<{ launchDesktop: () => Promise<Desktop> }>({
+export const test = base.extend<{ launchDesktop: (options?: LaunchOptions) => Promise<Desktop> }>({
   launchDesktop: async ({}, use, testInfo) => {
     const userData = testInfo.outputPath("user-data");
     const errors: string[] = [];
     const running: ElectronApplication[] = [];
 
-    await use(async () => {
+    await use(async (options = {}) => {
+      // The mock keychain keeps the tests out of the login Keychain and its
+      // prompts; `safeStorage` still encrypts, with a fixed test key.
+      const args = ["--use-mock-keychain"];
       const app = await _electron.launch({
-        ...(PACKAGED_APP ? { executablePath: PACKAGED_APP } : { args: [MAIN] }),
+        ...(PACKAGED_APP ? { executablePath: PACKAGED_APP, args } : { args: [MAIN, ...args] }),
         env: { ...electronEnv(), LINDAY_USER_DATA: userData, LINDAY_E2E: "1" },
       });
       running.push(app);
+      await options.beforeWindow?.(app.context());
       const window = await app.firstWindow();
       window.on("pageerror", (error) => errors.push(error.stack ?? error.message));
       window.on("console", (message) => {
@@ -54,6 +72,7 @@ export const test = base.extend<{ launchDesktop: () => Promise<Desktop> }>({
       return {
         app,
         window,
+        userData,
         trayTitle: () => app.evaluate(() => (globalThis as unknown as TestGlobals).lindayTray.title()),
         clickTray: (id) => app.evaluate((_, itemId) => (globalThis as unknown as TestGlobals).lindayTray.click(itemId), id),
       };

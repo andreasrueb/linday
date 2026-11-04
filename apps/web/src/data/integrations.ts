@@ -1,41 +1,22 @@
-import type { DomainEvent, Origin, OwnedField, Ownership, OwnershipMode } from "@linday/shared";
+import type { DomainEvent, Origin, OwnedField, Owner, Ownership, OwnershipMode } from "@linday/shared";
 import { nothingOwned } from "@linday/shared";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { findAll } from "./rows";
 
 /*
- * Where integrations (Linear for tickets, Everhour for time, ...) will plug
- * in. Nothing is built on them yet: the defaults own nothing and ignore every
- * change. Both hooks run inside the command's transaction, so whatever they
- * write commits or rolls back with it; they must not do network I/O.
+ * Where integrations (Linear for tickets, Everhour for time, ...) plug in.
+ * Both hooks run inside the command's transaction, so whatever they write
+ * commits or rolls back with it; they must not do network I/O.
  */
 
 /** The ids a command touches, for looking up who owns what. */
 export interface OwnershipScope {
   readonly taskIds: ReadonlyArray<string>;
   readonly entryIds: ReadonlyArray<string>;
-}
-
-export class IntegrationHooks extends Context.Service<
-  IntegrationHooks,
-  {
-    /** The owned targets among `scope`. */
-    ownership(scope: OwnershipScope): Effect.Effect<Ownership>;
-    /** Called with a command's events after its writes; a failure rolls the command back. */
-    onChange(events: ReadonlyArray<DomainEvent>, origin: Origin): Effect.Effect<void>;
-  }
->()("linday/data/IntegrationHooks") {
-  /** No integration: nothing is owned, changes are not recorded anywhere. */
-  static readonly none = Layer.succeed(
-    IntegrationHooks,
-    IntegrationHooks.of({
-      ownership: Effect.fn("IntegrationHooks.ownership")(function* (_scope: OwnershipScope) {
-        return nothingOwned;
-      }),
-      onChange: Effect.fn("IntegrationHooks.onChange")(function* (_events: ReadonlyArray<DomainEvent>, _origin: Origin) {}),
-    }),
-  );
 }
 
 /** What an integration declares about itself. */
@@ -56,4 +37,65 @@ export class Integrations extends Context.Service<Integrations, ReadonlyArray<In
   "linday/data/Integrations",
 ) {
   static readonly none = Layer.succeed(Integrations, []);
+  static readonly layer = (descriptors: ReadonlyArray<IntegrationDescriptor>) => Layer.succeed(Integrations, descriptors);
+}
+
+const LinkedRow = Schema.Struct({ integrationId: Schema.String, taskId: Schema.String });
+
+export class IntegrationHooks extends Context.Service<
+  IntegrationHooks,
+  {
+    /** The owned targets among `scope`. */
+    ownership(scope: OwnershipScope): Effect.Effect<Ownership>;
+    /** Called with a command's events after its writes; a failure rolls the command back. */
+    onChange(events: ReadonlyArray<DomainEvent>, origin: Origin): Effect.Effect<void>;
+  }
+>()("linday/data/IntegrationHooks") {
+  /** No integration: nothing is owned, changes are not recorded anywhere. */
+  static readonly none = Layer.succeed(
+    IntegrationHooks,
+    IntegrationHooks.of({
+      ownership: Effect.fn("IntegrationHooks.ownership")(function* (_scope: OwnershipScope) {
+        return nothingOwned;
+      }),
+      onChange: Effect.fn("IntegrationHooks.onChange")(function* (_events: ReadonlyArray<DomainEvent>, _origin: Origin) {}),
+    }),
+  );
+
+  /**
+   * Ownership from `integration_task_links`: a linked task's fields belong to
+   * the integration that linked it, as its descriptor declares. Detached links
+   * own nothing. Changes are not recorded (no integration pushes yet).
+   */
+  static readonly fromLinks = Layer.effect(
+    IntegrationHooks,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const descriptors = new Map((yield* Integrations).map((descriptor) => [descriptor.id, descriptor]));
+      const linkedTasks = findAll({
+        Request: Schema.Array(Schema.String),
+        Result: LinkedRow,
+        execute: (taskIds) => sql`
+          SELECT integration_id, task_id FROM integration_task_links
+          WHERE state = 'linked' AND task_id IN ${sql.in(taskIds)}`,
+      });
+
+      return IntegrationHooks.of({
+        ownership: Effect.fn("IntegrationHooks.ownership")(function* (scope: OwnershipScope) {
+          if (scope.taskIds.length === 0) return nothingOwned;
+          const taskFields = new Map<string, Partial<Record<OwnedField, Owner>>>();
+          for (const { integrationId, taskId } of yield* linkedTasks(scope.taskIds)) {
+            const fields = descriptors.get(integrationId)?.ownedTaskFields ?? {};
+            const owned: Partial<Record<OwnedField, Owner>> = { ...taskFields.get(taskId) };
+            for (const [field, mode] of Object.entries(fields) as Array<[OwnedField, OwnershipMode]>) {
+              owned[field] = { integrationId, mode };
+            }
+            taskFields.set(taskId, owned);
+          }
+          return { taskFields, entries: new Map() };
+        }),
+        onChange: Effect.fn("IntegrationHooks.onChange")(function* (_events: ReadonlyArray<DomainEvent>, _origin: Origin) {}),
+      });
+    }),
+  );
 }

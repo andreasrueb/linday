@@ -1,0 +1,366 @@
+import { expect, test } from "bun:test";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as SqlClient from "effect/sql/SqlClient";
+import { Admin } from "@/data/Admin";
+import { Commands } from "@/data/Commands";
+import { IntegrationHooks } from "@/data/integrations";
+import { type SealedSecret, SecretUnavailable, SecretVault } from "@/data/secrets";
+import { installedIntegrations } from "@/data/services";
+import { setLocalTime, type TestServices, testLayer } from "@/data/testing";
+import { LinearApi, LinearError, type LinearIssue, type LinearKey, type LinearStartedState } from "./LinearApi";
+import { LinearSync } from "./LinearSync";
+
+const KEY = "lin_api_test_key";
+const ME = "user-me";
+
+const S = {
+  ready: { id: "eng-ready", name: "Ready", type: "unstarted" },
+  dev: { id: "eng-dev", name: "In Progress", type: "started" },
+  testing: { id: "eng-testing", name: "Testing", type: "started" },
+} as const;
+
+const STARTED_STATES: LinearStartedState[] = [
+  { id: S.dev.id, teamId: "eng", position: 1 },
+  { id: S.testing.id, teamId: "eng", position: 3 },
+  { id: "web-dev", teamId: "web", position: 1 },
+  { id: "web-testing", teamId: "web", position: 3 },
+];
+
+const issue = (n: number, overrides: Partial<LinearIssue> = {}): LinearIssue => ({
+  id: `issue-${n}`,
+  identifier: `ENG-${n}`,
+  url: `https://linear.app/acme/issue/ENG-${n}`,
+  title: `Issue ${n}`,
+  description: null,
+  state: S.dev,
+  teamId: "eng",
+  assigneeId: ME,
+  archived: false,
+  estimate: null,
+  labels: [],
+  ...overrides,
+});
+
+/** A Linear workspace the tests change between syncs. */
+interface Workspace {
+  issues: LinearIssue[];
+  /** API calls that fail as if Linear were down. */
+  unavailable: ReadonlyArray<keyof LinearApi["Service"]>;
+}
+
+const workspace = (issues: LinearIssue[]): Workspace => ({ issues, unavailable: [] });
+
+const move = (ws: Workspace, n: number, overrides: Partial<LinearIssue>) =>
+  Effect.sync(() => {
+    ws.issues = ws.issues.map((i) => (i.id === `issue-${n}` ? { ...i, ...overrides } : i));
+  });
+
+/** Answers like Linear does, filtering candidates the way the real query asks for. */
+const fakeLinear = (ws: Workspace) => {
+  const check = (call: keyof LinearApi["Service"], key: LinearKey) =>
+    ws.unavailable.includes(call)
+      ? Effect.fail(new LinearError({ reason: "unavailable", message: "Linear is not available (503)." }))
+      : Redacted.value(key) === KEY
+        ? Effect.void
+        : Effect.fail(new LinearError({ reason: "unauthorized", message: "Linear did not accept the API key." }));
+  return Layer.succeed(
+    LinearApi,
+    LinearApi.of({
+      viewer: Effect.fn("fake.viewer")(function* (key: LinearKey) {
+        yield* check("viewer", key);
+        return { id: ME, name: "Test User", organizationName: "acme" };
+      }),
+      teams: Effect.fn("fake.teams")(function* (key: LinearKey) {
+        yield* check("teams", key);
+        return [{ id: "eng", key: "ENG", name: "Engineering" }];
+      }),
+      candidates: Effect.fn("fake.candidates")(function* (key: LinearKey, unassignedTeamIds: ReadonlyArray<string>) {
+        yield* check("candidates", key);
+        return ws.issues.filter(
+          (i) =>
+            !i.archived &&
+            (i.state.type === "unstarted" || i.state.type === "started") &&
+            (i.assigneeId === ME || (i.assigneeId === null && unassignedTeamIds.includes(i.teamId))),
+        );
+      }),
+      issues: Effect.fn("fake.issues")(function* (key: LinearKey, ids: ReadonlyArray<string>) {
+        yield* check("issues", key);
+        return ws.issues.filter((i) => ids.includes(i.id));
+      }),
+      startedStates: Effect.fn("fake.startedStates")(function* (key: LinearKey, teamIds: ReadonlyArray<string>) {
+        yield* check("startedStates", key);
+        return STARTED_STATES.filter((state) => teamIds.includes(state.teamId));
+      }),
+    }),
+  );
+};
+
+const run = <A, E>(
+  ws: Workspace,
+  effect: Effect.Effect<A, E, LinearSync | TestServices>,
+  vault: Layer.Layer<SecretVault> = SecretVault.plain,
+): Promise<A> =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        LinearSync.layer.pipe(
+          Layer.provideMerge(testLayer({ hooks: IntegrationHooks.fromLinks.pipe(Layer.provide(installedIntegrations)) })),
+          Layer.provide(Layer.mergeAll(fakeLinear(ws), vault)),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
+
+const at = setLocalTime;
+
+const ms = (local: string) =>
+  DateTime.toEpochMillis(DateTime.makeZonedUnsafe(local, { timeZone: "Europe/Zurich", adjustForTimeZone: true }));
+
+const connected = Effect.gen(function* () {
+  const linear = yield* LinearSync;
+  yield* linear.connect(KEY);
+  return linear;
+});
+
+/** Tasks, day rows and links as the user would see them. */
+const state = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return {
+    tasks: yield* sql`SELECT id, title, status, running_since_ms IS NOT NULL AS running FROM tasks ORDER BY id`,
+    days: yield* sql`SELECT task_id, day FROM task_days ORDER BY task_id, day`,
+    links: yield* sql`SELECT task_id, state FROM integration_task_links ORDER BY task_id`,
+  };
+});
+
+test("a sync imports my issues into the backlog, locks their text, and a second sync changes nothing", async () => {
+  const ws = workspace([
+    issue(1, { state: S.ready }),
+    issue(2, { teamId: "web", assigneeId: null, state: { id: "web-dev", name: "In Progress", type: "started" } }),
+    issue(3, { teamId: "geo", assigneeId: null }),
+    issue(4, { assigneeId: "user-other" }),
+    issue(5, { state: S.testing }),
+  ]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      yield* linear.setUnassignedTeams(["web"]);
+      yield* linear.sync;
+      const first = yield* state;
+      yield* linear.sync;
+      const second = yield* state;
+      const commands = yield* Commands;
+      const titleEdit = yield* Effect.flip(
+        commands.execute({ _tag: "UpdateTask", taskId: "linear:issue-1", title: "Renamed locally" }),
+      );
+      // The estimate stays local: Linear's points are not minutes.
+      yield* commands.execute({ _tag: "UpdateTask", taskId: "linear:issue-1", estimateMinutes: 90 });
+      return { first, second, titleEdit: titleEdit.reason };
+    }),
+  );
+  expect(result.first).toEqual({
+    // An issue "In Progress" arrives as ready, and nothing lands on a day by itself.
+    tasks: [
+      { id: "linear:issue-1", title: "Issue 1", status: "ready", running: 0 },
+      { id: "linear:issue-2", title: "Issue 2", status: "ready", running: 0 },
+    ],
+    days: [],
+    links: [
+      { taskId: "linear:issue-1", state: "linked" },
+      { taskId: "linear:issue-2", state: "linked" },
+    ],
+  });
+  expect(result.second).toEqual(result.first);
+  expect(result.titleEdit).toEqual({
+    _tag: "OwnedByIntegration",
+    target: { _tag: "TaskField", taskId: "linear:issue-1", field: "title" },
+    integrationId: "linear",
+  });
+});
+
+test("Linear finishes a task only once its timer has stopped", async () => {
+  const ws = workspace([issue(1)]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const commands = yield* Commands;
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      yield* linear.sync;
+      yield* commands.execute({ _tag: "Start", taskId: "linear:issue-1" });
+      yield* at("2026-11-03T09:30");
+      yield* move(ws, 1, { state: S.testing });
+      yield* linear.sync;
+      const whileRunning = (yield* state).tasks;
+      yield* at("2026-11-03T09:45");
+      yield* commands.execute({ _tag: "Pause", taskId: "linear:issue-1" });
+      yield* linear.sync;
+      return { whileRunning, afterPause: (yield* state).tasks };
+    }),
+  );
+  expect(result).toEqual({
+    whileRunning: [{ id: "linear:issue-1", title: "Issue 1", status: "started", running: 1 }],
+    afterPause: [{ id: "linear:issue-1", title: "Issue 1", status: "done", running: 0 }],
+  });
+});
+
+test("a task deleted in linday is not imported again", async () => {
+  const ws = workspace([issue(1)]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      yield* linear.sync;
+      yield* (yield* Commands).execute({ _tag: "DeleteTask", taskId: "linear:issue-1" });
+      yield* move(ws, 1, { title: "Changed in Linear meanwhile" });
+      yield* linear.sync;
+      return yield* state;
+    }),
+  );
+  expect(result).toEqual({ tasks: [], days: [], links: [{ taskId: "linear:issue-1", state: "linked" }] });
+});
+
+test("a rejected key or a failed request writes nothing and shows as the last error", async () => {
+  const ws = workspace([issue(1)]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const linear = yield* LinearSync;
+      const wrongKey = yield* Effect.flip(linear.connect("lin_api_wrong"));
+      const afterWrongKey = yield* linear.connection;
+      yield* at("2026-11-03T09:00");
+      yield* linear.connect(KEY);
+      // The first requests succeed; only the last one fails.
+      ws.unavailable = ["startedStates"];
+      yield* linear.sync;
+      const failed = { connection: yield* linear.connection, tasks: (yield* state).tasks };
+      ws.unavailable = [];
+      yield* at("2026-11-03T10:00");
+      yield* linear.sync;
+      const recovered = { connection: yield* linear.connection, tasks: (yield* state).tasks };
+      return { wrongKey: wrongKey._tag === "LinearError" ? wrongKey.reason : wrongKey._tag, afterWrongKey, failed, recovered };
+    }),
+  );
+  const settings = { viewerId: ME, viewerName: "Test User", organizationName: "acme", unassignedTeamIds: [] };
+  expect(result).toEqual({
+    wrongKey: "unauthorized",
+    afterWrongKey: Option.none(),
+    failed: {
+      connection: Option.some({ ...settings, lastSyncAtMs: null, lastError: "Linear is not available (503)." }),
+      tasks: [],
+    },
+    recovered: {
+      connection: Option.some({ ...settings, lastSyncAtMs: ms("2026-11-03T10:00"), lastError: null }),
+      tasks: [{ id: "linear:issue-1", title: "Issue 1", status: "ready", running: 0 }],
+    },
+  });
+});
+
+test("an issue given to someone else is detached: the task keeps its time and becomes editable", async () => {
+  const ws = workspace([issue(1)]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const commands = yield* Commands;
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      yield* linear.sync;
+      yield* commands.execute({ _tag: "Start", taskId: "linear:issue-1" });
+      yield* at("2026-11-03T09:30");
+      yield* commands.execute({ _tag: "Pause", taskId: "linear:issue-1" });
+      yield* move(ws, 1, { assigneeId: "user-other" });
+      yield* linear.sync;
+      yield* commands.execute({ _tag: "UpdateTask", taskId: "linear:issue-1", title: "Handed over to Sam" });
+      return {
+        ...(yield* state),
+        trackedMs: yield* sql`SELECT SUM(duration_ms) AS ms FROM time_entries WHERE task_id = 'linear:issue-1'`,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    tasks: [{ id: "linear:issue-1", title: "Handed over to Sam", status: "started", running: 0 }],
+    days: [{ taskId: "linear:issue-1", day: "2026-11-03" }],
+    links: [{ taskId: "linear:issue-1", state: "detached" }],
+    trackedMs: [{ ms: 30 * 60_000 }],
+  });
+});
+
+test("a reset removes the Linear key, the connection and the links with the data", async () => {
+  const ws = workspace([issue(1)]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      yield* linear.sync;
+      yield* (yield* Admin).resetAllData;
+      return yield* sql`
+        SELECT (SELECT COUNT(*) FROM integration_secrets) AS secrets,
+               (SELECT COUNT(*) FROM integration_connections) AS connections,
+               (SELECT COUNT(*) FROM integration_task_links) AS links`;
+    }),
+  );
+  expect(result).toEqual([{ secrets: 0, connections: 0, links: 0 }]);
+});
+
+test("in the desktop app the key is stored encrypted and decrypted for every sync", async () => {
+  const ws = workspace([issue(1)]);
+  // Stands in for the main process: reverses the key; denied as if Keychain access were refused.
+  const keychain = { denied: false };
+  const reverse = (text: string) => [...text].reverse().join("");
+  const vault = Layer.succeed(
+    SecretVault,
+    SecretVault.of({
+      seal: Effect.fn("fake.seal")(function* (secret: Redacted.Redacted<string>) {
+        return { scheme: "keychain" as const, value: reverse(Redacted.value(secret)) };
+      }),
+      open: Effect.fn("fake.open")(function* (sealed: SealedSecret) {
+        if (keychain.denied) {
+          return yield* new SecretUnavailable({ message: "Could not read the key from the macOS Keychain." });
+        }
+        return Redacted.make(reverse(sealed.value));
+      }),
+    }),
+  );
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      const stored = yield* sql`SELECT scheme, secret FROM integration_secrets`;
+      yield* linear.sync;
+      const synced = (yield* state).tasks;
+      keychain.denied = true;
+      ws.issues.push(issue(2));
+      yield* at("2026-11-03T10:00");
+      yield* linear.sync;
+      return { stored, synced, denied: { tasks: (yield* state).tasks, connection: yield* linear.connection } };
+    }),
+    vault,
+  );
+  expect(result).toEqual({
+    stored: [{ scheme: "keychain", secret: reverse(KEY) }],
+    synced: [{ id: "linear:issue-1", title: "Issue 1", status: "ready", running: 0 }],
+    denied: {
+      tasks: [{ id: "linear:issue-1", title: "Issue 1", status: "ready", running: 0 }],
+      connection: Option.some({
+        viewerId: ME,
+        viewerName: "Test User",
+        organizationName: "acme",
+        unassignedTeamIds: [],
+        lastSyncAtMs: ms("2026-11-03T09:00"),
+        lastError: "Could not read the key from the macOS Keychain.",
+      }),
+    },
+  });
+});

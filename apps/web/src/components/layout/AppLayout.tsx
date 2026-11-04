@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { startupAtom } from "@/atoms/data";
 import { desktop } from "@/lib/desktop";
 import { DesktopSync } from "./DesktopSync";
+import { LinearAutoSync } from "./LinearAutoSync";
 import { RunningTimerBanner } from "./RunningTimerBanner";
 import { Sidebar } from "./Sidebar";
 
@@ -37,6 +38,7 @@ export function AppLayout({ children }: AppLayoutProps) {
     onSuccess: ({ value: day }) => (
       <div key={day} className="flex h-screen">
         {desktop && <DesktopSync bridge={desktop} />}
+        <LinearAutoSync />
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <RunningTimerBanner />

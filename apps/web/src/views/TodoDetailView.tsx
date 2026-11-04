@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useRouter } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ExternalLink } from "lucide-react";
 import { dayOf, type Command } from "@linday/shared";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -15,6 +15,7 @@ import { LabelPicker } from "@/components/todo/LabelPicker";
 import { LabelBadge } from "@/components/todo/LabelBadge";
 import { TimeEntryList } from "@/components/todo/TimeEntryList";
 import { commandFn, commandsFn, taskAtom } from "@/atoms/data";
+import { linearLinkAtom } from "@/atoms/linear";
 import { useToday } from "@/atoms/today";
 import { formatDay } from "@/lib/format";
 
@@ -41,6 +42,9 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
   const detailResult = useAtomValue(taskAtom(taskId));
   const detail = Option.getOrNull(AsyncResult.getOrElse(detailResult, () => Option.none()));
   const task = detail?.task ?? null;
+  const link = Option.getOrNull(AsyncResult.getOrElse(useAtomValue(linearLinkAtom(taskId)), () => Option.none()));
+  // A linked task's title and description belong to Linear.
+  const fromLinear = link?.state === "linked";
   const runCommand = useAtomSet(commandFn);
   const runCommands = useAtomSet(commandsFn);
   const today = useToday();
@@ -59,21 +63,21 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
 
   const handleTitleBlur = useCallback(() => {
     const trimmed = title.trim();
-    if (!task) return;
+    if (!task || fromLinear) return;
     // A blank title is not saved; the saved one comes back.
     if (trimmed === "" || trimmed === task.title) {
       setTitle(task.title);
       return;
     }
     runCommand({ _tag: "UpdateTask", taskId, title: trimmed });
-  }, [title, task, taskId, runCommand]);
+  }, [title, task, fromLinear, taskId, runCommand]);
 
   const handleDescriptionBlur = useCallback(() => {
-    if (!task) return;
+    if (!task || fromLinear) return;
     const next = description === "" ? null : description;
     if (next === task.description) return;
     runCommand({ _tag: "UpdateTask", taskId, description: next });
-  }, [description, task, taskId, runCommand]);
+  }, [description, task, fromLinear, taskId, runCommand]);
 
   const handleEstimateChange = useCallback(
     (minutes: number | null) => runCommand({ _tag: "UpdateTask", taskId, estimateMinutes: minutes }),
@@ -142,9 +146,34 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
             onKeyDown={(e) => {
               if (e.key === "Enter") e.currentTarget.blur();
             }}
+            readOnly={fromLinear}
             className="w-full border-none bg-transparent text-xl font-semibold outline-none placeholder:text-muted-foreground/60"
             placeholder="Task title..."
           />
+
+          {/* The Linear issue */}
+          {link !== null && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted-foreground">
+              <a
+                href={link.remote.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-mono text-foreground hover:underline"
+              >
+                {link.remote.identifier}
+                <ExternalLink className="size-3" />
+              </a>
+              <span>&middot; {link.remote.stateName}</span>
+              {link.remote.estimate !== null && <span>&middot; {link.remote.estimate} points</span>}
+              {link.remote.labels.length > 0 && <span>&middot; {link.remote.labels.join(", ")}</span>}
+              <span>
+                &middot;{" "}
+                {fromLinear
+                  ? "Title and description come from Linear."
+                  : "No longer yours in Linear; this task is local now."}
+              </span>
+            </div>
+          )}
 
           {/* Labels display */}
           {task.labels.length > 0 && (
@@ -160,8 +189,9 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             onBlur={handleDescriptionBlur}
+            readOnly={fromLinear}
             className="mt-4 min-h-[200px] w-full resize-none border-none bg-transparent text-[13px] leading-relaxed outline-none placeholder:text-muted-foreground/40"
-            placeholder="Add a description..."
+            placeholder={fromLinear ? "No description in Linear" : "Add a description..."}
           />
         </div>
 

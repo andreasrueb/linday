@@ -4,4 +4,8 @@ export const Channels = {
   running: "linday:running-timer",
   /** Main to window: pause the timer of this task id. */
   pause: "linday:pause-timer",
+  /** Window to main, answered: encrypt a secret (string) with `safeStorage`, as base64. */
+  encryptSecret: "linday:encrypt-secret",
+  /** Window to main, answered: decrypt what `encryptSecret` returned. */
+  decryptSecret: "linday:decrypt-secret",
 } as const;

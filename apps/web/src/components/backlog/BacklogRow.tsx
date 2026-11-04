@@ -1,4 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Triangle } from "lucide-react";
+import { linearKeysAtom } from "@/atoms/linear";
 import { cn } from "@/lib/utils";
 import { formatEstimate, formatShortDate } from "@/lib/format";
 import { StatusBadge, taskBadge } from "@/components/todo/StatusBadge";
@@ -11,9 +14,12 @@ interface BacklogRowProps {
   className?: string;
 }
 
+const NO_KEYS: ReadonlyMap<string, string> = new Map();
+
 export function BacklogRow({ task, onClick, className }: BacklogRowProps) {
   const hasLabels = task.labels.length > 0;
   const hasEstimate = task.estimateMinutes !== null;
+  const issueKey = AsyncResult.getOrElse(useAtomValue(linearKeysAtom), () => NO_KEYS).get(task.id);
 
   return (
     <div
@@ -25,6 +31,11 @@ export function BacklogRow({ task, onClick, className }: BacklogRowProps) {
     >
       {/* Status icon */}
       <StatusBadge status={taskBadge(task.status, task.runningSinceMs !== null)} size={14} />
+
+      {/* The Linear issue the task mirrors */}
+      {issueKey !== undefined && (
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{issueKey}</span>
+      )}
 
       {/* Title — takes remaining space, truncates */}
       <span className="min-w-0 flex-1 truncate font-medium text-foreground">

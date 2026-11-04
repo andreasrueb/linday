@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { commandFn, runningTimerAtom } from "@/atoms/data";
+import { linearKeysAtom } from "@/atoms/linear";
 import type { DesktopBridge } from "@/lib/desktop";
 
 /**
@@ -10,14 +11,18 @@ import type { DesktopBridge } from "@/lib/desktop";
  */
 export function DesktopSync({ bridge }: { bridge: DesktopBridge }) {
   const result = useAtomValue(runningTimerAtom);
+  const keysResult = useAtomValue(linearKeysAtom);
   const runCommand = useAtomSet(commandFn, { mode: "promise" });
 
-  // Only a loaded value is sent: while the query refreshes, the menu bar keeps
-  // showing the last one instead of flickering off.
+  // Only loaded values are sent: while a query refreshes, the menu bar keeps
+  // showing the last timer instead of flickering off or to the title.
   const running = AsyncResult.isSuccess(result) ? result.value : undefined;
+  const keys = AsyncResult.isSuccess(keysResult) ? keysResult.value : undefined;
+  const ticketKey = running && keys ? (keys.get(running.taskId) ?? null) : null;
+  const loaded = running !== undefined && keys !== undefined;
   useEffect(() => {
-    if (running !== undefined) bridge.setRunningTimer(running);
-  }, [bridge, running]);
+    if (loaded) bridge.setRunningTimer(running === null ? null : { ...running, ticketKey });
+  }, [bridge, loaded, running, ticketKey]);
 
   useEffect(
     () =>

@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import { DataExplorerTable } from "@/components/settings/DataExplorerTable";
 import { ExportImportCard } from "@/components/settings/ExportImportCard";
 import { DangerZoneCard } from "@/components/settings/DangerZoneCard";
+import { LinearCard } from "@/components/settings/LinearCard";
 
 const TABS = ["General", "Admin Explorer"] as const;
 type Tab = (typeof TABS)[number];
@@ -40,8 +41,8 @@ export function SettingsView() {
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-6">
         {activeTab === "General" && (
-          <div className="text-[13px] text-muted-foreground">
-            General settings will appear here.
+          <div className="mx-auto flex max-w-3xl flex-col gap-5">
+            <LinearCard />
           </div>
         )}
         {activeTab === "Admin Explorer" && (

@@ -43,6 +43,13 @@ const SNAPSHOT_TABLES = [
   ["taskTransitions", "task_transitions"],
 ] as const satisfies ReadonlyArray<readonly [Exclude<keyof Snapshot, "version" | "exportedAtMs">, TableName]>;
 
+/**
+ * Integration tables, children first. They are not part of a backup (the
+ * secrets must never be). A reset empties them; an import drops the links,
+ * which point at the replaced tasks, and the next sync links tasks again.
+ */
+const INTEGRATION_TABLES = ["integration_task_links", "integration_secrets", "integration_connections"] as const;
+
 export type TableCounts = Partial<Record<TableName, number>>;
 
 export interface ImportResult {
@@ -169,6 +176,7 @@ export class Admin extends Context.Service<
           const deletedCounts: TableCounts = {};
           for (const [, table] of SNAPSHOT_TABLES) deletedCounts[table] = yield* count(table);
           yield* deleteAll;
+          yield* run(sql`DELETE FROM integration_task_links`);
           const insertedCounts: TableCounts = {};
           for (const [key, table] of SNAPSHOT_TABLES) {
             const rows: ReadonlyArray<Record<string, unknown>> = snapshot[key];
@@ -201,6 +209,7 @@ export class Admin extends Context.Service<
 
       const resetAllData = Effect.gen(function* () {
         yield* deleteAll;
+        for (const table of INTEGRATION_TABLES) yield* run(sql`DELETE FROM ${sql(table)}`);
         yield* Ref.set(replaced, true);
         yield* invalidateAll;
       }).pipe(transactional, Effect.withSpan("Admin.resetAllData"));

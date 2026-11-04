@@ -1,0 +1,309 @@
+import { TaskStatus } from "@linday/shared";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Reactivity from "effect/reactivity/Reactivity";
+import * as SqlClient from "effect/sql/SqlClient";
+import { Commands } from "@/data/Commands";
+import type { IntegrationDescriptor } from "@/data/integrations";
+import { findAll, findOne, run } from "@/data/rows";
+import type { TableName } from "@/data/schema";
+import { SealedSecret, type SecretUnavailable, SecretVault } from "@/data/secrets";
+import { LinearApi, type LinearError, type LinearKey, type LinearTeam } from "./LinearApi";
+import { LINEAR, type Link, LinkState, type LocalTask, planSync, RemoteSnapshot, type SyncStep, taskIdOf } from "./plan";
+
+/** Linear owns the ticket text of the tasks it linked; everything else stays local. */
+export const linearDescriptor: IntegrationDescriptor = {
+  id: LINEAR,
+  displayName: "Linear",
+  ownedTaskFields: { title: "locked", description: "locked" },
+  ownsPulledTime: false,
+};
+
+const origin = { _tag: "Integration", integrationId: LINEAR } as const;
+
+const LinearSettings = Schema.Struct({
+  viewerId: Schema.String,
+  viewerName: Schema.String,
+  organizationName: Schema.String,
+  /** Teams whose unassigned issues count as mine. */
+  unassignedTeamIds: Schema.Array(Schema.String),
+});
+type LinearSettings = typeof LinearSettings.Type;
+const SettingsJson = Schema.fromJsonString(LinearSettings);
+const RemoteJson = Schema.fromJsonString(RemoteSnapshot);
+
+const ConnectionRow = Schema.Struct({
+  settings: SettingsJson,
+  lastSyncAtMs: Schema.NullOr(Schema.Int),
+  lastError: Schema.NullOr(Schema.String),
+});
+
+/** The connection as the settings page shows it; never includes the key. */
+export interface LinearConnection extends LinearSettings {
+  readonly lastSyncAtMs: number | null;
+  readonly lastError: string | null;
+}
+
+const LinkRow = Schema.Struct({
+  taskId: Schema.String,
+  externalId: Schema.String,
+  state: LinkState,
+  remote: RemoteJson,
+});
+
+/** What a task shows about its Linear issue. */
+export interface TaskLink {
+  readonly state: LinkState;
+  readonly remote: RemoteSnapshot;
+}
+
+const TaskRow = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  description: Schema.NullOr(Schema.String),
+  status: TaskStatus,
+  runningSinceMs: Schema.NullOr(Schema.Int),
+});
+
+const Ids = Schema.Array(Schema.String);
+
+const CONNECTIONS: ReadonlyArray<TableName> = ["integration_connections"];
+const LINKS: ReadonlyArray<TableName> = ["integration_task_links"];
+
+/**
+ * The Linear integration, read-only: it pulls issues and writes local tasks
+ * through `Commands` with the Linear origin, never anything to Linear.
+ */
+export class LinearSync extends Context.Service<
+  LinearSync,
+  {
+    readonly connection: Effect.Effect<Option.Option<LinearConnection>>;
+    /** Checks the key with Linear, then stores it through the `SecretVault`. */
+    connect(apiKey: string): Effect.Effect<void, LinearError | SecretUnavailable>;
+    /** The teams the stored key can see. */
+    readonly teams: Effect.Effect<ReadonlyArray<LinearTeam>, LinearError | SecretUnavailable>;
+    setUnassignedTeams(teamIds: ReadonlyArray<string>): Effect.Effect<void>;
+    /**
+     * Pulls issues and applies them. Never fails: problems are stored as the
+     * connection's last error. Does nothing when not connected or while
+     * another sync runs.
+     */
+    readonly sync: Effect.Effect<void>;
+    /** Forgets the key and the links; the tasks stay as local tasks. */
+    readonly disconnect: Effect.Effect<void>;
+    link(taskId: string): Effect.Effect<Option.Option<TaskLink>>;
+    /** Issue keys (`ENG-58`) of linked tasks, by task id. */
+    readonly linkedKeys: Effect.Effect<ReadonlyMap<string, string>>;
+  }
+>()("linday/integrations/LinearSync") {
+  static readonly layer = Layer.effect(
+    LinearSync,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const api = yield* LinearApi;
+      const vault = yield* SecretVault;
+      const commands = yield* Commands;
+      const reactivity = yield* Reactivity.Reactivity;
+      const oneAtATime = yield* Semaphore.make(1);
+
+      /** One transaction; inside it, invalidations wait for the commit. */
+      const transactional = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        sql.withTransaction(effect).pipe(
+          Effect.catchTag("SqlError", Effect.die),
+          Effect.provideService(Reactivity.Reactivity, reactivity),
+        );
+      const invalidate = Effect.fnUntraced(function* (tables: ReadonlyArray<TableName>) {
+        yield* (yield* Reactivity.Reactivity).invalidate(tables);
+      });
+
+      const loadConnection = findOne({
+        Request: Schema.Void,
+        Result: ConnectionRow,
+        execute: () =>
+          sql`SELECT settings, last_sync_at_ms, last_error FROM integration_connections WHERE integration_id = ${LINEAR}`,
+      });
+      const loadSecret = findOne({
+        Request: Schema.Void,
+        Result: SealedSecret,
+        execute: () => sql`SELECT scheme, secret AS value FROM integration_secrets WHERE integration_id = ${LINEAR}`,
+      });
+      const loadLinks = findAll({
+        Request: Schema.Void,
+        Result: LinkRow,
+        execute: () =>
+          sql`SELECT task_id, external_id, state, remote FROM integration_task_links WHERE integration_id = ${LINEAR}`,
+      });
+      const loadLink = findOne({
+        Request: Schema.String,
+        Result: LinkRow,
+        execute: (taskId) => sql`
+          SELECT task_id, external_id, state, remote FROM integration_task_links
+          WHERE integration_id = ${LINEAR} AND task_id = ${taskId}`,
+      });
+      const loadTasks = findAll({
+        Request: Ids,
+        Result: TaskRow,
+        execute: (ids) =>
+          sql`SELECT id, title, description, status, running_since_ms FROM tasks WHERE id IN ${sql.in(ids)}`,
+      });
+      const encodeSettings = (settings: LinearSettings) => Schema.encodeEffect(SettingsJson)(settings).pipe(Effect.orDie);
+      const encodeRemote = (remote: RemoteSnapshot) => Schema.encodeEffect(RemoteJson)(remote).pipe(Effect.orDie);
+
+      const connection = Effect.gen(function* () {
+        return Option.map(
+          yield* loadConnection(),
+          (row): LinearConnection => ({ ...row.settings, lastSyncAtMs: row.lastSyncAtMs, lastError: row.lastError }),
+        );
+      }).pipe(Effect.withSpan("LinearSync.connection"));
+
+      const connect = Effect.fn("LinearSync.connect")(function* (apiKey: string) {
+        const key = Redacted.make(apiKey.trim());
+        const viewer = yield* api.viewer(key);
+        const sealed = yield* vault.seal(key);
+        const previous = yield* loadConnection();
+        const settings = yield* encodeSettings({
+          viewerId: viewer.id,
+          viewerName: viewer.name,
+          organizationName: viewer.organizationName,
+          unassignedTeamIds: Option.match(previous, { onNone: () => [], onSome: (row) => row.settings.unassignedTeamIds }),
+        });
+        yield* Effect.gen(function* () {
+          yield* run(sql`
+            INSERT INTO integration_connections (integration_id, settings) VALUES (${LINEAR}, ${settings})
+            ON CONFLICT (integration_id) DO UPDATE SET settings = excluded.settings, last_error = NULL`);
+          yield* run(sql`
+            INSERT INTO integration_secrets (integration_id, scheme, secret)
+            VALUES (${LINEAR}, ${sealed.scheme}, ${sealed.value})
+            ON CONFLICT (integration_id) DO UPDATE SET scheme = excluded.scheme, secret = excluded.secret`);
+          yield* invalidate(CONNECTIONS);
+        }).pipe(transactional);
+      });
+
+      const teams = Effect.gen(function* () {
+        const secret = yield* loadSecret();
+        if (Option.isNone(secret)) return [];
+        const all = yield* api.teams(yield* vault.open(secret.value));
+        return [...all].sort((a, b) => a.key.localeCompare(b.key));
+      }).pipe(Effect.withSpan("LinearSync.teams"));
+
+      const setUnassignedTeams = Effect.fn("LinearSync.setUnassignedTeams")(function* (teamIds: ReadonlyArray<string>) {
+        const current = yield* loadConnection();
+        if (Option.isNone(current)) return;
+        const settings = yield* encodeSettings({ ...current.value.settings, unassignedTeamIds: [...new Set(teamIds)] });
+        yield* Effect.gen(function* () {
+          yield* run(sql`UPDATE integration_connections SET settings = ${settings} WHERE integration_id = ${LINEAR}`);
+          yield* invalidate(CONNECTIONS);
+        }).pipe(transactional);
+      });
+
+      const recordOutcome = Effect.fnUntraced(function* (outcome: {
+        readonly syncedAtMs: number | null;
+        readonly error: string | null;
+      }) {
+        if (outcome.syncedAtMs === null) {
+          yield* run(sql`UPDATE integration_connections SET last_error = ${outcome.error}
+                         WHERE integration_id = ${LINEAR}`);
+        } else {
+          yield* run(sql`UPDATE integration_connections
+                         SET last_sync_at_ms = ${outcome.syncedAtMs}, last_error = ${outcome.error}
+                         WHERE integration_id = ${LINEAR}`);
+        }
+        yield* invalidate(CONNECTIONS);
+      }, transactional);
+
+      /** One issue's commands and its link, together or not at all. */
+      const applyStep = Effect.fnUntraced(function* (step: SyncStep) {
+        yield* commands.executeAll(step.commands, origin);
+        if (step.link !== null) {
+          const remote = yield* encodeRemote(step.link.remote);
+          yield* run(sql`
+            INSERT INTO integration_task_links ${sql.insert({
+              integrationId: LINEAR,
+              taskId: step.taskId,
+              externalId: step.issueId,
+              remote,
+              state: step.link.state,
+            })}
+            ON CONFLICT (integration_id, task_id) DO UPDATE SET remote = excluded.remote, state = excluded.state`);
+          yield* invalidate(LINKS);
+        }
+      }, transactional);
+
+      /** Fetches everything first, so a failed request changes nothing; then applies issue by issue. */
+      const pull = Effect.fnUntraced(function* (settings: LinearSettings, key: LinearKey) {
+        const links: Link[] = [...(yield* loadLinks())];
+        const candidates = yield* api.candidates(key, settings.unassignedTeamIds);
+        const taskIds = [...new Set([...links.map((link) => link.taskId), ...candidates.map((issue) => taskIdOf(issue.id))])];
+        const tasks = new Map<string, LocalTask>(
+          (taskIds.length === 0 ? [] : yield* loadTasks(taskIds)).map((row) => [
+            row.id,
+            { title: row.title, description: row.description, status: row.status, running: row.runningSinceMs !== null },
+          ]),
+        );
+        // Detached issues are not followed, and deleted tasks stay deleted.
+        const followed = links.filter((link) => link.state === "linked" && tasks.has(link.taskId));
+        const linkedIssues = yield* api.issues(
+          key,
+          followed.map((link) => link.externalId),
+        );
+        const teamIds = [...new Set([...candidates, ...linkedIssues].map((issue) => issue.teamId))];
+        const startedStates = yield* api.startedStates(key, teamIds);
+
+        const steps = planSync({ viewerId: settings.viewerId, candidates, linkedIssues, startedStates, links, tasks });
+        const refused: string[] = [];
+        for (const step of steps) {
+          yield* applyStep(step).pipe(
+            Effect.catchTag("CommandRejected", (error) =>
+              Effect.sync(() => refused.push(`${step.identifier} (${error.reason._tag})`)),
+            ),
+          );
+        }
+        return refused;
+      });
+
+      const syncOnce = Effect.gen(function* () {
+        const current = yield* loadConnection();
+        const secret = yield* loadSecret();
+        if (Option.isNone(current) || Option.isNone(secret)) return;
+        yield* vault.open(secret.value).pipe(
+          Effect.flatMap((key) => pull(current.value.settings, key)),
+          Effect.matchEffect({
+            onFailure: (error) => recordOutcome({ syncedAtMs: null, error: error.message }),
+            onSuccess: (refused) =>
+              Effect.flatMap(Clock.currentTimeMillis, (now) =>
+                recordOutcome({
+                  syncedAtMs: now,
+                  error: refused.length === 0 ? null : `Could not apply ${refused.join(", ")}.`,
+                }),
+              ),
+          }),
+        );
+      });
+
+      const sync = oneAtATime.withPermitsIfAvailable(1)(syncOnce).pipe(Effect.asVoid, Effect.withSpan("LinearSync.sync"));
+
+      const disconnect = Effect.gen(function* () {
+        yield* run(sql`DELETE FROM integration_task_links WHERE integration_id = ${LINEAR}`);
+        yield* run(sql`DELETE FROM integration_connections WHERE integration_id = ${LINEAR}`);
+        yield* invalidate([...CONNECTIONS, ...LINKS]);
+      }).pipe(transactional, Effect.withSpan("LinearSync.disconnect"));
+
+      const link = Effect.fn("LinearSync.link")(function* (taskId: string) {
+        return Option.map(yield* loadLink(taskId), (row): TaskLink => ({ state: row.state, remote: row.remote }));
+      });
+
+      const linkedKeys = Effect.gen(function* () {
+        const rows = yield* loadLinks();
+        return new Map(rows.filter((row) => row.state === "linked").map((row) => [row.taskId, row.remote.identifier]));
+      }).pipe(Effect.withSpan("LinearSync.linkedKeys"));
+
+      return LinearSync.of({ connection, connect, teams, setUnassignedTeams, sync, disconnect, link, linkedKeys });
+    }),
+  );
+}

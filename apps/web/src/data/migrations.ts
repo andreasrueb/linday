@@ -1,5 +1,6 @@
 import * as Migrator from "effect/sql/Migrator";
 import m0001 from "./migrations/0001_schema";
+import m0002 from "./migrations/0002_integrations";
 
 /**
  * Every schema change, in order. Users keep their data across releases, so a
@@ -7,4 +8,5 @@ import m0001 from "./migrations/0001_schema";
  */
 export const migrations = Migrator.fromRecord({
   "0001_schema": m0001,
+  "0002_integrations": m0002,
 });

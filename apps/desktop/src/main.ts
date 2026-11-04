@@ -1,4 +1,16 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, net, protocol, shell, Tray } from "electron";
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  type IpcMainInvokeEvent,
+  Menu,
+  nativeImage,
+  net,
+  protocol,
+  safeStorage,
+  shell,
+  Tray,
+} from "electron";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -147,6 +159,32 @@ const createTray = () => {
   }
 };
 
+const decodeText = Schema.decodeUnknownOption(Schema.String);
+
+/**
+ * Encrypts and decrypts secrets (the Linear API key) for the window with
+ * `safeStorage`, whose key the macOS Keychain holds, so the database only
+ * stores the encrypted text. Only the app window may ask.
+ */
+const handleSecrets = () => {
+  const textOf = (event: IpcMainInvokeEvent, payload: unknown): string => {
+    if (event.sender !== window?.webContents) throw new Error("Not the app window.");
+    const text = decodeText(payload);
+    if (Option.isNone(text) || text.value === "") throw new Error("Expected a non-empty string.");
+    return text.value;
+  };
+  ipcMain.handle(Channels.encryptSecret, async (event, payload: unknown) => {
+    const secret = textOf(event, payload);
+    if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error("Encryption is not available.");
+    return (await safeStorage.encryptStringAsync(secret)).toString("base64");
+  });
+  // `shouldReEncrypt` is ignored: the Keychain key does not rotate on macOS.
+  ipcMain.handle(Channels.decryptSecret, async (event, payload: unknown) => {
+    const encrypted = Buffer.from(textOf(event, payload), "base64");
+    return (await safeStorage.decryptStringAsync(encrypted)).result;
+  });
+};
+
 if (!app.requestSingleInstanceLock()) {
   // OPFS allows one open database: a second launch shows the running app.
   app.quit();
@@ -159,6 +197,7 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(() => {
     if (DEV_URL === undefined) protocol.handle(SCHEME, serveRenderer);
+    handleSecrets();
     window = createWindow();
     createTray();
   });

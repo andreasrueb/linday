@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { formatElapsed, trayTitle } from "./running";
 
 describe("trayTitle", () => {
-  const running = { taskId: "a", title: "Write the report", runningSinceMs: 1_000_000 };
+  const running = { taskId: "a", title: "Write the report", runningSinceMs: 1_000_000, ticketKey: null };
 
   test("is empty while no timer runs", () => {
     expect(trayTitle(null, 5_000_000)).toBe("");
@@ -10,6 +10,10 @@ describe("trayTitle", () => {
 
   test("shows the elapsed time and the title", () => {
     expect(trayTitle(running, 1_000_000 + 3_723_000)).toBe(" 1:02:03  Write the report");
+  });
+
+  test("shows the ticket key instead of the title when the task mirrors a ticket", () => {
+    expect(trayTitle({ ...running, ticketKey: "ENG-58" }, running.runningSinceMs + 5_000)).toBe(" 0:00:05  ENG-58");
   });
 
   test("cuts a long title by characters, not UTF-16 units", () => {
