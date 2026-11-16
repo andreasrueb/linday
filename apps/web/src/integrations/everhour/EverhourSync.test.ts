@@ -1,0 +1,874 @@
+import { expect, test } from "bun:test";
+import type { Command } from "@linday/shared";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as SqlClient from "effect/sql/SqlClient";
+import { Admin } from "@/data/Admin";
+import { Commands } from "@/data/Commands";
+import { IntegrationHooks } from "@/data/integrations";
+import { SecretVault } from "@/data/secrets";
+import { installedIntegrations } from "@/data/services";
+import { setLocalTime, type TestServices, testLayer } from "@/data/testing";
+import { EverhourApi, EverhourError, type EverhourKey, type TimeRecord } from "./EverhourApi";
+import { EverhourSync } from "./EverhourSync";
+import { type EverhourTaskRef, everhourStamp } from "./plan";
+
+const KEY = "everhour_test_key";
+const ME = 7;
+const DAY = "2026-11-12";
+
+const TASKS: EverhourTaskRef[] = [
+  { id: "ev:241", name: "Dark mode toggle [WEB-241]", open: true },
+  { id: "ev:24", name: "Set up the content model [WEB-24 > WEB-21]", open: false },
+  { id: "ev:ops7", name: "Standup [OPS-7]", open: true },
+];
+
+type Call =
+  | { readonly call: "add"; readonly task: string; readonly day: string; readonly seconds: number }
+  | { readonly call: "set"; readonly task: string; readonly day: string; readonly seconds: number }
+  | { readonly call: "start"; readonly task: string; readonly day: string }
+  | { readonly call: "stop" };
+
+/** An Everhour account the tests change between syncs; behaves as checked on 2026-11-12. */
+interface Everhour {
+  records: Array<TimeRecord & { taskId: string }>;
+  timer: { taskId: string; day: string; startedMs: number } | null;
+  lockedDays: string[];
+  /** Every call fails as if Everhour were down. */
+  down: boolean;
+  /** Calls that happen, but whose answer is lost. */
+  loseAnswer: Array<"addTime" | "startTimer">;
+  /** Runs inside the next `setTime`, before it writes: a change made in Everhour meanwhile. */
+  beforeSet: (() => void) | null;
+  /** Runs inside the next `addTime`, after it wrote: a change made in linday meanwhile. */
+  duringAdd: Effect.Effect<void> | null;
+  /** Runs while a timer start is on its way, once (the user acts meanwhile). */
+  duringStart: Effect.Effect<void> | null;
+  /** The writes Everhour accepted, in order. */
+  calls: Call[];
+}
+
+const everhour = (): Everhour => ({
+  records: [],
+  timer: null,
+  lockedDays: [],
+  down: false,
+  loseAnswer: [],
+  beforeSet: null,
+  duringAdd: null,
+  duringStart: null,
+  calls: [],
+});
+
+let nextId = 1;
+
+const nameOf = (taskId: string) => TASKS.find((task) => task.id === taskId)?.name ?? taskId;
+
+/** Adds to the record of a task and day, as `POST /time` and a stopped timer do. */
+const book = (ev: Everhour, taskId: string, day: string, seconds: number, action: string, now: number) => {
+  let record = ev.records.find((r) => r.taskId === taskId && r.day === day);
+  if (record === undefined) {
+    record = {
+      id: nextId++,
+      taskId,
+      taskName: nameOf(taskId),
+      day,
+      seconds: 0,
+      locked: ev.lockedDays.includes(day),
+      history: [],
+    };
+    ev.records.push(record);
+  }
+  const updated = {
+    ...record,
+    seconds: record.seconds + seconds,
+    history: [
+      ...record.history,
+      { id: nextId++, action, time: seconds, createdAt: everhourStamp(now), createdBy: ME, previousTime: record.seconds },
+    ],
+  };
+  ev.records = ev.records.map((r) => (r.id === record.id ? updated : r));
+  return updated;
+};
+
+/** Time added in Everhour itself (the web, the phone): not a call linday made. */
+const addInEverhour = (ev: Everhour, taskId: string, day: string, seconds: number, at: number) => {
+  book(ev, taskId, day, seconds, "ADD", at);
+};
+
+/** A timer started in Everhour itself; a running one is stopped and booked first. */
+const startInEverhour = (ev: Everhour, taskId: string, day: string, at: number) => {
+  stopTimer(ev, at);
+  ev.timer = { taskId, day, startedMs: at };
+};
+
+/** Stops the timer and books the run to its start date, rounded up to whole minutes. */
+const stopTimer = (ev: Everhour, now: number) => {
+  const timer = ev.timer;
+  if (timer === null) return;
+  ev.timer = null;
+  book(ev, timer.taskId, timer.day, Math.max(60, Math.ceil((now - timer.startedMs) / 60_000) * 60), "TIMER", now);
+};
+
+const fakeEverhour = (ev: Everhour) => {
+  const reach = (key: EverhourKey) =>
+    ev.down
+      ? Effect.fail(new EverhourError({ reason: "unavailable", message: "Everhour is not available (503)." }))
+      : Redacted.value(key) === KEY
+        ? Effect.void
+        : Effect.fail(new EverhourError({ reason: "unauthorized", message: "Everhour did not accept the API key." }));
+  const answer = <A>(call: "addTime" | "startTimer", value: A) => {
+    if (!ev.loseAnswer.includes(call)) return Effect.succeed(value);
+    ev.loseAnswer = ev.loseAnswer.filter((c) => c !== call);
+    return Effect.fail(new EverhourError({ reason: "unavailable", message: "The answer was lost." }));
+  };
+  const locked = new EverhourError({ reason: "locked", message: "This time is locked, check team permissions." });
+  return Layer.succeed(
+    EverhourApi,
+    EverhourApi.of({
+      me: Effect.fn("fake.me")(function* (key: EverhourKey) {
+        yield* reach(key);
+        return { id: ME, name: "Test User", teamName: "acme" };
+      }),
+      searchTasks: Effect.fn("fake.searchTasks")(function* (key: EverhourKey, query: string) {
+        yield* reach(key);
+        return TASKS.filter((task) => task.name.includes(query));
+      }),
+      records: Effect.fn("fake.records")(function* (key: EverhourKey, _userId: number, from: string, to: string) {
+        yield* reach(key);
+        return ev.records.filter((r) => r.day >= from && r.day <= to);
+      }),
+      addTime: Effect.fn("fake.addTime")(function* (key, entry) {
+        yield* reach(key);
+        if (ev.lockedDays.includes(entry.day)) return yield* locked;
+        const now = yield* Clock.currentTimeMillis;
+        const record = book(ev, entry.taskId, entry.day, entry.seconds, "ADD", now);
+        ev.calls.push({ call: "add", task: entry.taskId, day: entry.day, seconds: entry.seconds });
+        const during = ev.duringAdd;
+        ev.duringAdd = null;
+        if (during !== null) yield* during;
+        return yield* answer("addTime", record);
+      }),
+      setTime: Effect.fn("fake.setTime")(function* (key: EverhourKey, recordId: number, seconds: number) {
+        yield* reach(key);
+        ev.beforeSet?.();
+        ev.beforeSet = null;
+        const record = ev.records.find((r) => r.id === recordId)!;
+        if (record.locked) return yield* locked;
+        const now = yield* Clock.currentTimeMillis;
+        const updated = book(ev, record.taskId, record.day, seconds - record.seconds, "EDIT", now);
+        ev.calls.push({ call: "set", task: record.taskId, day: record.day, seconds });
+        return updated;
+      }),
+      currentTimer: Effect.fn("fake.currentTimer")(function* (key: EverhourKey) {
+        yield* reach(key);
+        return ev.timer === null
+          ? Option.none()
+          : Option.some({
+              taskId: ev.timer.taskId,
+              taskName: nameOf(ev.timer.taskId),
+              startedAt: everhourStamp(ev.timer.startedMs),
+            });
+      }),
+      startTimer: Effect.fn("fake.startTimer")(function* (key: EverhourKey, taskId: string, day: string) {
+        yield* reach(key);
+        const now = yield* Clock.currentTimeMillis;
+        stopTimer(ev, now);
+        ev.timer = { taskId, day, startedMs: now };
+        ev.calls.push({ call: "start", task: taskId, day });
+        const during = ev.duringStart;
+        ev.duringStart = null;
+        if (during !== null) yield* during;
+        return yield* answer("startTimer", { taskId, taskName: nameOf(taskId), startedAt: everhourStamp(now) });
+      }),
+      stopTimer: Effect.fn("fake.stopTimer")(function* (key: EverhourKey) {
+        yield* reach(key);
+        stopTimer(ev, yield* Clock.currentTimeMillis);
+        ev.calls.push({ call: "stop" });
+      }),
+    }),
+  );
+};
+
+/** The desktop app's vault, with a stand-in for the Keychain. */
+const keychain = SecretVault.keychain({
+  encryptSecret: async (secret) => `sealed:${[...secret].reverse().join("")}`,
+  decryptSecret: async (sealed) => [...sealed.slice("sealed:".length)].reverse().join(""),
+});
+
+const run = <A, E>(
+  ev: Everhour,
+  effect: Effect.Effect<A, E, EverhourSync | TestServices>,
+  vault: Layer.Layer<SecretVault> = keychain,
+): Promise<A> =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        EverhourSync.layer.pipe(
+          Layer.provideMerge(testLayer({ hooks: IntegrationHooks.fromLinks.pipe(Layer.provide(installedIntegrations)) })),
+          Layer.provide(Layer.mergeAll(fakeEverhour(ev), vault)),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
+
+const at = setLocalTime;
+
+const ms = (local: string) =>
+  DateTime.toEpochMillis(DateTime.makeZonedUnsafe(local, { timeZone: "Europe/Zurich", adjustForTimeZone: true }));
+
+const exec = Effect.fnUntraced(function* (command: Command) {
+  return yield* (yield* Commands).execute(command);
+});
+
+/** A task imported from Linear, as LinearSync links it. */
+const linearTask = Effect.fnUntraced(function* (id: string, key: string) {
+  yield* exec({ _tag: "CreateTask", id, title: `Issue ${key}` });
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO integration_task_links (integration_id, task_id, external_id, remote, state)
+             VALUES ('linear', ${id}, ${`issue-${key}`}, ${`{"identifier":"${key}"}`}, 'linked')`;
+});
+
+const entry = (id: string, taskId: string, from: string, to: string) =>
+  exec({ _tag: "AddTimeEntry", id, taskId, time: { _tag: "Interval", startedAtMs: ms(from), endedAtMs: ms(to) } });
+
+const connect = Effect.gen(function* () {
+  const sync = yield* EverhourSync;
+  yield* sync.connect(KEY);
+  return sync;
+});
+
+/** Everhour's records as the user's timesheet shows them. */
+const timesheet = (ev: Everhour) => ev.records.map((r) => ({ task: r.taskId, day: r.day, seconds: r.seconds }));
+
+/** A task's entries, linday's own and those pulled from Everhour. */
+const entriesOf = Effect.fnUntraced(function* (taskId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql`SELECT id, duration_ms, source FROM time_entries WHERE task_id = ${taskId} ORDER BY source = 'integration', id`;
+});
+
+const bookings = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql`SELECT task_id, day, booked_s, state FROM everhour_bookings ORDER BY task_id, day`;
+});
+
+test("connecting outside the desktop app is refused and stores nothing", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      const sync = yield* EverhourSync;
+      const error = yield* Effect.flip(sync.connect(KEY));
+      return { error: error._tag, connection: yield* sync.connection };
+    }),
+    SecretVault.plain,
+  );
+  expect(result).toEqual({ error: "EverhourDesktopOnly", connection: Option.none() });
+});
+
+test("time tracked before connecting counts as booked; later time is sent once, in whole minutes", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      yield* entry("e1", "a", `${DAY}T08:00`, `${DAY}T08:40`);
+      const sync = yield* connect;
+      yield* sync.sync;
+      expect(ev.calls).toEqual([]);
+
+      yield* at(`${DAY}T11:00`);
+      yield* entry("e2", "a", `${DAY}T10:00`, `${DAY}T10:24:30`);
+      yield* sync.sync;
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([{ call: "add", task: "ev:241", day: DAY, seconds: 1_500 }]);
+});
+
+test("the Everhour timer follows linday's, also across a switch, and what it booked is not sent again", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      yield* linearTask("b", "WEB-24");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      const running = ev.timer?.taskId;
+      yield* at(`${DAY}T09:20:10`);
+      yield* exec({ _tag: "Start", taskId: "b" });
+      yield* sync.sync;
+      yield* at(`${DAY}T09:45`);
+      yield* exec({ _tag: "Pause", taskId: "b" });
+      yield* sync.sync;
+      yield* sync.sync;
+      return { running, bookings: yield* bookings };
+    }),
+  );
+  expect(result.running).toBe("ev:241");
+  // The closed WEB-24 task is the only one with that key, so it is used (and its time may be locked).
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "stop" },
+    { call: "start", task: "ev:24", day: DAY },
+    { call: "stop" },
+  ]);
+  expect(timesheet(ev)).toEqual([
+    { task: "ev:241", day: DAY, seconds: 1_260 },
+    { task: "ev:24", day: DAY, seconds: 1_500 },
+  ]);
+  expect(result.bookings).toEqual([
+    { taskId: "a", day: DAY, bookedS: 1_260, state: "synced" },
+    { taskId: "b", day: DAY, bookedS: 1_500, state: "synced" },
+  ]);
+});
+
+test("a run stopped within its first second is booked once", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      yield* at(`${DAY}T09:00:00.400`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([{ call: "start", task: "ev:241", day: DAY }, { call: "stop" }]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 60 }]);
+});
+
+test("connecting while the Everhour timer already runs on the task: linday takes it over and books nothing twice", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T08:00`);
+      yield* linearTask("a", "WEB-241");
+      yield* exec({ _tag: "Start", taskId: "a" });
+      ev.timer = { taskId: "ev:241", day: DAY, startedMs: ms(`${DAY}T08:00`) };
+      yield* at(`${DAY}T09:00`);
+      const sync = yield* connect;
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.sync;
+    }),
+  );
+  // Everhour's timer is not restarted: it runs on and books the whole run when linday pauses.
+  expect(ev.calls).toEqual([{ call: "stop" }]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 5_400 }]);
+});
+
+test("connecting while linday's timer runs and Everhour's does not: Everhour starts now, the time before is sent", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T08:00`);
+      yield* linearTask("a", "WEB-241");
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* at(`${DAY}T09:00`);
+      const sync = yield* connect;
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "stop" },
+    { call: "add", task: "ev:241", day: DAY, seconds: 3_600 },
+  ]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 5_400 }]);
+});
+
+test("a session tracked while Everhour is down is sent when it is back", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      ev.down = true;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      const whileDown = Option.map(yield* sync.connection, (c) => c.lastError);
+      yield* at(`${DAY}T09:20`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      ev.down = false;
+      yield* sync.sync;
+      return { whileDown, after: Option.map(yield* sync.connection, (c) => c.lastError) };
+    }),
+  );
+  expect(result).toEqual({ whileDown: Option.some("Everhour is not available (503)."), after: Option.some(null) });
+  expect(ev.calls).toEqual([{ call: "add", task: "ev:241", day: DAY, seconds: 1_200 }]);
+});
+
+test("time added in linday while a correction is on its way is sent too", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T11:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      const commands = yield* Commands;
+      ev.duringAdd = commands
+        .execute({
+          _tag: "AddTimeEntry",
+          id: "e2",
+          taskId: "a",
+          time: { _tag: "Interval", startedAtMs: ms(`${DAY}T10:30`), endedAtMs: ms(`${DAY}T10:40`) },
+        })
+        .pipe(Effect.orDie, Effect.asVoid);
+      yield* entry("e1", "a", `${DAY}T10:00`, `${DAY}T10:25`);
+      yield* sync.sync;
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "add", task: "ev:241", day: DAY, seconds: 1_500 },
+    { call: "add", task: "ev:241", day: DAY, seconds: 600 },
+  ]);
+});
+
+test("a correction whose answer was lost is found in the record's history, not sent again", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T11:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      ev.loseAnswer = ["addTime"];
+      yield* entry("e1", "a", `${DAY}T10:00`, `${DAY}T10:25`);
+      yield* sync.sync;
+      yield* at(`${DAY}T11:01`);
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([{ call: "add", task: "ev:241", day: DAY, seconds: 1_500 }]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 1_500 }]);
+});
+
+test("shortening an entry takes the time back, keeping time added in Everhour meanwhile", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T11:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T10:00`, `${DAY}T10:30`);
+      yield* sync.sync;
+      yield* exec({ _tag: "EditTimeEntry", entryId: "e1", time: { _tag: "Interval", startedAtMs: ms(`${DAY}T10:00`), endedAtMs: ms(`${DAY}T10:20`) } });
+      yield* sync.sync;
+      const afterShortening = timesheet(ev);
+      // Someone adds 5 minutes in Everhour while linday takes 10 back.
+      ev.beforeSet = () => addInEverhour(ev, "ev:241", DAY, 300, ms(`${DAY}T11:00`));
+      yield* exec({ _tag: "EditTimeEntry", entryId: "e1", time: { _tag: "Interval", startedAtMs: ms(`${DAY}T10:00`), endedAtMs: ms(`${DAY}T10:10`) } });
+      yield* sync.sync;
+      return { afterShortening, entries: yield* entriesOf("a") };
+    }),
+  );
+  expect(result.afterShortening).toEqual([{ task: "ev:241", day: DAY, seconds: 1_200 }]);
+  expect(ev.calls).toEqual([
+    { call: "add", task: "ev:241", day: DAY, seconds: 1_800 },
+    { call: "set", task: "ev:241", day: DAY, seconds: 1_200 },
+    { call: "set", task: "ev:241", day: DAY, seconds: 600 },
+    { call: "set", task: "ev:241", day: DAY, seconds: 900 },
+  ]);
+  // linday shows Everhour's total: its own 10 minutes and the 5 added there.
+  expect(result.entries).toEqual([
+    { id: "e1", durationMs: 600_000, source: "manual" },
+    { id: `everhour:a:${DAY}`, durationMs: 300_000, source: "integration" },
+  ]);
+});
+
+test("time added in Everhour shows in linday and is never sent back; time removed there is not put back", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T09:00`, `${DAY}T09:30`);
+      yield* sync.sync;
+      addInEverhour(ev, "ev:241", DAY, 900, ms(`${DAY}T12:00`));
+      yield* sync.sync;
+      const added = yield* entriesOf("a");
+      // linday's own change goes alone, next to the time from Everhour.
+      yield* entry("e2", "a", `${DAY}T10:00`, `${DAY}T10:10`);
+      yield* sync.sync;
+      const together = yield* entriesOf("a");
+      addInEverhour(ev, "ev:241", DAY, 300, ms(`${DAY}T12:00`));
+      yield* sync.sync;
+      const grown = yield* entriesOf("a");
+      // Everhour drops below linday's share, then the record disappears: the
+      // time from Everhour goes each time, and nothing is sent.
+      ev.records = ev.records.map((r) => ({ ...r, seconds: 1_200 }));
+      yield* sync.sync;
+      const dropped = yield* entriesOf("a");
+      ev.records = ev.records.map((r) => ({ ...r, seconds: 3_000 }));
+      yield* sync.sync;
+      ev.records = [];
+      yield* sync.sync;
+      const vanished = yield* entriesOf("a");
+      // linday's next change sends only itself, not what Everhour no longer holds.
+      yield* entry("e3", "a", `${DAY}T11:00`, `${DAY}T11:05`);
+      yield* sync.sync;
+      return { added, together, grown, dropped, vanished };
+    }),
+  );
+  const own = [
+    { id: "e1", durationMs: 1_800_000, source: "manual" },
+    { id: "e2", durationMs: 600_000, source: "manual" },
+  ];
+  const fromEverhour = { id: `everhour:a:${DAY}`, durationMs: 900_000, source: "integration" };
+  expect(result).toEqual({
+    added: [own[0]!, fromEverhour],
+    together: [...own, fromEverhour],
+    grown: [...own, { ...fromEverhour, durationMs: 1_200_000 }],
+    dropped: own,
+    vanished: own,
+  });
+  expect(ev.calls).toEqual([
+    { call: "add", task: "ev:241", day: DAY, seconds: 1_800 },
+    { call: "add", task: "ev:241", day: DAY, seconds: 600 },
+    { call: "add", task: "ev:241", day: DAY, seconds: 300 },
+  ]);
+});
+
+test("an import does not count time from Everhour as linday's", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T09:00`, `${DAY}T09:30`);
+      yield* sync.sync;
+      addInEverhour(ev, "ev:241", DAY, 600, ms(`${DAY}T12:00`));
+      yield* sync.sync;
+      const admin = yield* Admin;
+      yield* admin.importSnapshot(yield* admin.exportSnapshot, { dryRun: false });
+      // After an import the app reloads; a change to an imported day sends only the change.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE time_entries SET ended_at_ms = ${ms(`${DAY}T09:35`)}, duration_ms = ${35 * 60_000} WHERE id = 'e1'`;
+      yield* sql`UPDATE everhour_bookings SET state = 'dirty' WHERE task_id = 'a'`;
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "add", task: "ev:241", day: DAY, seconds: 1_800 },
+    { call: "add", task: "ev:241", day: DAY, seconds: 300 },
+  ]);
+});
+
+test("a timer started in Everhour runs in linday from its start, and pausing in linday stops it", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      startInEverhour(ev, "ev:241", DAY, ms(`${DAY}T09:00`));
+      yield* at(`${DAY}T09:10`);
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      const running = yield* sql`SELECT running_since_ms FROM tasks WHERE id = 'a'`;
+      yield* at(`${DAY}T09:30`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.sync;
+      return { running, entries: yield* sql`SELECT started_at_ms, ended_at_ms FROM time_entries` };
+    }),
+  );
+  expect(result).toEqual({
+    running: [{ runningSinceMs: ms(`${DAY}T09:00`) }],
+    entries: [{ startedAtMs: ms(`${DAY}T09:00`), endedAtMs: ms(`${DAY}T09:30`) }],
+  });
+  expect(ev.calls).toEqual([{ call: "stop" }]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 1_800 }]);
+});
+
+test("switching tasks in Everhour switches linday's timer at the same time", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      yield* exec({ _tag: "CreateTask", id: "m", title: "Team meeting" });
+      const sync = yield* connect;
+      yield* sync.chooseTask("m", TASKS[2]!);
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      startInEverhour(ev, "ev:ops7", DAY, ms(`${DAY}T09:20`));
+      yield* at(`${DAY}T09:21`);
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      return {
+        running: yield* sql`SELECT id, running_since_ms FROM tasks WHERE running_since_ms IS NOT NULL`,
+        entries: yield* sql`SELECT task_id, started_at_ms, ended_at_ms FROM time_entries`,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    running: [{ id: "m", runningSinceMs: ms(`${DAY}T09:20`) }],
+    entries: [{ taskId: "a", startedAtMs: ms(`${DAY}T09:00`), endedAtMs: ms(`${DAY}T09:20`) }],
+  });
+  expect(ev.calls).toEqual([{ call: "start", task: "ev:241", day: DAY }]);
+});
+
+test("a locked day is marked once and not retried until it changes again", async () => {
+  const ev = everhour();
+  ev.lockedDays = ["2026-10-30"];
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", "2026-10-30T10:00", "2026-10-30T10:30");
+      yield* sync.sync;
+      yield* sync.sync;
+      return yield* bookings;
+    }),
+  );
+  expect(ev.calls).toEqual([]);
+  expect(result).toEqual([{ taskId: "a", day: "2026-10-30", bookedS: 0, state: "refused" }]);
+});
+
+test("a timer stopped in Everhour stops linday's at the same time, and nothing more is sent", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      stopTimer(ev, ms(`${DAY}T09:25`));
+      yield* at(`${DAY}T09:26`);
+      yield* sync.sync;
+      const notice = Option.map(yield* sync.connection, (c) => c.lastError);
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      return {
+        running: yield* sql`SELECT running_since_ms FROM tasks WHERE id = 'a'`,
+        entries: yield* sql`SELECT started_at_ms, ended_at_ms FROM time_entries`,
+        notice,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    running: [{ runningSinceMs: null }],
+    entries: [{ startedAtMs: ms(`${DAY}T09:00`), endedAtMs: ms(`${DAY}T09:25`) }],
+    notice: Option.some("Your Everhour timer was stopped outside linday, so linday stopped its timer too."),
+  });
+  expect(ev.calls).toEqual([{ call: "start", task: "ev:241", day: DAY }]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 1_500 }]);
+});
+
+test("a timer past midnight: Everhour books it all to the start date, and linday takes the rest back", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T23:30`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      yield* at("2026-11-13T00:10");
+      yield* exec({ _tag: "DayChange" });
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "stop" },
+    { call: "set", task: "ev:241", day: DAY, seconds: 1_800 },
+  ]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 1_800 }]);
+});
+
+test("a task without an Everhour task waits until one is chosen; a skipped task is never sent", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* exec({ _tag: "CreateTask", id: "m", title: "Team meeting" });
+      yield* exec({ _tag: "CreateTask", id: "p", title: "Private errand" });
+      const sync = yield* connect;
+      yield* entry("e1", "m", `${DAY}T10:00`, `${DAY}T10:45`);
+      yield* entry("e2", "p", `${DAY}T11:00`, `${DAY}T11:30`);
+      yield* sync.chooseTask("p", null);
+      yield* sync.sync;
+      const waiting = (yield* sync.attention).unmatched.map(({ taskId, days, localMs }) => ({ taskId, days, localMs }));
+      const callsBefore = [...ev.calls];
+      yield* sync.chooseTask("m", TASKS[2]!);
+      yield* sync.sync;
+      return { waiting, callsBefore, after: (yield* sync.attention).unmatched };
+    }),
+  );
+  expect(result).toEqual({ waiting: [{ taskId: "m", days: 1, localMs: 2_700_000 }], callsBefore: [], after: [] });
+  expect(ev.calls).toEqual([{ call: "add", task: "ev:ops7", day: DAY, seconds: 2_700 }]);
+});
+
+test("deleting a task takes its time back from Everhour", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T10:00`, `${DAY}T10:30`);
+      yield* sync.sync;
+      yield* exec({ _tag: "DeleteTask", taskId: "a" });
+      yield* sync.sync;
+    }),
+  );
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 0 }]);
+});
+
+test("time tracked while disconnected is sent after reconnecting, what was sent is not; an import counts as booked", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T09:00`, `${DAY}T09:30`);
+      yield* sync.sync;
+      yield* sync.disconnect;
+      yield* entry("e2", "a", `${DAY}T10:00`, `${DAY}T10:15`);
+      yield* sync.sync;
+      yield* sync.connect(KEY);
+      yield* sync.sync;
+      const admin = yield* Admin;
+      yield* admin.importSnapshot(yield* admin.exportSnapshot, { dryRun: false });
+      // After an import the app reloads; a change to an imported day sends only the change.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE time_entries SET ended_at_ms = ${ms(`${DAY}T10:20`)}, duration_ms = ${20 * 60_000} WHERE id = 'e2'`;
+      yield* sql`INSERT INTO everhour_bookings (task_id, day, state) VALUES ('a', ${DAY}, 'dirty')
+                 ON CONFLICT (task_id, day) DO UPDATE SET state = 'dirty'`;
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "add", task: "ev:241", day: DAY, seconds: 1_800 },
+    { call: "add", task: "ev:241", day: DAY, seconds: 900 },
+    { call: "add", task: "ev:241", day: DAY, seconds: 300 },
+  ]);
+});
+
+test("pausing while Everhour's timer is being started stops it, and linday's timer stays paused", async () => {
+  const ev = everhour();
+  const running = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      ev.duringStart = Effect.gen(function* () {
+        yield* at(`${DAY}T09:00:05`);
+        yield* exec({ _tag: "Pause", taskId: "a" });
+      }).pipe(Effect.orDie, Effect.provideContext(yield* Effect.context<TestServices>()));
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql`SELECT id FROM tasks WHERE running_since_ms IS NOT NULL`;
+    }),
+  );
+  expect(running).toEqual([]);
+  expect(ev.timer).toBe(null);
+  expect(ev.calls).toEqual([{ call: "start", task: "ev:241", day: DAY }, { call: "stop" }]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 60 }]);
+});
+
+test("switching tasks while Everhour's timer is being started books the first run once", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      yield* linearTask("b", "WEB-24");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      ev.duringStart = Effect.gen(function* () {
+        yield* at(`${DAY}T09:00:20`);
+        yield* exec({ _tag: "Start", taskId: "b" });
+      }).pipe(Effect.orDie, Effect.provideContext(yield* Effect.context<TestServices>()));
+      yield* sync.sync;
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30:20`);
+      yield* exec({ _tag: "Pause", taskId: "b" });
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "stop" },
+    { call: "start", task: "ev:24", day: DAY },
+    { call: "stop" },
+  ]);
+  expect(timesheet(ev)).toEqual([
+    { task: "ev:241", day: DAY, seconds: 60 },
+    { task: "ev:24", day: DAY, seconds: 1_800 },
+  ]);
+});
+
+test("disconnecting stops Everhour's timer; after reconnecting, only the time since is sent", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      yield* sync.disconnect;
+      const stoppedAtDisconnect = ev.timer === null;
+      yield* at(`${DAY}T10:00`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.connect(KEY);
+      yield* sync.sync;
+      expect(stoppedAtDisconnect).toBe(true);
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "stop" },
+    { call: "add", task: "ev:241", day: DAY, seconds: 1_800 },
+  ]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 3_600 }]);
+});

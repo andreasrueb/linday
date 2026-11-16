@@ -1,0 +1,152 @@
+import type { DomainEvent } from "@linday/shared";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+
+/*
+ * The Everhour rules that need no network or database: which Everhour task a
+ * Linear key means, how much to correct, and what a record's history says
+ * linday booked. Checked against Everhour on 2026-11-12: `POST /time` adds,
+ * `PUT /time/{id}` sets, a timer run is booked to its start date in whole
+ * minutes, and every record keeps a history of its changes with UTC times.
+ */
+
+export const EVERHOUR = "everhour";
+
+/**
+ * The Linear key at the end of an Everhour task name: `Title [WEB-241]`, or a
+ * sub-issue `Title [WEB-24 > WEB-21]` (its own key first). The custom field
+ * with the key is not used: it is wrong at least once (WEB-205 carries WEB-87).
+ */
+export const keyOfTaskName = (name: string): string | null => {
+  const match = /\[([A-Z][A-Z0-9]*-\d+)(?:\s*>\s*[A-Z][A-Z0-9]*-\d+)*\]\s*$/.exec(name);
+  return match?.[1] ?? null;
+};
+
+export interface EverhourTaskRef {
+  readonly id: string;
+  readonly name: string;
+  /** Not completed or closed; time on a completed task is locked. */
+  readonly open: boolean;
+}
+
+export type KeyMatch =
+  | { readonly _tag: "Found"; readonly task: EverhourTaskRef }
+  | { readonly _tag: "Missing" }
+  | { readonly _tag: "Ambiguous"; readonly tasks: ReadonlyArray<EverhourTaskRef> };
+
+/**
+ * The Everhour task for a Linear key among search results: the one whose name
+ * ends with exactly that key, preferring open tasks. Search matches prefixes
+ * too (WEB-24 finds WEB-241), so the name decides.
+ */
+export const matchByKey = (key: string, found: ReadonlyArray<EverhourTaskRef>): KeyMatch => {
+  const exact = found.filter((task) => keyOfTaskName(task.name) === key);
+  const open = exact.filter((task) => task.open);
+  const candidates = open.length > 0 ? open : exact;
+  const [only, ...rest] = candidates;
+  if (only === undefined) return { _tag: "Missing" };
+  return rest.length === 0 ? { _tag: "Found", task: only } : { _tag: "Ambiguous", tasks: candidates };
+};
+
+/**
+ * One entry's time as Everhour books a timer run: rounded up to whole
+ * minutes, in seconds. A day's share is the sum over its entries, so a run
+ * the Everhour timer booked needs no correction.
+ */
+export const localSeconds = (ms: number): number => Math.ceil(ms / 60_000) * 60;
+
+/**
+ * What to add to (or, negative, take from) Everhour so that linday's share of
+ * the record matches its own time; 0 within a minute, which Everhour cannot
+ * hold anyway (a timer run is rounded up to whole minutes).
+ */
+export const correctionFor = (localS: number, bookedS: number): number => {
+  const delta = localS - bookedS;
+  return Math.abs(delta) < 60 ? 0 : delta;
+};
+
+/** One change in a time record's history, as Everhour reports it. */
+export interface HistoryEntry {
+  /** Grows with every change. */
+  readonly id: number;
+  /** `TIMER` (a stopped timer run), `ADD`, `EDIT` or `REMOVE`. */
+  readonly action: string;
+  /** The change in seconds. */
+  readonly time: number;
+  /** UTC, `YYYY-MM-DD HH:mm:ss`, comparable as text. */
+  readonly createdAt: string;
+  readonly createdBy: number;
+}
+
+/** The newest history entry of a record, or 0 for none: what a run's booking comes after. */
+export const lastHistoryId = (history: ReadonlyArray<HistoryEntry>): number =>
+  history.reduce((last, entry) => Math.max(last, entry.id), 0);
+
+/**
+ * The entries a timer run booked into its record: the user's `TIMER` entries
+ * after `afterId`, the newest entry right after the run started (a run's entry
+ * is written when it stops). Without that id (it could not be read), entries
+ * after the run's start time, which misses a run shorter than a second.
+ */
+export const runEntries = (
+  history: ReadonlyArray<HistoryEntry>,
+  run: { readonly afterId: number | null; readonly startedAt: string },
+  userId: number,
+): ReadonlyArray<HistoryEntry> =>
+  history.filter(
+    (entry) =>
+      entry.action === "TIMER" &&
+      entry.createdBy === userId &&
+      (run.afterId === null ? entry.createdAt > run.startedAt : entry.id > run.afterId),
+  );
+
+/**
+ * Whether a correction whose answer was lost reached Everhour: an `ADD` or
+ * `EDIT` of exactly that change by the user since it was sent.
+ */
+export const pendingArrived = (
+  history: ReadonlyArray<HistoryEntry>,
+  pending: { readonly deltaS: number; readonly since: string },
+  userId: number,
+): boolean =>
+  history.some(
+    (entry) =>
+      (entry.action === "ADD" || entry.action === "EDIT") &&
+      entry.createdBy === userId &&
+      entry.time === pending.deltaS &&
+      entry.createdAt >= pending.since,
+  );
+
+/** A UTC instant as Everhour writes it (`2026-11-12 16:16:19`). */
+export const everhourStamp = (ms: number): string =>
+  DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0, 19).replace("T", " ");
+
+/** Everhour's UTC text (`2026-11-12 16:16:19`) as epoch milliseconds, or `null` if it is not one. */
+export const parseEverhourStamp = (stamp: string): number | null => {
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(stamp)) return null;
+  return Option.getOrNull(Option.map(DateTime.make(`${stamp.replace(" ", "T")}Z`), DateTime.toEpochMillis));
+};
+
+/** The task days whose tracked time the events changed. */
+export const changedDays = (events: ReadonlyArray<DomainEvent>): ReadonlyArray<{ taskId: string; day: string }> => {
+  const days = new Map<string, { taskId: string; day: string }>();
+  const add = (taskId: string, day: string) => days.set(`${taskId}\u0000${day}`, { taskId, day });
+  for (const event of events) {
+    switch (event._tag) {
+      case "TimeEntryAdded":
+      case "TimeEntryDeleted":
+        add(event.taskId, event.time.day);
+        break;
+      case "TimeEntryChanged":
+        add(event.taskId, event.before.day);
+        add(event.taskId, event.after.day);
+        break;
+      case "TaskDeleted":
+        for (const day of Object.keys(event.removedTimeByDay)) add(event.taskId, day);
+        break;
+      default:
+        break;
+    }
+  }
+  return [...days.values()];
+};

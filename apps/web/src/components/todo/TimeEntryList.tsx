@@ -125,7 +125,11 @@ export function TimeEntryList({ taskId, day, entries, runningSinceMs }: TimeEntr
               ) : (
                 <>
                   <span className="text-muted-foreground">
-                    {isInterval(entry) ? `${formatClock(entry.startedAtMs)} - ${formatClock(entry.endedAtMs)}` : "Synced"}
+                    {isInterval(entry)
+                      ? `${formatClock(entry.startedAtMs)} - ${formatClock(entry.endedAtMs)}`
+                      : entry.id.startsWith("everhour:")
+                        ? "Added in Everhour"
+                        : "Synced"}
                   </span>
                   <span className="font-medium">{formatMs(entry.durationMs)}</span>
                   {isInterval(entry) && (

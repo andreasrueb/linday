@@ -27,6 +27,14 @@ export interface IntegrationDescriptor {
   readonly ownedTaskFields: Partial<Record<OwnedField, OwnershipMode>>;
   /** Whether it owns the time entries it pulls. */
   readonly ownsPulledTime: boolean;
+  /**
+   * Sees every command's events inside its transaction, to note what to send
+   * later. Must not do network I/O; a failure rolls the command back.
+   */
+  readonly onChange?: (
+    events: ReadonlyArray<DomainEvent>,
+    origin: Origin,
+  ) => Effect.Effect<void, never, SqlClient.SqlClient>;
 }
 
 /**
@@ -65,13 +73,14 @@ export class IntegrationHooks extends Context.Service<
   /**
    * Ownership from `integration_task_links`: a linked task's fields belong to
    * the integration that linked it, as its descriptor declares. Detached links
-   * own nothing. Changes are not recorded (no integration pushes yet).
+   * own nothing. Changes go to every descriptor's `onChange`, in order.
    */
   static readonly fromLinks = Layer.effect(
     IntegrationHooks,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const descriptors = new Map((yield* Integrations).map((descriptor) => [descriptor.id, descriptor]));
+      const installed = yield* Integrations;
+      const descriptors = new Map(installed.map((descriptor) => [descriptor.id, descriptor]));
       const linkedTasks = findAll({
         Request: Schema.Array(Schema.String),
         Result: LinkedRow,
@@ -94,7 +103,14 @@ export class IntegrationHooks extends Context.Service<
           }
           return { taskFields, entries: new Map() };
         }),
-        onChange: Effect.fn("IntegrationHooks.onChange")(function* (_events: ReadonlyArray<DomainEvent>, _origin: Origin) {}),
+        onChange: Effect.fn("IntegrationHooks.onChange")(function* (events: ReadonlyArray<DomainEvent>, origin: Origin) {
+          if (events.length === 0) return;
+          for (const descriptor of installed) {
+            if (descriptor.onChange !== undefined) {
+              yield* descriptor.onChange(events, origin).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+            }
+          }
+        }),
       });
     }),
   );

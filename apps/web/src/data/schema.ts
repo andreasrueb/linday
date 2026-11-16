@@ -9,5 +9,9 @@ export const TABLES = [
   // Integration tables. `integration_secrets` is left out on purpose: no listing may show it.
   "integration_connections",
   "integration_task_links",
+  "everhour_task_links",
+  "everhour_bookings",
+  "everhour_timer_runs",
+  "everhour_records",
 ] as const;
 export type TableName = (typeof TABLES)[number];

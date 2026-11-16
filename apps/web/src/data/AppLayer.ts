@@ -5,11 +5,11 @@ import * as Reactivity from "effect/reactivity/Reactivity";
 import { desktop } from "@/lib/desktop";
 import { DatabaseLive } from "./DatabaseLive";
 import { SecretVault } from "./secrets";
-import { LinearApi, Services } from "./services";
+import { EverhourApi, LinearApi, Services } from "./services";
 
 /**
  * The services as the browser app runs them: OPFS database, local time zone,
- * Linear over `fetch`, and secrets encrypted with the macOS Keychain when the
+ * Linear and Everhour over `fetch`, and secrets encrypted with the macOS Keychain when the
  * desktop app runs the page.
  * The time zone stays visible to atoms that work out today's date.
  */
@@ -21,6 +21,7 @@ export const AppLayer = Services.pipe(
       DateTime.layerCurrentZoneLocal,
       Reactivity.layer,
       LinearApi.live,
+      EverhourApi.live,
       desktop === undefined ? SecretVault.plain : SecretVault.keychain(desktop),
     ),
   ),

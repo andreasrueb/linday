@@ -12,6 +12,7 @@ import { backlogAtom, statsAtom } from "@/atoms/data";
 import { useToday } from "@/atoms/today";
 import { dayPhase } from "@/lib/time";
 import { formatDay } from "@/lib/format";
+import { EverhourStatus } from "./EverhourStatus";
 
 export function Sidebar() {
   const today = useToday();
@@ -114,6 +115,7 @@ export function Sidebar() {
 
       {/* Bottom actions */}
       <div className="mt-auto px-2 pb-3">
+        <EverhourStatus />
         <SidebarLink
           icon={Settings}
           label="Settings"

@@ -12,6 +12,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { SnapshotInvalid } from "./errors";
 import { findViolations } from "./invariants";
 import { findAll, run } from "./rows";
+import { baselineBookings } from "@/integrations/everhour/baseline";
 import { TABLES, type TableName } from "./schema";
 import { StorageGuard } from "./StorageGuard";
 
@@ -47,8 +48,18 @@ const SNAPSHOT_TABLES = [
  * Integration tables, children first. They are not part of a backup (the
  * secrets must never be). A reset empties them; an import drops the links,
  * which point at the replaced tasks, and the next sync links tasks again.
+ * Everhour's bookings are counted again from the imported time, as at
+ * connect: what was tracked before is taken to be in Everhour already.
  */
-const INTEGRATION_TABLES = ["integration_task_links", "integration_secrets", "integration_connections"] as const;
+const INTEGRATION_TABLES = [
+  "integration_task_links",
+  "everhour_task_links",
+  "everhour_bookings",
+  "everhour_timer_runs",
+  "everhour_records",
+  "integration_secrets",
+  "integration_connections",
+] as const;
 
 export type TableCounts = Partial<Record<TableName, number>>;
 
@@ -177,6 +188,8 @@ export class Admin extends Context.Service<
           for (const [, table] of SNAPSHOT_TABLES) deletedCounts[table] = yield* count(table);
           yield* deleteAll;
           yield* run(sql`DELETE FROM integration_task_links`);
+          yield* run(sql`DELETE FROM everhour_bookings`);
+          yield* run(sql`DELETE FROM everhour_timer_runs`);
           const insertedCounts: TableCounts = {};
           for (const [key, table] of SNAPSHOT_TABLES) {
             const rows: ReadonlyArray<Record<string, unknown>> = snapshot[key];
@@ -191,6 +204,7 @@ export class Admin extends Context.Service<
             Effect.provideService(DateTime.CurrentTimeZone, zone),
           );
           if (violations.length > 0) return yield* new SnapshotInvalid({ issues: violations });
+          yield* baselineBookings.pipe(Effect.provideService(SqlClient.SqlClient, sql));
           const result: ImportResult = { dryRun: options.dryRun, deletedCounts, insertedCounts };
           if (options.dryRun) return yield* new DryRun({ result });
           yield* Ref.set(replaced, true);

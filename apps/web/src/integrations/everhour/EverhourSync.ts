@@ -1,0 +1,1090 @@
+import { type Command, type DomainEvent, dayOf, type Origin } from "@linday/shared";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Reactivity from "effect/reactivity/Reactivity";
+import * as SqlClient from "effect/sql/SqlClient";
+import { Commands } from "@/data/Commands";
+import type { IntegrationDescriptor } from "@/data/integrations";
+import { findAll, findOne, run } from "@/data/rows";
+import type { TableName } from "@/data/schema";
+import { SealedSecret, type SecretUnavailable, SecretVault } from "@/data/secrets";
+import { LINEAR } from "@/integrations/linear/plan";
+import { addDays } from "@/lib/time";
+import { baselineBookings } from "./baseline";
+import { EverhourApi, EverhourError, type EverhourKey, type RunningTimer, type TimeRecord } from "./EverhourApi";
+import {
+  changedDays,
+  correctionFor,
+  EVERHOUR,
+  type EverhourTaskRef,
+  everhourStamp,
+  keyOfTaskName,
+  matchByKey,
+  lastHistoryId,
+  parseEverhourStamp,
+  pendingArrived,
+  runEntries,
+} from "./plan";
+
+/*
+ * The Everhour integration (desktop app only). Everhour is the source of
+ * truth for time; linday drives its timer and shows its totals.
+ *
+ * - Timer: a run started in linday starts the Everhour timer on the matching
+ *   task, and stopping it stops Everhour's, which books the run itself. A
+ *   timer started or switched in Everhour is followed in linday.
+ * - linday's own changes (offline work, added or edited entries, the midnight
+ *   stop) go to Everhour as corrections of whole minutes. `everhour_bookings`
+ *   keeps, per task and day, linday's share of Everhour's record; a record's
+ *   history says what a timer run booked.
+ * - Pull: Everhour's totals of recent days are read back. What a record holds
+ *   beyond linday's share (time added on the web, the phone, by a colleague)
+ *   shows as one duration entry per task and day, named `everhour:<task>:<day>`.
+ *   Time removed in Everhour is never put back.
+ */
+
+const origin: Origin = { _tag: "Integration", integrationId: EVERHOUR };
+
+const isEverhourOrigin = (o: Origin) => o._tag === "Integration" && o.integrationId === EVERHOUR;
+
+/**
+ * Notes what a command changed, inside its transaction: the task days to
+ * compare, and the timer runs to mirror. A pause that the sync made itself
+ * (the Everhour timer was stopped elsewhere) needs no mirroring.
+ */
+const recordChanges = Effect.fn("Everhour.recordChanges")(function* (
+  events: ReadonlyArray<DomainEvent>,
+  commandOrigin: Origin,
+) {
+    const sql = yield* SqlClient.SqlClient;
+    const connected = yield* sql`SELECT 1 AS one FROM integration_connections WHERE integration_id = ${EVERHOUR}`.pipe(
+      Effect.orDie,
+    );
+    if (connected.length === 0) return;
+    for (const { taskId, day } of changedDays(events)) {
+      yield* run(sql`
+        INSERT INTO everhour_bookings (task_id, day, booked_s, state, version)
+        VALUES (${taskId}, ${day}, 0, 'dirty', 1)
+        ON CONFLICT (task_id, day) DO UPDATE SET state = 'dirty', note = NULL, version = version + 1`);
+    }
+    if (isEverhourOrigin(commandOrigin)) return;
+    for (const event of events) {
+      if (event._tag === "TimerStarted") {
+        yield* run(sql`
+          INSERT INTO everhour_timer_runs (task_id, started_at_ms, phase)
+          VALUES (${event.taskId}, ${event.atMs}, 'wanted')`);
+      } else if (event._tag === "TimerStopped" || event._tag === "TimerDiscarded") {
+        // Not deleted: its start may be on its way to Everhour right now.
+        yield* run(sql`
+          UPDATE everhour_timer_runs SET phase = 'cancelled' WHERE task_id = ${event.taskId} AND phase = 'wanted'`);
+        yield* run(sql`
+          UPDATE everhour_timer_runs SET phase = 'stopping' WHERE task_id = ${event.taskId} AND phase = 'running'`);
+      }
+    }
+});
+
+/** Everhour owns no task fields; the time it pulls is its own. */
+export const everhourDescriptor: IntegrationDescriptor = {
+  id: EVERHOUR,
+  displayName: "Everhour",
+  ownedTaskFields: {},
+  ownsPulledTime: true,
+  onChange: recordChanges,
+};
+
+const EverhourSettings = Schema.Struct({
+  userId: Schema.Number,
+  userName: Schema.String,
+  teamName: Schema.String,
+});
+type EverhourSettings = typeof EverhourSettings.Type;
+const SettingsJson = Schema.fromJsonString(EverhourSettings);
+
+const ConnectionRow = Schema.Struct({
+  settings: SettingsJson,
+  lastSyncAtMs: Schema.NullOr(Schema.Int),
+  lastError: Schema.NullOr(Schema.String),
+});
+
+/** The connection as the settings page shows it; never includes the key. */
+export interface EverhourConnection extends EverhourSettings {
+  readonly lastSyncAtMs: number | null;
+  readonly lastError: string | null;
+}
+
+const MatchedBy = Schema.Literals(["key", "picked", "skipped"]);
+
+const LinkRow = Schema.Struct({
+  taskId: Schema.String,
+  everhourTaskId: Schema.NullOr(Schema.String),
+  everhourTaskName: Schema.NullOr(Schema.String),
+  matchedBy: MatchedBy,
+});
+
+/** Where a task's time goes: an Everhour task, or nowhere (`skipped`). */
+export interface EverhourTaskLink {
+  readonly everhourTaskId: string | null;
+  readonly everhourTaskName: string | null;
+  readonly matchedBy: typeof MatchedBy.Type;
+}
+
+const RunRow = Schema.Struct({
+  id: Schema.Int,
+  taskId: Schema.String,
+  startedAtMs: Schema.Int,
+  phase: Schema.Literals(["wanted", "cancelled", "running", "stopping"]),
+  day: Schema.NullOr(Schema.String),
+  everhourTaskId: Schema.NullOr(Schema.String),
+  startedAt: Schema.NullOr(Schema.String),
+  historyAfter: Schema.NullOr(Schema.Int),
+});
+type RunRow = typeof RunRow.Type;
+
+const BookingRow = Schema.Struct({
+  taskId: Schema.String,
+  day: Schema.String,
+  bookedS: Schema.Int,
+  version: Schema.Int,
+  pendingDeltaS: Schema.NullOr(Schema.Int),
+  pendingSince: Schema.NullOr(Schema.String),
+});
+type BookingRow = typeof BookingRow.Type;
+
+const AttentionRow = Schema.Struct({
+  taskId: Schema.String,
+  title: Schema.NullOr(Schema.String),
+  day: Schema.String,
+  bookedS: Schema.Int,
+  state: Schema.Literal("refused"),
+  note: Schema.NullOr(Schema.String),
+  localMs: Schema.Int,
+});
+
+/** A day whose change Everhour refused (a locked day, a completed task). */
+export type AttentionDay = typeof AttentionRow.Type;
+
+const UnmatchedRow = Schema.Struct({
+  taskId: Schema.String,
+  title: Schema.String,
+  days: Schema.Int,
+  localMs: Schema.Int,
+});
+
+/** A task with time to send but no Everhour task yet (deleted tasks cannot get one). */
+export type UnmatchedTask = typeof UnmatchedRow.Type;
+
+const ElsewhereRow = Schema.Struct({
+  everhourTaskName: Schema.String,
+  day: Schema.String,
+  seconds: Schema.Int,
+});
+
+/** Time in Everhour on a task linday has none for. */
+export type ElsewhereTime = typeof ElsewhereRow.Type;
+
+export interface EverhourAttention {
+  readonly refused: ReadonlyArray<AttentionDay>;
+  readonly unmatched: ReadonlyArray<UnmatchedTask>;
+  readonly elsewhere: ReadonlyArray<ElsewhereTime>;
+}
+
+const RunningTaskRow = Schema.Struct({ id: Schema.String, runningSinceMs: Schema.Int });
+const TaskDay = Schema.Struct({ taskId: Schema.String, day: Schema.String });
+const Total = Schema.Struct({ total: Schema.Int });
+const KeyRow = Schema.Struct({ key: Schema.NullOr(Schema.String) });
+const TaskIdRow = Schema.Struct({ taskId: Schema.String });
+const BookedRow = Schema.Struct({ taskId: Schema.String, day: Schema.String, bookedS: Schema.Int });
+const PulledRow = Schema.Struct({ id: Schema.String, taskId: Schema.String, day: Schema.String, durationMs: Schema.Int });
+const LinkedTaskRow = Schema.Struct({ taskId: Schema.String, everhourTaskId: Schema.String });
+const Range = Schema.Struct({ from: Schema.String, to: Schema.String });
+
+/** Everhour only runs in the desktop app, which keeps its key in the macOS Keychain. */
+export class EverhourDesktopOnly extends Schema.TaggedError<EverhourDesktopOnly>()("EverhourDesktopOnly", {
+  message: Schema.String,
+}) {}
+
+const CONNECTIONS: ReadonlyArray<TableName> = ["integration_connections"];
+const BOOKINGS: ReadonlyArray<TableName> = ["everhour_bookings"];
+const RUNS: ReadonlyArray<TableName> = ["everhour_timer_runs"];
+const LINKS: ReadonlyArray<TableName> = ["everhour_task_links"];
+const RECORDS: ReadonlyArray<TableName> = ["everhour_records"];
+
+/** The ids of the entries a pull writes: `everhour:<task>:<day>`. */
+const PULLED_PREFIX = `${EVERHOUR}:`;
+const pulledEntryId = (taskId: string, day: string) => `${PULLED_PREFIX}${taskId}:${day}`;
+
+/** How many days back Everhour's totals are read, today included. */
+const PULL_DAYS = 14;
+/** How many days back Settings lists Everhour time linday has no task for. */
+const ELSEWHERE_DAYS = 7;
+
+/** How long a sync waits for the next one when nothing asks for it earlier. */
+const POLL = "1 minute";
+
+/** A correction sent this long before its answer was lost still counts when found in the history (clock skew). */
+const PENDING_SLACK_MS = 5 * 60_000;
+
+export class EverhourSync extends Context.Service<
+  EverhourSync,
+  {
+    readonly connection: Effect.Effect<Option.Option<EverhourConnection>>;
+    /** Checks the key with Everhour, stores it in the Keychain and counts existing time as booked. */
+    connect(apiKey: string): Effect.Effect<void, EverhourError | SecretUnavailable | EverhourDesktopOnly>;
+    /** Stops Everhour's timer when linday runs it, then forgets the key; bookings and task choices stay, so a reconnect sends nothing twice. */
+    readonly disconnect: Effect.Effect<void>;
+    /** Mirrors timers and sends corrections. Never fails: problems are stored as the last error. */
+    readonly sync: Effect.Effect<void>;
+    /** Starts the background sync (once): on every `requestSync`, and every minute. */
+    readonly start: Effect.Effect<void>;
+    /** Asks the background sync to run soon. */
+    readonly requestSync: Effect.Effect<void>;
+    searchTasks(query: string): Effect.Effect<ReadonlyArray<EverhourTaskRef>, EverhourError | SecretUnavailable>;
+    taskLink(taskId: string): Effect.Effect<Option.Option<EverhourTaskLink>>;
+    /** Books the task to `task` from now on, or never (`null`). */
+    chooseTask(taskId: string, task: EverhourTaskRef | null): Effect.Effect<void>;
+    /** Forgets the choice; a task from Linear is matched by its key again. */
+    clearTask(taskId: string): Effect.Effect<void>;
+    readonly attention: Effect.Effect<EverhourAttention>;
+    /** For a refused day. `accept`: leave Everhour as it is. `retry`: send the change again. */
+    resolve(taskId: string, day: string, how: "accept" | "retry"): Effect.Effect<void>;
+  }
+>()("linday/integrations/EverhourSync") {
+  static readonly layer = Layer.effect(
+    EverhourSync,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const api = yield* EverhourApi;
+      const vault = yield* SecretVault;
+      const commands = yield* Commands;
+      const reactivity = yield* Reactivity.Reactivity;
+      const zone = yield* DateTime.CurrentTimeZone;
+      const scope = yield* Effect.scope;
+      const oneAtATime = yield* Semaphore.make(1);
+      const wake = yield* Queue.sliding<void>(1);
+      const started = yield* Ref.make(false);
+
+      const transactional = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        sql.withTransaction(effect).pipe(
+          Effect.catchTag("SqlError", Effect.die),
+          Effect.provideService(Reactivity.Reactivity, reactivity),
+        );
+      const invalidate = Effect.fnUntraced(function* (tables: ReadonlyArray<TableName>) {
+        yield* (yield* Reactivity.Reactivity).invalidate(tables);
+      });
+
+      const loadConnection = findOne({
+        Request: Schema.Void,
+        Result: ConnectionRow,
+        execute: () =>
+          sql`SELECT settings, last_sync_at_ms, last_error FROM integration_connections WHERE integration_id = ${EVERHOUR}`,
+      });
+      const loadSecret = findOne({
+        Request: Schema.Void,
+        Result: SealedSecret,
+        execute: () => sql`SELECT scheme, secret AS value FROM integration_secrets WHERE integration_id = ${EVERHOUR}`,
+      });
+      const loadLink = findOne({
+        Request: Schema.String,
+        Result: LinkRow,
+        execute: (taskId) => sql`
+          SELECT task_id, everhour_task_id, everhour_task_name, matched_by FROM everhour_task_links WHERE task_id = ${taskId}`,
+      });
+      const loadLinearKey = findOne({
+        Request: Schema.String,
+        Result: KeyRow,
+        execute: (taskId) => sql`
+          SELECT json_extract(remote, '$.identifier') AS key FROM integration_task_links
+          WHERE integration_id = ${LINEAR} AND task_id = ${taskId} AND state = 'linked'`,
+      });
+      const loadRuns = findAll({
+        Request: Schema.Void,
+        Result: RunRow,
+        execute: () => sql`
+          SELECT id, task_id, started_at_ms, phase, day, everhour_task_id, started_at, history_after
+          FROM everhour_timer_runs ORDER BY id`,
+      });
+      const loadRun = findOne({
+        Request: Schema.Int,
+        Result: RunRow,
+        execute: (id) => sql`
+          SELECT id, task_id, started_at_ms, phase, day, everhour_task_id, started_at, history_after
+          FROM everhour_timer_runs WHERE id = ${id}`,
+      });
+      const loadDirty = findAll({
+        Request: Schema.Void,
+        Result: BookingRow,
+        execute: () => sql`
+          SELECT task_id, day, booked_s, version, pending_delta_s, pending_since
+          FROM everhour_bookings WHERE state = 'dirty' ORDER BY day, task_id`,
+      });
+      const loadRunning = findOne({
+        Request: Schema.Void,
+        Result: RunningTaskRow,
+        execute: () => sql`SELECT id, running_since_ms FROM tasks WHERE running_since_ms IS NOT NULL`,
+      });
+      const loadLocalS = findOne({
+        Request: TaskDay,
+        Result: Total,
+        // linday's share: each of its own entries rounded up to whole minutes,
+        // as `localSeconds`. Time pulled from Everhour is not linday's.
+        execute: ({ taskId, day }) => sql`
+          SELECT COALESCE(SUM((duration_ms + 59999) / 60000), 0) * 60 AS total
+          FROM time_entries WHERE task_id = ${taskId} AND day = ${day} AND source != 'integration'`,
+      });
+      const loadReview = findAll({
+        Request: Schema.Void,
+        Result: AttentionRow,
+        execute: () => sql`
+          SELECT b.task_id, t.title, b.day, b.booked_s, b.state, b.note,
+                 (SELECT COALESCE(SUM(e.duration_ms), 0) FROM time_entries e
+                  WHERE e.task_id = b.task_id AND e.day = b.day AND e.source != 'integration') AS local_ms
+          FROM everhour_bookings b LEFT JOIN tasks t ON t.id = b.task_id
+          WHERE b.state = 'refused'
+          ORDER BY b.day DESC, t.title`,
+      });
+      const loadUnmatched = findAll({
+        Request: Schema.Void,
+        Result: UnmatchedRow,
+        execute: () => sql`
+          SELECT b.task_id, t.title, COUNT(*) AS days,
+                 (SELECT COALESCE(SUM(e.duration_ms), 0) FROM time_entries e
+                  WHERE e.task_id = b.task_id AND e.source != 'integration'
+                    AND e.day IN (SELECT day FROM everhour_bookings d WHERE d.task_id = b.task_id AND d.state = 'dirty')
+                 ) AS local_ms
+          FROM everhour_bookings b JOIN tasks t ON t.id = b.task_id
+          WHERE b.state = 'dirty'
+            AND NOT EXISTS (SELECT 1 FROM everhour_task_links l WHERE l.task_id = b.task_id)
+          GROUP BY b.task_id
+          ORDER BY t.title`,
+      });
+      const loadElsewhere = findAll({
+        Request: Schema.String,
+        Result: ElsewhereRow,
+        execute: (from) => sql`
+          SELECT r.everhour_task_name, r.day, r.seconds FROM everhour_records r
+          WHERE r.day >= ${from} AND r.seconds > 0
+            AND NOT EXISTS (SELECT 1 FROM everhour_task_links l JOIN tasks t ON t.id = l.task_id
+                            WHERE l.everhour_task_id = r.everhour_task_id)
+          ORDER BY r.day DESC, r.everhour_task_name`,
+      });
+      const loadTasksOf = findAll({
+        Request: Schema.String,
+        Result: TaskIdRow,
+        execute: (everhourTaskId) => sql`
+          SELECT l.task_id FROM everhour_task_links l JOIN tasks t ON t.id = l.task_id
+          WHERE l.everhour_task_id = ${everhourTaskId}`,
+      });
+      const loadTaskByKey = findAll({
+        Request: Schema.String,
+        Result: TaskIdRow,
+        execute: (key) => sql`
+          SELECT l.task_id FROM integration_task_links l JOIN tasks t ON t.id = l.task_id
+          WHERE l.integration_id = ${LINEAR} AND l.state = 'linked' AND json_extract(l.remote, '$.identifier') = ${key}
+            AND NOT EXISTS (SELECT 1 FROM everhour_task_links e WHERE e.task_id = l.task_id)`,
+      });
+      const loadLinked = findAll({
+        Request: Schema.Void,
+        Result: LinkedTaskRow,
+        execute: () => sql`
+          SELECT l.task_id, l.everhour_task_id FROM everhour_task_links l JOIN tasks t ON t.id = l.task_id
+          WHERE l.everhour_task_id IS NOT NULL`,
+      });
+      const loadBooked = findAll({
+        Request: Range,
+        Result: BookedRow,
+        execute: ({ from, to }) => sql`
+          SELECT task_id, day, booked_s FROM everhour_bookings WHERE day >= ${from} AND day <= ${to}`,
+      });
+      const loadPulled = findAll({
+        Request: Range,
+        Result: PulledRow,
+        execute: ({ from, to }) => sql`
+          SELECT id, task_id, day, duration_ms FROM time_entries
+          WHERE id LIKE ${`${PULLED_PREFIX}%`} AND day >= ${from} AND day <= ${to}`,
+      });
+      const encodeSettings = (settings: EverhourSettings) => Schema.encodeEffect(SettingsJson)(settings).pipe(Effect.orDie);
+
+      const connection = Effect.gen(function* () {
+        return Option.map(
+          yield* loadConnection(),
+          (row): EverhourConnection => ({ ...row.settings, lastSyncAtMs: row.lastSyncAtMs, lastError: row.lastError }),
+        );
+      }).pipe(Effect.withSpan("EverhourSync.connection"));
+
+      const requestSync = Queue.offer(wake, undefined).pipe(Effect.asVoid, Effect.withSpan("EverhourSync.requestSync"));
+
+      const connect = Effect.fn("EverhourSync.connect")(function* (apiKey: string) {
+        const key = Redacted.make(apiKey.trim());
+        const sealed = yield* vault.seal(key);
+        if (sealed.scheme !== "keychain") {
+          return yield* new EverhourDesktopOnly({ message: "Everhour can be connected in the desktop app only." });
+        }
+        const user = yield* api.me(key);
+        const settings = yield* encodeSettings({ userId: user.id, userName: user.name, teamName: user.teamName });
+        // A timer running in linday: when Everhour's timer already runs on its
+        // task, it is taken over (it books its run itself); otherwise Everhour's
+        // timer starts now, and the time before goes as a correction.
+        const runningBefore = yield* loadRunning();
+        const timer = Option.isSome(runningBefore) ? yield* api.currentTimer(key) : Option.none<RunningTimer>();
+        const adopted = Option.isSome(timer) ? timer.value : null;
+        const adoptedAtMs = adopted === null ? null : parseEverhourStamp(adopted.startedAt);
+        const adopt =
+          adopted !== null &&
+          adoptedAtMs !== null &&
+          Option.isSome(runningBefore) &&
+          (yield* lindayTaskFor(adopted.taskId, adopted.taskName)) === runningBefore.value.id;
+        yield* Effect.gen(function* () {
+          yield* run(sql`
+            INSERT INTO integration_connections (integration_id, settings) VALUES (${EVERHOUR}, ${settings})
+            ON CONFLICT (integration_id) DO UPDATE SET settings = excluded.settings, last_error = NULL`);
+          yield* run(sql`
+            INSERT INTO integration_secrets (integration_id, scheme, secret)
+            VALUES (${EVERHOUR}, ${sealed.scheme}, ${sealed.value})
+            ON CONFLICT (integration_id) DO UPDATE SET scheme = excluded.scheme, secret = excluded.secret`);
+          yield* baselineBookings.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+          // Days changed while disconnected were not noted: compare every day
+          // once (locally; only days that differ reach Everhour).
+          yield* run(sql`UPDATE everhour_bookings SET state = 'dirty' WHERE state = 'synced'`);
+          yield* run(sql`DELETE FROM everhour_timer_runs`);
+          const running = yield* loadRunning();
+          if (Option.isSome(running)) {
+            if (adopt && adopted !== null && adoptedAtMs !== null) {
+              yield* run(sql`
+                INSERT INTO everhour_timer_runs (task_id, started_at_ms, phase, day, everhour_task_id, started_at)
+                VALUES (${running.value.id}, ${running.value.runningSinceMs}, 'running', ${dayOf(adoptedAtMs, zone)},
+                        ${adopted.taskId}, ${adopted.startedAt})`);
+            } else {
+              yield* run(sql`
+                INSERT INTO everhour_timer_runs (task_id, started_at_ms, phase)
+                VALUES (${running.value.id}, ${running.value.runningSinceMs}, 'wanted')`);
+            }
+          }
+          yield* invalidate([...CONNECTIONS, ...BOOKINGS, ...RUNS]);
+        }).pipe(transactional);
+        yield* requestSync;
+      });
+
+      /** The stored key and the connection's user, when connected. */
+      const credentials = Effect.gen(function* () {
+        const current = yield* loadConnection();
+        const secret = yield* loadSecret();
+        if (Option.isNone(current) || Option.isNone(secret)) return Option.none();
+        const key = yield* vault.open(secret.value);
+        return Option.some({ key, userId: current.value.settings.userId });
+      });
+
+      const searchTasks = Effect.fn("EverhourSync.searchTasks")(function* (query: string) {
+        const creds = yield* credentials;
+        if (Option.isNone(creds) || query.trim() === "") return [];
+        return yield* api.searchTasks(creds.value.key, query.trim());
+      });
+
+      const taskLink = Effect.fn("EverhourSync.taskLink")(function* (taskId: string) {
+        return Option.map(
+          yield* loadLink(taskId),
+          ({ everhourTaskId, everhourTaskName, matchedBy }): EverhourTaskLink => ({
+            everhourTaskId,
+            everhourTaskName,
+            matchedBy,
+          }),
+        );
+      });
+
+      const chooseTask = Effect.fn("EverhourSync.chooseTask")(function* (taskId: string, task: EverhourTaskRef | null) {
+        yield* Effect.gen(function* () {
+          yield* run(sql`
+            INSERT INTO everhour_task_links (task_id, everhour_task_id, everhour_task_name, matched_by)
+            VALUES (${taskId}, ${task?.id ?? null}, ${task?.name ?? null}, ${task === null ? "skipped" : "picked"})
+            ON CONFLICT (task_id) DO UPDATE SET everhour_task_id = excluded.everhour_task_id,
+              everhour_task_name = excluded.everhour_task_name, matched_by = excluded.matched_by`);
+          yield* invalidate(LINKS);
+        }).pipe(transactional);
+      });
+
+      const clearTask = Effect.fn("EverhourSync.clearTask")(function* (taskId: string) {
+        yield* Effect.gen(function* () {
+          yield* run(sql`DELETE FROM everhour_task_links WHERE task_id = ${taskId}`);
+          yield* invalidate(LINKS);
+        }).pipe(transactional);
+      });
+
+      const attention = Effect.gen(function* () {
+        const today = dayOf(yield* Clock.currentTimeMillis, zone);
+        return {
+          refused: yield* loadReview(),
+          unmatched: yield* loadUnmatched(),
+          elsewhere: yield* loadElsewhere(addDays(today, 1 - ELSEWHERE_DAYS)),
+        };
+      }).pipe(Effect.withSpan("EverhourSync.attention"));
+
+      const resolve = Effect.fn("EverhourSync.resolve")(function* (taskId: string, day: string, how: "accept" | "retry") {
+        yield* Effect.gen(function* () {
+          if (how === "accept") {
+            const localS = Option.match(yield* loadLocalS({ taskId, day }), { onNone: () => 0, onSome: (row) => row.total });
+            yield* run(sql`
+              UPDATE everhour_bookings
+              SET booked_s = ${localS}, state = 'synced', note = NULL, pending_delta_s = NULL, pending_since = NULL
+              WHERE task_id = ${taskId} AND day = ${day}`);
+          } else {
+            yield* run(sql`
+              UPDATE everhour_bookings SET state = 'dirty', note = NULL WHERE task_id = ${taskId} AND day = ${day}`);
+          }
+          yield* invalidate(BOOKINGS);
+        }).pipe(transactional);
+        if (how === "retry") yield* requestSync;
+      });
+
+      // ---- the sync ----------------------------------------------------------
+
+      interface Session {
+        readonly key: EverhourKey;
+        readonly userId: number;
+        /** Matches found in this sync, so each task is searched once. */
+        readonly matches: Map<string, EverhourTaskLink | null>;
+      }
+
+      /** Where the task's time goes; matches a Linear task by its key on first need. */
+      const linkFor = Effect.fnUntraced(function* (session: Session, taskId: string) {
+        const known = session.matches.get(taskId);
+        if (known !== undefined) return known;
+        const stored = yield* loadLink(taskId);
+        let link: EverhourTaskLink | null = null;
+        if (Option.isSome(stored)) {
+          link = stored.value;
+        } else {
+          const linearKey = Option.flatMap(yield* loadLinearKey(taskId), (row) => Option.fromNullishOr(row.key));
+          if (Option.isSome(linearKey)) {
+            const match = matchByKey(linearKey.value, yield* api.searchTasks(session.key, linearKey.value));
+            if (match._tag === "Found") {
+              link = { everhourTaskId: match.task.id, everhourTaskName: match.task.name, matchedBy: "key" };
+              yield* Effect.gen(function* () {
+                yield* run(sql`
+                  INSERT INTO everhour_task_links (task_id, everhour_task_id, everhour_task_name, matched_by)
+                  VALUES (${taskId}, ${match.task.id}, ${match.task.name}, 'key')
+                  ON CONFLICT (task_id) DO NOTHING`);
+                yield* invalidate(LINKS);
+              }).pipe(transactional);
+            }
+          }
+        }
+        session.matches.set(taskId, link);
+        return link;
+      });
+
+      const recordFor = Effect.fnUntraced(function* (session: Session, everhourTaskId: string, day: string) {
+        const records = yield* api.records(session.key, session.userId, day, day);
+        return Option.fromNullishOr(records.find((record) => record.taskId === everhourTaskId));
+      });
+
+      const addBooked = Effect.fnUntraced(function* (taskId: string, day: string, seconds: number) {
+        yield* run(sql`
+          INSERT INTO everhour_bookings (task_id, day, booked_s, state, version)
+          VALUES (${taskId}, ${day}, ${seconds}, 'dirty', 1)
+          ON CONFLICT (task_id, day) DO UPDATE SET booked_s = booked_s + ${seconds}, state = 'dirty', note = NULL`);
+        yield* invalidate(BOOKINGS);
+      });
+
+      /**
+       * A run whose Everhour timer has stopped: count what it booked, from the
+       * record's history, and compare the day again. When Everhour stopped it
+       * (`pauseLinday`), linday's timer stops too, at Everhour's stop time.
+       */
+      const settleRun = Effect.fnUntraced(function* (session: Session, runRow: RunRow, pauseLinday: boolean) {
+        const day = runRow.day ?? "";
+        const everhourTaskId = runRow.everhourTaskId ?? "";
+        const startedAt = runRow.startedAt ?? "";
+        const record = yield* recordFor(session, everhourTaskId, day);
+        const entries = Option.match(record, {
+          onNone: () => [],
+          onSome: (found) => runEntries(found.history, { afterId: runRow.historyAfter, startedAt }, session.userId),
+        });
+        const booked = entries.reduce((sum, entry) => sum + entry.time, 0);
+        const now = yield* Clock.currentTimeMillis;
+        const last = entries[entries.length - 1];
+        const stoppedAtMs = last === undefined ? null : parseEverhourStamp(last.createdAt);
+        yield* Effect.gen(function* () {
+          yield* run(sql`DELETE FROM everhour_timer_runs WHERE id = ${runRow.id}`);
+          yield* invalidate(RUNS);
+          yield* addBooked(runRow.taskId, day, booked);
+          if (pauseLinday) {
+            const running = yield* loadRunning();
+            if (
+              Option.isSome(running) &&
+              running.value.id === runRow.taskId &&
+              running.value.runningSinceMs === runRow.startedAtMs
+            ) {
+              const atMs =
+                stoppedAtMs === null ? now : Math.min(now, Math.max(runRow.startedAtMs, stoppedAtMs));
+              yield* commands.execute({ _tag: "Pause", taskId: runRow.taskId, atMs }, origin).pipe(
+                Effect.catchTag("CommandRejected", () => Effect.void),
+              );
+            }
+          }
+        }).pipe(transactional);
+        return pauseLinday;
+      });
+
+      /**
+       * Notes the newest history entry of a run's record while its timer is
+       * still running (at the first check after it started, and before linday
+       * stops it), so that what it books is told apart from what was there,
+       * also a run its start replaced in the same second.
+       */
+      const markHistory = Effect.fnUntraced(function* (session: Session, runRow: RunRow) {
+        if (runRow.historyAfter !== null || runRow.everhourTaskId === null || runRow.day === null) return runRow;
+        const record = yield* recordFor(session, runRow.everhourTaskId, runRow.day);
+        const historyAfter = Option.match(record, { onNone: () => 0, onSome: (found) => lastHistoryId(found.history) });
+        yield* run(sql`UPDATE everhour_timer_runs SET history_after = ${historyAfter} WHERE id = ${runRow.id}`);
+        return { ...runRow, historyAfter };
+      });
+
+      const isRun = (timer: Option.Option<RunningTimer>, runRow: RunRow) =>
+        Option.isSome(timer) && timer.value.taskId === runRow.everhourTaskId && timer.value.startedAt === runRow.startedAt;
+
+      /** Stops the Everhour timer of a run, when it still runs, and counts what the run booked. */
+      const stopRun = Effect.fnUntraced(function* (session: Session, runRow: RunRow) {
+        const current = yield* api.currentTimer(session.key);
+        if (isRun(current, runRow)) {
+          const own = yield* markHistory(session, runRow);
+          yield* api.stopTimer(session.key);
+          yield* settleRun(session, own, false);
+        } else {
+          yield* settleRun(session, runRow, false);
+        }
+      });
+
+      const dropRun = Effect.fnUntraced(function* (id: number) {
+        yield* Effect.gen(function* () {
+          yield* run(sql`DELETE FROM everhour_timer_runs WHERE id = ${id}`);
+          yield* invalidate(RUNS);
+        }).pipe(transactional);
+      });
+
+      /** Brings Everhour's timer in line with linday's runs, oldest first. Returns notices for the user. */
+      const mirrorTimers = Effect.fnUntraced(function* (session: Session) {
+        const notices: string[] = [];
+        const runs = yield* loadRuns();
+        const now = yield* Clock.currentTimeMillis;
+        const today = dayOf(now, zone);
+        for (const [index, runRow] of runs.entries()) {
+          if (runRow.phase === "stopping") {
+            yield* stopRun(session, runRow);
+          } else if (runRow.phase === "cancelled") {
+            // Stopped before its start went out: its time goes as a correction.
+            yield* dropRun(runRow.id);
+          } else if (runRow.phase === "running") {
+            const current = yield* api.currentTimer(session.key);
+            if (isRun(current, runRow)) {
+              yield* markHistory(session, runRow);
+              continue;
+            }
+            yield* settleRun(session, runRow, true);
+            notices.push("Your Everhour timer was stopped outside linday, so linday stopped its timer too.");
+          } else {
+            const running = yield* loadRunning();
+            const stillRunning =
+              Option.isSome(running) &&
+              running.value.id === runRow.taskId &&
+              running.value.runningSinceMs === runRow.startedAtMs;
+            const day = dayOf(runRow.startedAtMs, zone);
+            const link = stillRunning && index === runs.length - 1 && day === today ? yield* linkFor(session, runRow.taskId) : null;
+            if (link === null || link.everhourTaskId === null) {
+              // Not mirrored: its time goes as a correction once it stops.
+              yield* dropRun(runRow.id);
+              continue;
+            }
+            const everhourTaskId = link.everhourTaskId;
+            const timer = yield* api.startTimer(session.key, everhourTaskId, day).pipe(
+              // The answer was lost: the timer may run anyway. Adopt it when it is
+              // ours, so its time is not counted twice.
+              Effect.catchIf(
+                (error) => error.reason === "unavailable" || error.reason === "invalidResponse",
+                (error) =>
+                  Effect.flatMap(api.currentTimer(session.key), (current) =>
+                    Option.isSome(current) &&
+                    current.value.taskId === everhourTaskId &&
+                    (parseEverhourStamp(current.value.startedAt) ?? 0) >= runRow.startedAtMs - PENDING_SLACK_MS
+                      ? Effect.succeed(current.value)
+                      : Effect.fail(error),
+                  ),
+              ),
+              Effect.catchIf(
+                (error) => error.reason === "locked" || error.reason === "rejected",
+                (error) =>
+                  Effect.gen(function* () {
+                    notices.push(`Everhour did not start the timer: ${error.message}`);
+                    return null;
+                  }),
+              ),
+            );
+            if (timer === null) {
+              yield* dropRun(runRow.id);
+              continue;
+            }
+            // Stopped or switched in linday while the start was on its way
+            // (the run is `cancelled` now): stop Everhour's timer right away.
+            yield* Effect.gen(function* () {
+              yield* run(sql`
+                UPDATE everhour_timer_runs
+                SET phase = CASE WHEN phase = 'wanted' AND EXISTS (
+                                   SELECT 1 FROM tasks WHERE id = ${runRow.taskId} AND running_since_ms = ${runRow.startedAtMs})
+                                 THEN 'running' ELSE 'stopping' END,
+                    day = ${day}, everhour_task_id = ${timer.taskId}, started_at = ${timer.startedAt}
+                WHERE id = ${runRow.id}`);
+              yield* invalidate(RUNS);
+            }).pipe(transactional);
+            const started = yield* loadRun(runRow.id);
+            if (Option.isSome(started) && started.value.phase === "stopping") yield* stopRun(session, started.value);
+          }
+        }
+        return notices;
+      });
+
+      /**
+       * The one linday task an Everhour task books to: by its choice, or for a
+       * Linear task without one, by the key at the end of the Everhour task's
+       * name (then remembered). `null` when there is none, or several.
+       */
+      const lindayTaskFor = Effect.fnUntraced(function* (everhourTaskId: string, everhourTaskName: string | null) {
+        const linked = yield* loadTasksOf(everhourTaskId);
+        if (linked.length > 0) return linked.length === 1 ? linked[0]!.taskId : null;
+        const key = everhourTaskName === null ? null : keyOfTaskName(everhourTaskName);
+        if (key === null || everhourTaskName === null) return null;
+        const byKey = yield* loadTaskByKey(key);
+        if (byKey.length !== 1) return null;
+        const taskId = byKey[0]!.taskId;
+        yield* Effect.gen(function* () {
+          yield* run(sql`
+            INSERT INTO everhour_task_links (task_id, everhour_task_id, everhour_task_name, matched_by)
+            VALUES (${taskId}, ${everhourTaskId}, ${everhourTaskName}, 'key')
+            ON CONFLICT (task_id) DO NOTHING`);
+          yield* invalidate(LINKS);
+        }).pipe(transactional);
+        return taskId;
+      });
+
+      /**
+       * A timer started in Everhour (on the web, the phone, or by switching
+       * there) on a task linday knows: linday's timer follows it, from
+       * Everhour's start, and stopping it in linday stops Everhour's.
+       */
+      const followEverhourTimer = Effect.fnUntraced(function* (session: Session) {
+        if ((yield* loadRuns()).length > 0) return;
+        const current = yield* api.currentTimer(session.key);
+        if (Option.isNone(current)) return;
+        const timer = current.value;
+        const startedAtMs = parseEverhourStamp(timer.startedAt);
+        if (startedAtMs === null) return;
+        const taskId = yield* lindayTaskFor(timer.taskId, timer.taskName);
+        if (taskId === null) return;
+        const now = yield* Clock.currentTimeMillis;
+        yield* Effect.gen(function* () {
+          const before = yield* loadRunning();
+          if (Option.isNone(before) || before.value.id !== taskId) {
+            yield* commands.execute({ _tag: "Start", taskId }, origin);
+            if (startedAtMs < now && dayOf(startedAtMs, zone) === dayOf(now, zone)) {
+              yield* commands
+                .execute({ _tag: "CorrectRunningStart", taskId, atMs: startedAtMs }, origin)
+                .pipe(Effect.catchTag("CommandRejected", () => Effect.void));
+            }
+          }
+          const running = yield* loadRunning();
+          if (Option.isNone(running) || running.value.id !== taskId) return;
+          yield* run(sql`
+            INSERT INTO everhour_timer_runs (task_id, started_at_ms, phase, day, everhour_task_id, started_at)
+            VALUES (${taskId}, ${running.value.runningSinceMs}, 'running', ${dayOf(startedAtMs, zone)},
+                    ${timer.taskId}, ${timer.startedAt})`);
+          yield* invalidate(RUNS);
+        }).pipe(
+          transactional,
+          // A finished task does not start again; Everhour's timer runs on alone.
+          Effect.catchTag("CommandRejected", () => Effect.void),
+        );
+      });
+
+      /**
+       * Reads Everhour's totals of recent days and shows what a record holds
+       * beyond linday's share as an entry of Everhour's. Runs after the timers
+       * and corrections, so linday's share is up to date; a running timer is
+       * not in a record yet, on either side.
+       */
+      const pull = Effect.fnUntraced(function* (session: Session) {
+        const today = dayOf(yield* Clock.currentTimeMillis, zone);
+        const range = { from: addDays(today, 1 - PULL_DAYS), to: today };
+        const records = (yield* api.records(session.key, session.userId, range.from, range.to)).flatMap((record) =>
+          record.taskId === null ? [] : [{ ...record, taskId: record.taskId }],
+        );
+        yield* Effect.gen(function* () {
+          yield* run(sql`DELETE FROM everhour_records WHERE day >= ${range.from} AND day <= ${range.to}`);
+          for (const record of records) {
+            yield* run(sql`
+              INSERT INTO everhour_records (everhour_task_id, everhour_task_name, day, seconds)
+              VALUES (${record.taskId}, ${record.taskName ?? record.taskId}, ${record.day}, ${record.seconds})
+              ON CONFLICT (everhour_task_id, day) DO UPDATE SET seconds = excluded.seconds`);
+          }
+          yield* invalidate(RECORDS);
+        }).pipe(transactional);
+
+        // Everhour tasks with time but no linday task yet: match Linear tasks by key.
+        const known = new Set((yield* loadLinked()).map((link) => link.everhourTaskId));
+        for (const record of records) {
+          if (record.seconds > 0 && !known.has(record.taskId)) {
+            known.add(record.taskId);
+            yield* lindayTaskFor(record.taskId, record.taskName);
+          }
+        }
+
+        const tasksOf = new Map<string, string[]>();
+        for (const link of yield* loadLinked()) {
+          tasksOf.set(link.everhourTaskId, [...(tasksOf.get(link.everhourTaskId) ?? []), link.taskId]);
+        }
+        const booked = new Map((yield* loadBooked(range)).map((row) => [`${row.taskId}|${row.day}`, row.bookedS]));
+
+        const wanted = new Map<string, { taskId: string; day: string; ms: number }>();
+        for (const record of records) {
+          const taskIds = tasksOf.get(record.taskId) ?? [];
+          if (taskIds.length !== 1) continue;
+          const taskId = taskIds[0]!;
+          const beyond = record.seconds - (booked.get(`${taskId}|${record.day}`) ?? 0);
+          wanted.set(pulledEntryId(taskId, record.day), { taskId, day: record.day, ms: Math.max(0, beyond) * 1000 });
+        }
+
+        const execute = (command: Command) =>
+          commands.execute(command, origin).pipe(Effect.catchTag("CommandRejected", () => Effect.void));
+        for (const entry of yield* loadPulled(range)) {
+          const want = wanted.get(entry.id);
+          wanted.delete(entry.id);
+          if (want === undefined || want.ms === 0) {
+            yield* execute({ _tag: "DeleteTimeEntry", entryId: entry.id });
+          } else if (want.ms !== entry.durationMs) {
+            yield* execute({ _tag: "EditTimeEntry", entryId: entry.id, time: { _tag: "Duration", durationMs: want.ms } });
+          }
+        }
+        for (const [id, want] of wanted) {
+          if (want.ms > 0) {
+            yield* execute({
+              _tag: "AddTimeEntry",
+              id,
+              taskId: want.taskId,
+              time: { _tag: "Duration", day: want.day, durationMs: want.ms },
+            });
+          }
+        }
+      });
+
+      /** Ends a correction: the booked amount moves, and the day is settled unless it changed meanwhile. */
+      const settle = Effect.fnUntraced(function* (
+        row: BookingRow,
+        outcome: { readonly bookedDelta: number; readonly state: "synced" | "refused"; readonly note: string | null },
+      ) {
+        yield* Effect.gen(function* () {
+          yield* run(sql`
+            UPDATE everhour_bookings
+            SET booked_s = booked_s + ${outcome.bookedDelta},
+                pending_delta_s = NULL, pending_since = NULL,
+                state = CASE WHEN version = ${row.version} THEN ${outcome.state} ELSE 'dirty' END,
+                note = CASE WHEN version = ${row.version} THEN ${outcome.note} ELSE NULL END
+            WHERE task_id = ${row.taskId} AND day = ${row.day}`);
+          yield* invalidate(BOOKINGS);
+        }).pipe(transactional);
+      });
+
+      const failedOutcome = (error: EverhourError) =>
+        ({
+          bookedDelta: 0,
+          state: "refused",
+          note: error.reason === "locked" ? "Everhour has locked this day." : `Everhour refused the change: ${error.message}`,
+        }) as const;
+
+      /** Sends one day's correction. Fails only when Everhour cannot be reached. */
+      const correct = Effect.fnUntraced(function* (session: Session, row: BookingRow, everhourTaskId: string) {
+        let booked = row.bookedS;
+        if (row.pendingDeltaS !== null && row.pendingSince !== null) {
+          const pending = { deltaS: row.pendingDeltaS, since: row.pendingSince };
+          const record = yield* recordFor(session, everhourTaskId, row.day);
+          const arrived = Option.isSome(record) && pendingArrived(record.value.history, pending, session.userId);
+          if (arrived) booked += pending.deltaS;
+          yield* run(sql`
+            UPDATE everhour_bookings SET booked_s = ${booked}, pending_delta_s = NULL, pending_since = NULL
+            WHERE task_id = ${row.taskId} AND day = ${row.day}`).pipe(transactional);
+        }
+        const localS = Option.match(yield* loadLocalS({ taskId: row.taskId, day: row.day }), {
+          onNone: () => 0,
+          onSome: (found) => found.total,
+        });
+        const delta = correctionFor(localS, booked);
+        const settled = { ...row, bookedS: booked };
+        if (delta === 0) return yield* settle(settled, { bookedDelta: 0, state: "synced", note: null });
+
+        const markPending = Effect.flatMap(Clock.currentTimeMillis, (now) =>
+          run(sql`
+            UPDATE everhour_bookings SET pending_delta_s = ${delta}, pending_since = ${everhourStamp(now - PENDING_SLACK_MS)}
+            WHERE task_id = ${row.taskId} AND day = ${row.day}`).pipe(transactional),
+        );
+
+        if (delta > 0) {
+          yield* markPending;
+          const sent = yield* api
+            .addTime(session.key, { userId: session.userId, taskId: everhourTaskId, day: row.day, seconds: delta })
+            .pipe(
+              Effect.as(Option.none<EverhourError>()),
+              Effect.catchIf(
+                (error) => error.reason === "locked" || error.reason === "rejected",
+                (error) => Effect.succeed(Option.some(error)),
+              ),
+            );
+          return yield* settle(
+            settled,
+            Option.match(sent, {
+              onNone: () => ({ bookedDelta: delta, state: "synced", note: null }) as const,
+              onSome: failedOutcome,
+            }),
+          );
+        }
+
+        // Taking time back: Everhour cannot subtract, so the record is set.
+        // What Everhour no longer holds is not taken back twice, and time
+        // added there meanwhile (seen in the history) is put back on top.
+        const record = yield* recordFor(session, everhourTaskId, row.day);
+        if (Option.isNone(record) || record.value.seconds === 0) {
+          return yield* settle(settled, { bookedDelta: delta, state: "synced", note: null });
+        }
+        if (record.value.locked) {
+          return yield* settle(settled, failedOutcome(new EverhourError({ reason: "locked", message: "locked" })));
+        }
+        const target = Math.max(0, record.value.seconds + delta);
+        yield* markPending;
+        const updated = yield* api.setTime(session.key, record.value.id, target).pipe(
+          Effect.map((result): TimeRecord | EverhourError => result),
+          Effect.catchIf(
+            (error) => error.reason === "locked" || error.reason === "rejected",
+            (error) => Effect.succeed(error),
+          ),
+        );
+        if (updated instanceof EverhourError) return yield* settle(settled, failedOutcome(updated));
+        const last = updated.history[updated.history.length - 1];
+        const addedMeanwhile = last?.previousTime == null ? 0 : last.previousTime - record.value.seconds;
+        if (addedMeanwhile > 0) yield* api.setTime(session.key, record.value.id, target + addedMeanwhile);
+        return yield* settle(settled, { bookedDelta: delta, state: "synced", note: null });
+      });
+
+      /** Sends the corrections of every changed day whose timer is not running. */
+      const sendCorrections = Effect.fnUntraced(function* (session: Session) {
+        const busy = new Set((yield* loadRuns()).map((runRow) => runRow.taskId));
+        for (const row of yield* loadDirty()) {
+          if (busy.has(row.taskId)) continue;
+          // A day that matches needs no Everhour task, and no request.
+          if (row.pendingDeltaS === null) {
+            const localS = Option.match(yield* loadLocalS({ taskId: row.taskId, day: row.day }), {
+              onNone: () => 0,
+              onSome: (found) => found.total,
+            });
+            if (correctionFor(localS, row.bookedS) === 0) {
+              yield* settle(row, { bookedDelta: 0, state: "synced", note: null });
+              continue;
+            }
+          }
+          const link = yield* linkFor(session, row.taskId);
+          if (link === null || link.everhourTaskId === null) continue;
+          yield* correct(session, row, link.everhourTaskId);
+        }
+      });
+
+      const recordOutcome = Effect.fnUntraced(function* (outcome: {
+        readonly syncedAtMs: number | null;
+        readonly error: string | null;
+      }) {
+        if (outcome.syncedAtMs === null) {
+          yield* run(sql`UPDATE integration_connections SET last_error = ${outcome.error}
+                         WHERE integration_id = ${EVERHOUR}`);
+        } else {
+          yield* run(sql`UPDATE integration_connections
+                         SET last_sync_at_ms = ${outcome.syncedAtMs}, last_error = ${outcome.error}
+                         WHERE integration_id = ${EVERHOUR}`);
+        }
+        yield* invalidate(CONNECTIONS);
+      }, transactional);
+
+      const syncOnce = Effect.gen(function* () {
+        const creds = yield* credentials.pipe(
+          Effect.catchTag("SecretUnavailable", (error) =>
+            Effect.as(recordOutcome({ syncedAtMs: null, error: error.message }), Option.none()),
+          ),
+        );
+        if (Option.isNone(creds)) return;
+        const session: Session = { ...creds.value, matches: new Map() };
+        yield* Effect.gen(function* () {
+          const notices = yield* mirrorTimers(session);
+          yield* followEverhourTimer(session);
+          yield* sendCorrections(session);
+          yield* pull(session);
+          return notices;
+        }).pipe(
+          Effect.matchEffect({
+            onFailure: (error) => recordOutcome({ syncedAtMs: null, error: error.message }),
+            onSuccess: (notices) =>
+              Effect.flatMap(Clock.currentTimeMillis, (now) =>
+                recordOutcome({ syncedAtMs: now, error: notices.length === 0 ? null : notices.join(" ") }),
+              ),
+          }),
+        );
+      });
+
+      const sync = oneAtATime.withPermits(1)(syncOnce).pipe(Effect.withSpan("EverhourSync.sync"));
+
+      /** Stops Everhour's timer when linday runs it (best effort), then forgets the key. */
+      const disconnect = oneAtATime
+        .withPermits(1)(
+          Effect.gen(function* () {
+            const creds = yield* credentials.pipe(
+              Effect.catchTag("SecretUnavailable", () => Effect.succeed(Option.none())),
+            );
+            if (Option.isSome(creds)) {
+              const session: Session = { ...creds.value, matches: new Map() };
+              for (const runRow of yield* loadRuns()) {
+                if (runRow.phase === "running" || runRow.phase === "stopping") {
+                  yield* stopRun(session, runRow).pipe(Effect.ignore);
+                }
+              }
+            }
+            yield* Effect.gen(function* () {
+              yield* run(sql`DELETE FROM everhour_timer_runs`);
+              yield* run(sql`DELETE FROM integration_connections WHERE integration_id = ${EVERHOUR}`);
+              yield* invalidate([...CONNECTIONS, ...RUNS]);
+            }).pipe(transactional);
+          }),
+        )
+        .pipe(Effect.withSpan("EverhourSync.disconnect"));
+
+      const start = Effect.gen(function* () {
+        if (yield* Ref.getAndSet(started, true)) return;
+        const next = Queue.take(wake).pipe(Effect.timeoutOption(POLL));
+        yield* Effect.forkIn(Effect.forever(Effect.andThen(sync, next)), scope);
+      }).pipe(Effect.withSpan("EverhourSync.start"));
+
+      return EverhourSync.of({
+        connection,
+        connect,
+        disconnect,
+        sync,
+        start,
+        requestSync,
+        searchTasks,
+        taskLink,
+        chooseTask,
+        clearTask,
+        attention,
+        resolve,
+      });
+    }),
+  );
+}

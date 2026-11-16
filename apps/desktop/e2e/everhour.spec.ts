@@ -1,0 +1,88 @@
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import type { BrowserContext } from "@playwright/test";
+import { fakeLinear, type FakeIssue, KEY, ME, states } from "../../web/e2e/fakeLinear";
+import { EVERHOUR_KEY, fakeEverhour } from "./fakeEverhour";
+import { expect, test } from "./fixtures";
+
+/** Whether any file under `dir` contains `text` as is. */
+async function onDisk(dir: string, text: string): Promise<boolean> {
+  const needle = Buffer.from(text);
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile() && (await readFile(path.join(entry.parentPath, entry.name))).includes(needle)) return true;
+  }
+  return false;
+}
+
+test("Everhour's timer follows linday's and books the run once; the key stays encrypted across a restart", async ({
+  launchDesktop,
+}) => {
+  const issues: FakeIssue[] = [
+    { id: "i-241", identifier: "WEB-241", title: "Add a dark mode toggle", state: states("web").ready, team: "web", assignee: ME },
+  ];
+  const linear = fakeLinear(issues);
+  const everhour = fakeEverhour([
+    { id: "ev:241", name: "Add a dark mode toggle [WEB-241]" },
+    { id: "ev:2410", name: "Something else [WEB-2410]" },
+  ]);
+  const install = async (context: BrowserContext) => {
+    await linear.install(context);
+    await everhour.install(context);
+  };
+
+  const desktop = await launchDesktop({ beforeWindow: install });
+  const page = desktop.window;
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByLabel("Personal API key").fill(KEY);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByText("Connected to acme as Test User.")).toBeVisible();
+  await page.getByLabel("Everhour API key").fill(EVERHOUR_KEY);
+  await page.getByRole("button", { name: "Connect Everhour" }).click();
+  await expect(page.getByText("Everything you tracked is in Everhour.")).toBeVisible();
+
+  // Quit: the Everhour key is in no database file, neither as typed nor encoded.
+  await desktop.app.close();
+  expect({
+    key: await onDisk(desktop.userData, EVERHOUR_KEY),
+    keyAsBase64: await onDisk(desktop.userData, Buffer.from(EVERHOUR_KEY).toString("base64")),
+  }).toEqual({ key: false, keyAsBase64: false });
+
+  // After a restart the stored key still works: starting the imported issue
+  // starts Everhour's timer on the task with its key, and pausing stops it.
+  const relaunched = await launchDesktop({
+    beforeWindow: install,
+    // The key is revoked at the end; Chromium logs each refused request.
+    expectedConsoleErrors: /api\.everhour\.com.*status of 403/,
+  });
+  const window = relaunched.window;
+  const main = window.getByRole("main");
+  await window.getByRole("link", { name: /^Backlog/ }).click();
+  const row = main.getByText(issues[0]!.title);
+  await row.click({ button: "right" });
+  await window.getByRole("menuitem", { name: "Plan for" }).hover();
+  await window.getByRole("menuitem", { name: "Today" }).click();
+  await window.getByRole("link", { name: "Current", exact: true }).click();
+  await main.getByText(issues[0]!.title).click();
+  await main.getByRole("button", { name: "Start" }).click();
+  await expect.poll(everhour.runningTask).toBe("ev:241");
+  await expect(main.getByText("Add a dark mode toggle [WEB-241] (by issue key)")).toBeVisible();
+  await main.getByRole("button", { name: "Pause" }).click();
+  await expect.poll(everhour.runningTask).toBe(null);
+
+  // Everhour booked the run itself; linday sends nothing on top.
+  await window.getByRole("link", { name: "Settings" }).click();
+  await window.getByRole("button", { name: "Sync now" }).nth(1).click();
+  await expect(window.getByText("Everything you tracked is in Everhour.")).toBeVisible();
+  const today = everhour.writes[0]?.call === "start" ? everhour.writes[0].day : "";
+  expect({ writes: everhour.writes, timesheet: everhour.timesheet() }).toEqual({
+    writes: [{ call: "start", task: "ev:241", day: today }, { call: "stop" }],
+    timesheet: [{ task: "ev:241", date: today, seconds: 60 }],
+  });
+  expect(today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+  // A revoked key shows next to the navigation, on every page.
+  everhour.revoke();
+  await window.getByRole("button", { name: "Sync now" }).nth(1).click();
+  await window.getByRole("link", { name: "Current", exact: true }).click();
+  await expect(window.getByRole("link", { name: "Everhour: Everhour did not accept the API key." })).toBeVisible();
+});

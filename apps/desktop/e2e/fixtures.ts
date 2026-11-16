@@ -41,6 +41,8 @@ interface TestGlobals {
 export interface LaunchOptions {
   /** Runs before the window loads, e.g. to route its requests. */
   readonly beforeWindow?: (context: BrowserContext) => Promise<void>;
+  /** Console errors the test causes on purpose, such as a refused request it answers with 403. */
+  readonly expectedConsoleErrors?: RegExp;
 }
 
 /**
@@ -67,7 +69,8 @@ export const test = base.extend<{ launchDesktop: (options?: LaunchOptions) => Pr
       const window = await app.firstWindow();
       window.on("pageerror", (error) => errors.push(error.stack ?? error.message));
       window.on("console", (message) => {
-        if (message.type() === "error") errors.push(`${message.location().url}: ${message.text()}`);
+        const text = `${message.location().url}: ${message.text()}`;
+        if (message.type() === "error" && !options.expectedConsoleErrors?.test(text)) errors.push(text);
       });
       return {
         app,

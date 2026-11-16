@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import { DataExplorerTable } from "@/components/settings/DataExplorerTable";
 import { ExportImportCard } from "@/components/settings/ExportImportCard";
 import { DangerZoneCard } from "@/components/settings/DangerZoneCard";
+import { EverhourCard } from "@/components/settings/EverhourCard";
 import { LinearCard } from "@/components/settings/LinearCard";
 
 const TABS = ["General", "Admin Explorer"] as const;
@@ -43,6 +44,7 @@ export function SettingsView() {
         {activeTab === "General" && (
           <div className="mx-auto flex max-w-3xl flex-col gap-5">
             <LinearCard />
+            <EverhourCard />
           </div>
         )}
         {activeTab === "Admin Explorer" && (

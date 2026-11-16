@@ -11,6 +11,7 @@ import { Separator } from "@/components/ui/separator";
 import { Breadcrumb, BreadcrumbList, BreadcrumbItem, BreadcrumbPage } from "@/components/ui/breadcrumb";
 import { type BadgeStatus, StatusBadge, taskBadge } from "@/components/todo/StatusBadge";
 import { EstimatePicker } from "@/components/todo/EstimatePicker";
+import { EverhourTaskPicker } from "@/components/todo/EverhourTaskPicker";
 import { LabelPicker } from "@/components/todo/LabelPicker";
 import { LabelBadge } from "@/components/todo/LabelBadge";
 import { TimeEntryList } from "@/components/todo/TimeEntryList";
@@ -241,6 +242,8 @@ export function TodoDetailView({ todoId: taskId }: TodoDetailViewProps) {
                 <LabelPicker taskId={taskId} currentLabels={task.labels} />
               </div>
             </div>
+
+            <EverhourTaskPicker taskId={taskId} fromLinear={fromLinear} />
 
             <Separator />
 
