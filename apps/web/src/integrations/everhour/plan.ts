@@ -56,6 +56,15 @@ export const matchByKey = (key: string, found: ReadonlyArray<EverhourTaskRef>): 
 export const localSeconds = (ms: number): number => Math.ceil(ms / 60_000) * 60;
 
 /**
+ * The part of a running linday timer before Everhour's timer started (its
+ * start was moved earlier, or Everhour's timer started late), in seconds:
+ * linday's to send, as Everhour's timer books only from its own start. Whole
+ * minutes, rounded down: the timer's run is rounded up and covers the rest.
+ */
+export const earlySeconds = (lindayStartMs: number, everhourStartMs: number): number =>
+  Math.floor(Math.max(0, everhourStartMs - lindayStartMs) / 60_000) * 60;
+
+/**
  * What to add to (or, negative, take from) Everhour so that linday's share of
  * the record matches its own time; 0 within a minute, which Everhour cannot
  * hold anyway (a timer run is rounded up to whole minutes).

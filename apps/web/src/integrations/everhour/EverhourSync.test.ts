@@ -373,6 +373,23 @@ test("connecting while the Everhour timer already runs on the task: linday takes
   expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 5_400 }]);
 });
 
+test("connecting while Everhour's timer runs on the task since later than linday's: the time before goes at once", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T08:00`);
+      yield* linearTask("a", "WEB-241");
+      yield* exec({ _tag: "Start", taskId: "a" });
+      ev.timer = { taskId: "ev:241", day: DAY, startedMs: ms(`${DAY}T08:30`) };
+      yield* at(`${DAY}T09:00`);
+      const sync = yield* connect;
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([{ call: "add", task: "ev:241", day: DAY, seconds: 1_800 }]);
+});
+
 test("connecting while linday's timer runs and Everhour's does not: Everhour starts now, the time before is sent", async () => {
   const ev = everhour();
   await run(
@@ -391,8 +408,8 @@ test("connecting while linday's timer runs and Everhour's does not: Everhour sta
   );
   expect(ev.calls).toEqual([
     { call: "start", task: "ev:241", day: DAY },
-    { call: "stop" },
     { call: "add", task: "ev:241", day: DAY, seconds: 3_600 },
+    { call: "stop" },
   ]);
   expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 5_400 }]);
 });
@@ -810,6 +827,151 @@ test("pausing while Everhour's timer is being started stops it, and linday's tim
   expect(ev.timer).toBe(null);
   expect(ev.calls).toEqual([{ call: "start", task: "ev:241", day: DAY }, { call: "stop" }]);
   expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 60 }]);
+});
+
+test("moving a running timer's start goes to Everhour at once, and nothing more when it stops", async () => {
+  const ev = everhour();
+  const steps = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      // Everhour's timer starts 20 seconds later: the minute before it is
+      // linday's to send, the 20 seconds are in the timer's rounded-up run.
+      yield* at(`${DAY}T09:00:20`);
+      yield* sync.sync;
+      yield* at(`${DAY}T09:10`);
+      yield* exec({ _tag: "CorrectRunningStart", taskId: "a", atMs: ms(`${DAY}T08:00`) });
+      yield* sync.sync;
+      const earlier = timesheet(ev);
+      yield* exec({ _tag: "CorrectRunningStart", taskId: "a", atMs: ms(`${DAY}T08:30`) });
+      yield* sync.sync;
+      const later = timesheet(ev);
+      yield* at(`${DAY}T09:30`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.sync;
+      yield* sync.sync;
+      return { earlier, later, bookings: yield* bookings };
+    }),
+  );
+  expect(steps).toEqual({
+    earlier: [{ task: "ev:241", day: DAY, seconds: 3_600 }],
+    later: [{ task: "ev:241", day: DAY, seconds: 1_800 }],
+    bookings: [{ taskId: "a", day: DAY, bookedS: 3_600, state: "synced" }],
+  });
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "add", task: "ev:241", day: DAY, seconds: 3_600 },
+    { call: "set", task: "ev:241", day: DAY, seconds: 1_800 },
+    { call: "stop" },
+  ]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 3_600 }]);
+});
+
+test("a timer stopped in Everhour after its start was moved stops linday's too", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      yield* at(`${DAY}T09:10`);
+      yield* exec({ _tag: "CorrectRunningStart", taskId: "a", atMs: ms(`${DAY}T08:00`) });
+      yield* sync.sync;
+      stopTimer(ev, ms(`${DAY}T09:25`));
+      yield* at(`${DAY}T09:26`);
+      yield* sync.sync;
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      return {
+        running: yield* sql`SELECT running_since_ms FROM tasks WHERE id = 'a'`,
+        entries: yield* sql`SELECT started_at_ms, ended_at_ms FROM time_entries`,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    running: [{ runningSinceMs: null }],
+    entries: [{ startedAtMs: ms(`${DAY}T08:00`), endedAtMs: ms(`${DAY}T09:25`) }],
+  });
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 5_100 }]);
+});
+
+test("a start moved before Everhour's timer started still starts it, and the time before goes at once", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* at(`${DAY}T09:05`);
+      yield* exec({ _tag: "CorrectRunningStart", taskId: "a", atMs: ms(`${DAY}T08:30`) });
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "add", task: "ev:241", day: DAY, seconds: 2_100 },
+    { call: "stop" },
+  ]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 3_600 }]);
+});
+
+test("moving the start while Everhour's timer is being started keeps it running", async () => {
+  const ev = everhour();
+  const running = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      ev.duringStart = Effect.gen(function* () {
+        yield* at(`${DAY}T09:00:05`);
+        yield* exec({ _tag: "CorrectRunningStart", taskId: "a", atMs: ms(`${DAY}T08:00`) });
+      }).pipe(Effect.orDie, Effect.provideContext(yield* Effect.context<TestServices>()));
+      yield* sync.sync;
+      return ev.timer?.taskId;
+    }),
+  );
+  expect(running).toBe("ev:241");
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "add", task: "ev:241", day: DAY, seconds: 3_600 },
+  ]);
+});
+
+test("a timer started in Everhour while linday's already runs on the task: the time before goes at once", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* exec({ _tag: "CreateTask", id: "m", title: "Team meeting" });
+      const sync = yield* connect;
+      // No Everhour task yet: linday's timer runs alone.
+      yield* exec({ _tag: "Start", taskId: "m" });
+      yield* sync.sync;
+      yield* sync.chooseTask("m", TASKS[2]!);
+      startInEverhour(ev, "ev:ops7", DAY, ms(`${DAY}T09:15`));
+      yield* at(`${DAY}T09:16`);
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      yield* exec({ _tag: "Pause", taskId: "m" });
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([{ call: "add", task: "ev:ops7", day: DAY, seconds: 900 }, { call: "stop" }]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:ops7", day: DAY, seconds: 1_800 }]);
 });
 
 test("switching tasks while Everhour's timer is being started books the first run once", async () => {
