@@ -627,6 +627,76 @@ test("a timer started in Everhour runs in linday from its start, and pausing in 
   expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 1_800 }]);
 });
 
+test("a timer started in Everhour on a task linday has none for shows as a task of its own, also after it was finished", async () => {
+  const ev = everhour();
+  const NEXT = "2026-11-13";
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      const sync = yield* connect;
+      startInEverhour(ev, "ev:ops7", DAY, ms(`${DAY}T09:00`));
+      yield* at(`${DAY}T09:10`);
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      const tasks = sql`SELECT id, title, status, running_since_ms FROM tasks`;
+      const firstDay = yield* tasks;
+      const onBoard = yield* sql`SELECT task_id, day FROM task_days`;
+      yield* at(`${DAY}T09:30`);
+      yield* exec({ _tag: "Pause", taskId: "everhour:ev:ops7" });
+      yield* sync.sync;
+      const entries = (yield* entriesOf("everhour:ev:ops7")).map(({ durationMs, source }) => ({ durationMs, source }));
+      yield* exec({ _tag: "Finish", taskId: "everhour:ev:ops7" });
+      yield* at(`${NEXT}T10:00`);
+      yield* exec({ _tag: "DayChange" });
+      startInEverhour(ev, "ev:ops7", NEXT, ms(`${NEXT}T10:00`));
+      yield* at(`${NEXT}T10:05`);
+      yield* sync.sync;
+      return { firstDay, onBoard, entries, nextDay: yield* tasks, elsewhere: (yield* sync.attention).elsewhere };
+    }),
+  );
+  expect(result).toEqual({
+    firstDay: [{ id: "everhour:ev:ops7", title: "Standup [OPS-7]", status: "started", runningSinceMs: ms(`${DAY}T09:00`) }],
+    onBoard: [{ taskId: "everhour:ev:ops7", day: DAY }],
+    // Everhour's booking of the run is linday's own entry, not pulled again.
+    entries: [{ durationMs: 1_800_000, source: "timer" }],
+    nextDay: [{ id: "everhour:ev:ops7", title: "Standup [OPS-7]", status: "started", runningSinceMs: ms(`${NEXT}T10:00`) }],
+    elsewhere: [],
+  });
+  expect(ev.calls).toEqual([{ call: "stop" }]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:ops7", day: DAY, seconds: 1_800 }]);
+});
+
+test("a timer started in Everhour on a task several linday tasks book to, or one the user unlinked, starts nothing", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* exec({ _tag: "CreateTask", id: "m", title: "Team meeting" });
+      yield* exec({ _tag: "CreateTask", id: "r", title: "Retro" });
+      const sync = yield* connect;
+      yield* sync.chooseTask("m", TASKS[2]!);
+      yield* sync.chooseTask("r", TASKS[2]!);
+      startInEverhour(ev, "ev:ops7", DAY, ms(`${DAY}T09:00`));
+      yield* at(`${DAY}T09:10`);
+      yield* sync.sync;
+      // The task made for an Everhour task once, then unlinked by the user.
+      yield* exec({ _tag: "CreateTask", id: "everhour:ev:241", title: "Dark mode toggle [WEB-241]" });
+      startInEverhour(ev, "ev:241", DAY, ms(`${DAY}T09:20`));
+      yield* at(`${DAY}T09:30`);
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql`SELECT id, running_since_ms FROM tasks ORDER BY id`;
+    }),
+  );
+  expect(result).toEqual([
+    { id: "everhour:ev:241", runningSinceMs: null },
+    { id: "m", runningSinceMs: null },
+    { id: "r", runningSinceMs: null },
+  ]);
+});
+
 test("switching tasks in Everhour switches linday's timer at the same time", async () => {
   const ev = everhour();
   const result = await run(

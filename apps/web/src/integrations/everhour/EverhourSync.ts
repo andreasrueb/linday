@@ -1,4 +1,4 @@
-import { type Command, type DomainEvent, dayOf, type Origin } from "@linday/shared";
+import { type Command, type DomainEvent, dayOf, type Origin, TaskStatus } from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -218,6 +218,7 @@ export interface EverhourAttention {
 }
 
 const RunningTaskRow = Schema.Struct({ id: Schema.String, runningSinceMs: Schema.Int });
+const StatusRow = Schema.Struct({ status: TaskStatus });
 const TaskDay = Schema.Struct({ taskId: Schema.String, day: Schema.String });
 const Total = Schema.Struct({ total: Schema.Int });
 const KeyRow = Schema.Struct({ key: Schema.NullOr(Schema.String) });
@@ -241,6 +242,14 @@ const RECORDS: ReadonlyArray<TableName> = ["everhour_records"];
 /** The ids of the entries a pull writes: `everhour:<task>:<day>`. */
 const PULLED_PREFIX = `${EVERHOUR}:`;
 const pulledEntryId = (taskId: string, day: string) => `${PULLED_PREFIX}${taskId}:${day}`;
+
+/**
+ * The linday task made for an Everhour task linday had none for, when its
+ * timer runs (a shared meeting ticket nobody assigned to the user). Stable,
+ * so the same Everhour task always gets the same linday task.
+ */
+const followedTaskId = (everhourTaskId: string) => `${PULLED_PREFIX}${everhourTaskId}`;
+const isFollowedTask = (taskId: string) => taskId.startsWith(PULLED_PREFIX);
 
 /** How many days back Everhour's totals are read, today included. */
 const PULL_DAYS = 14;
@@ -350,6 +359,11 @@ export class EverhourSync extends Context.Service<
         Request: Schema.Void,
         Result: RunningTaskRow,
         execute: () => sql`SELECT id, running_since_ms FROM tasks WHERE running_since_ms IS NOT NULL`,
+      });
+      const loadStatus = findOne({
+        Request: Schema.String,
+        Result: StatusRow,
+        execute: (taskId) => sql`SELECT status FROM tasks WHERE id = ${taskId}`,
       });
       const loadLocalS = findOne({
         Request: TaskDay,
@@ -798,8 +812,11 @@ export class EverhourSync extends Context.Service<
 
       /**
        * A timer started in Everhour (on the web, the phone, or by switching
-       * there) on a task linday knows: linday's timer follows it, from
-       * Everhour's start, and stopping it in linday stops Everhour's.
+       * there): linday's timer follows it, from Everhour's start, and stopping
+       * it in linday stops Everhour's. An Everhour task linday has no task for
+       * gets one, booked to it; it starts again when finished, since only
+       * Everhour says when it is worked on. A task the user unlinked from it,
+       * or several tasks booking to it, are left alone.
        */
       const followEverhourTimer = Effect.fnUntraced(function* (session: Session) {
         if ((yield* loadRuns()).length > 0) return;
@@ -808,10 +825,25 @@ export class EverhourSync extends Context.Service<
         const timer = current.value;
         const startedAtMs = parseEverhourStamp(timer.startedAt);
         if (startedAtMs === null) return;
-        const taskId = yield* lindayTaskFor(timer.taskId, timer.taskName);
-        if (taskId === null) return;
+        const known = yield* lindayTaskFor(timer.taskId, timer.taskName);
+        if (known === null && (yield* loadTasksOf(timer.taskId)).length > 0) return;
+        const taskId = known ?? followedTaskId(timer.taskId);
+        const status = Option.map(yield* loadStatus(taskId), (row) => row.status);
+        if (known === null && Option.isSome(status)) return;
         const now = yield* Clock.currentTimeMillis;
         yield* Effect.gen(function* () {
+          if (known === null) {
+            const name = timer.taskName?.trim() || timer.taskId;
+            yield* commands.execute({ _tag: "CreateTask", id: taskId, title: name }, origin);
+            yield* run(sql`
+              INSERT INTO everhour_task_links (task_id, everhour_task_id, everhour_task_name, matched_by)
+              VALUES (${taskId}, ${timer.taskId}, ${name}, 'picked')
+              ON CONFLICT (task_id) DO UPDATE SET everhour_task_id = excluded.everhour_task_id,
+                everhour_task_name = excluded.everhour_task_name, matched_by = excluded.matched_by`);
+            yield* invalidate(LINKS);
+          } else if (isFollowedTask(taskId) && Option.contains(status, "done")) {
+            yield* commands.execute({ _tag: "Reopen", taskId }, origin);
+          }
           const before = yield* loadRunning();
           if (Option.isNone(before) || before.value.id !== taskId) {
             yield* commands.execute({ _tag: "Start", taskId }, origin);
