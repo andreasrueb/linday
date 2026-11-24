@@ -1,13 +1,13 @@
 import { useEffect } from "react";
-import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { BarChart3, CalendarDays, Inbox, Search, Settings, Sun } from "lucide-react";
+import { BarChart3, CalendarDays, Inbox, Settings, Sun } from "lucide-react";
 import { backlogAtom, runningTimerAtom } from "@/atoms/data";
 import { useNow } from "@/atoms/clock";
 import { linearKeysAtom } from "@/atoms/linear";
 import { useToday } from "@/atoms/today";
-import { backlogOpenAtom, paletteAtom } from "@/atoms/ui";
+import { backlogOpenAtom } from "@/atoms/ui";
 import { desktop } from "@/lib/desktop";
 import { formatMs } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -37,7 +37,6 @@ export function TopBar() {
   const keys = AsyncResult.getOrElse(useAtomValue(linearKeysAtom), () => NO_KEYS);
   const now = useNow(running !== null);
   const [backlogOpen, setBacklogOpen] = useAtom(backlogOpenAtom);
-  const setPalette = useAtomSet(paletteAtom);
   const onBacklogPage = pathname === "/backlog";
 
   // ⌘1-3 switch tabs, ⌘B toggles the backlog drawer.
@@ -88,15 +87,6 @@ export function TopBar() {
       </nav>
 
       <div className={cn("ml-auto flex items-center gap-1", noDrag)}>
-        <button
-          onClick={() => setPalette("search")}
-          aria-label="Search or run a command"
-          className="mr-1 flex h-[26px] items-center gap-1.5 rounded-md border bg-background pl-2 pr-1.5 text-[12px] text-muted-foreground hover:border-primary/50"
-        >
-          <Search className="size-[13px]" />
-          Search
-          <kbd className="rounded border bg-muted px-1 font-sans text-[11px]">⌘K</kbd>
-        </button>
         <EverhourStatus />
         {running !== null && (
           <Link
