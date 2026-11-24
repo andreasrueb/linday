@@ -1,11 +1,11 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef } from "react";
 import { DragDropContext, type DropResult } from "@hello-pangea/dnd";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { backlogAtom, commandsFn } from "@/atoms/data";
-import { useToday } from "@/atoms/today";
+import { useAtomSet } from "@effect/atom-react";
+import { useBacklog } from "@/atoms/backlog";
+import { commandsFn } from "@/atoms/data";
+import { dropAfter } from "@/lib/backlogView";
 
-/** The droppable id of the backlog drawer. */
+/** The droppable id of the backlog drawer, and of the backlog list when it is not grouped. */
 export const BACKLOG_DROPPABLE = "backlog";
 
 type DropHandler = (result: DropResult) => void;
@@ -15,12 +15,12 @@ const HandlerContext = createContext<{ current: DropHandler | null }>({ current:
 /**
  * One drag context for the backlog drawer and the board of the current view,
  * so a task can be dragged between them. Reordering inside the drawer is
- * handled here; every other drop goes to the view's handler (`useDropHandler`).
+ * handled here, against the tasks it shows; every other drop goes to the
+ * view's handler (`useDropHandler`).
  */
 export function BoardDnd({ children }: { children: ReactNode }) {
   const viewHandler = useRef<DropHandler | null>(null);
-  const today = useToday();
-  const backlog = AsyncResult.getOrElse(useAtomValue(backlogAtom(today)), () => []);
+  const { visible, view } = useBacklog();
   const runCommands = useAtomSet(commandsFn);
 
   const onDragEnd = useCallback(
@@ -29,14 +29,15 @@ export function BoardDnd({ children }: { children: ReactNode }) {
       if (!destination) return;
       if (source.droppableId === destination.droppableId && source.index === destination.index) return;
       if (source.droppableId === BACKLOG_DROPPABLE && destination.droppableId === BACKLOG_DROPPABLE) {
-        const others = backlog.filter((task) => task.id !== taskId);
-        const afterTaskId = destination.index > 0 ? (others[destination.index - 1]?.id ?? null) : null;
-        runCommands([{ _tag: "ReorderTask", taskId, afterTaskId }]);
+        // A sorted backlog has no place to drop into: the task goes back where the sort puts it.
+        if (view.sort === "manual") {
+          runCommands([{ _tag: "ReorderTask", taskId, afterTaskId: dropAfter(visible, taskId, destination.index) }]);
+        }
         return;
       }
       viewHandler.current?.(result);
     },
-    [backlog, runCommands],
+    [visible, view.sort, runCommands],
   );
 
   return (

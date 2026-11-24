@@ -6,17 +6,20 @@ import { cn } from "@/lib/utils";
 import { formatEstimate, formatShortDate } from "@/lib/format";
 import { StatusBadge, taskBadge } from "@/components/todo/StatusBadge";
 import { LabelBadge } from "@/components/todo/LabelBadge";
+import { Highlighted } from "./Highlighted";
 import type { TaskSummary } from "@/data/Reads";
 
 interface BacklogRowProps {
   task: TaskSummary;
+  /** The backlog search, whose words are marked in the title and key. */
+  query?: string;
   onClick?: () => void;
   className?: string;
 }
 
 const NO_KEYS: ReadonlyMap<string, string> = new Map();
 
-export function BacklogRow({ task, onClick, className }: BacklogRowProps) {
+export function BacklogRow({ task, query = "", onClick, className }: BacklogRowProps) {
   const hasLabels = task.labels.length > 0;
   const hasEstimate = task.estimateMinutes !== null;
   const issueKey = AsyncResult.getOrElse(useAtomValue(linearKeysAtom), () => NO_KEYS).get(task.id);
@@ -34,12 +37,14 @@ export function BacklogRow({ task, onClick, className }: BacklogRowProps) {
 
       {/* The Linear issue the task mirrors */}
       {issueKey !== undefined && (
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{issueKey}</span>
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+          <Highlighted text={issueKey} query={query} />
+        </span>
       )}
 
       {/* Title — takes remaining space, truncates */}
       <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-        {task.title}
+        <Highlighted text={task.title} query={query} />
       </span>
 
       {/* Right-side metadata */}

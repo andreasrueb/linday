@@ -1,39 +1,26 @@
 import { useMemo, useCallback, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  Droppable,
-  Draggable,
-  type DropResult,
-} from "@hello-pangea/dnd";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { Droppable, Draggable, type DropResult } from "@hello-pangea/dnd";
+import { useAtomSet } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import type { Command, Label } from "@linday/shared";
-import { backlogAtom, commandsFn, createTaskFn } from "@/atoms/data";
-import { useToday } from "@/atoms/today";
+import type { Command } from "@linday/shared";
+import { useBacklog } from "@/atoms/backlog";
+import { commandsFn, createTaskFn } from "@/atoms/data";
 import type { TaskSummary } from "@/data/Reads";
+import { dropAfter, filterCount, groupByLabel, NO_LABEL } from "@/lib/backlogView";
 import { cn } from "@/lib/utils";
 
-import { useDropHandler } from "@/components/layout/BoardDnd";
+import { BACKLOG_DROPPABLE, useDropHandler } from "@/components/layout/BoardDnd";
 import { BacklogRow } from "@/components/backlog/BacklogRow";
 import { BacklogGroupHeader } from "@/components/backlog/BacklogGroupHeader";
 import { BacklogContextMenu } from "@/components/backlog/BacklogContextMenu";
+import { BacklogCount, BacklogFilterBar, BacklogNoMatch } from "@/components/backlog/BacklogFilterBar";
 import { CreateTodoDialog } from "@/components/todo/CreateTodoDialog";
-
-const NO_LABEL_DROPPABLE = "__no_label__";
-const NO_TASKS: ReadonlyArray<TaskSummary> = [];
 
 type Task = TaskSummary;
 
-interface LabelGroup {
-  label: Label | null;
-  droppableId: string;
-  tasks: Task[];
-}
-
 export function BacklogView() {
-  const today = useToday();
-  const result = useAtomValue(backlogAtom(today));
-  const tasks = AsyncResult.getOrElse(result, () => NO_TASKS);
+  const { result, all, visible: tasks, view, query } = useBacklog();
   const createTask = useAtomSet(createTaskFn, { mode: "promise" });
   const runCommands = useAtomSet(commandsFn);
 
@@ -43,64 +30,17 @@ export function BacklogView() {
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [createForLabelId, setCreateForLabelId] = useState<string | null>(null);
 
-  // Group tasks by their first label
-  const groups: LabelGroup[] = useMemo(() => {
-    const noLabel: Task[] = [];
-    const byLabelId = new Map<string, { label: Label; tasks: Task[] }>();
+  // By first label; the empty "no label" group stays as a drop target unless a search or filter hides tasks.
+  const narrowed = query.trim() !== "" || filterCount(view) > 0;
+  const groups = useMemo(() => groupByLabel(tasks, !narrowed), [tasks, narrowed]);
 
-    for (const task of tasks) {
-      if (task.labels.length === 0) {
-        noLabel.push(task);
-      } else {
-        // Group by first label
-        const firstLabel = task.labels[0]!;
-        const existing = byLabelId.get(firstLabel.id);
-        if (existing) {
-          existing.tasks.push(task);
-        } else {
-          byLabelId.set(firstLabel.id, { label: firstLabel, tasks: [task] });
-        }
-      }
-    }
-
-    // Sort within each group by position
-    noLabel.sort((a, b) => a.position - b.position);
-    for (const group of byLabelId.values()) {
-      group.tasks.sort((a, b) => a.position - b.position);
-    }
-
-    // Sort label groups alphabetically by name
-    const sortedLabelGroups = [...byLabelId.values()].sort((a, b) =>
-      a.label.name.localeCompare(b.label.name),
-    );
-
-    // "No Label" first, then label groups alphabetically
-    const result: LabelGroup[] = [
-      {
-        label: null,
-        droppableId: NO_LABEL_DROPPABLE,
-        tasks: noLabel,
-      },
-    ];
-
-    for (const group of sortedLabelGroups) {
-      result.push({
-        label: group.label,
-        droppableId: group.label.id,
-        tasks: group.tasks,
-      });
-    }
-
-    return result;
-  }, [tasks]);
-
-  const toggleCollapse = useCallback((droppableId: string) => {
+  const toggleCollapse = useCallback((groupId: string) => {
     setCollapsedGroups((prev) => {
       const next = new Set(prev);
-      if (next.has(droppableId)) {
-        next.delete(droppableId);
+      if (next.has(groupId)) {
+        next.delete(groupId);
       } else {
-        next.add(droppableId);
+        next.add(groupId);
       }
       return next;
     });
@@ -126,43 +66,30 @@ export function BacklogView() {
     [createForLabelId, createTask],
   );
 
+  // Drops between the label groups. The flat list is the drawer's droppable, which `BoardDnd` reorders.
   const handleDragEnd = useCallback(
     (result: DropResult) => {
-      const { source, destination, draggableId } = result;
-
+      const { source, destination, draggableId: taskId } = result;
       if (!destination) return;
-      if (
-        source.droppableId === destination.droppableId &&
-        source.index === destination.index
-      ) {
-        return;
-      }
 
-      const taskId = draggableId;
       const task = tasks.find((t) => t.id === taskId);
-      if (!task) return;
+      const target = groups.find((g) => g.id === destination.droppableId);
+      if (!task || !target) return;
 
-      const targetDroppable = destination.droppableId;
-      const destIndex = destination.index;
-
-      // Get destination group items (excluding the dragged item)
-      const destGroup = groups.find((g) => g.droppableId === targetDroppable);
-      const destItems = (destGroup?.tasks ?? []).filter(
-        (t) => t.id !== taskId,
-      );
-
-      const afterTaskId = destIndex > 0 ? (destItems[destIndex - 1]?.id ?? null) : null;
-      const commands: Command[] = [{ _tag: "ReorderTask", taskId, afterTaskId }];
-      if (source.droppableId !== targetDroppable) {
-        // Moving between groups also moves the task to the target's label.
-        const fromLabelId = source.droppableId === NO_LABEL_DROPPABLE ? null : source.droppableId;
-        const toLabel: Label | null = targetDroppable === NO_LABEL_DROPPABLE ? null : (destGroup?.label ?? null);
-        const kept = task.labels.map((label) => label.id).filter((id) => id !== fromLabelId && id !== toLabel?.id);
-        commands.push({ _tag: "SetLabels", taskId, labelIds: toLabel ? [toLabel.id, ...kept] : kept });
+      const commands: Command[] = [];
+      // A sorted backlog has no place to drop into; the label of the group still applies.
+      if (view.sort === "manual") {
+        commands.push({ _tag: "ReorderTask", taskId, afterTaskId: dropAfter(target.tasks, taskId, destination.index) });
       }
-      runCommands(commands);
+      if (source.droppableId !== target.id) {
+        // Moving between groups also moves the task to the target's label.
+        const fromLabelId = source.droppableId === NO_LABEL ? null : source.droppableId;
+        const kept = task.labels.map((label) => label.id).filter((id) => id !== fromLabelId && id !== target.label?.id);
+        commands.push({ _tag: "SetLabels", taskId, labelIds: target.label ? [target.label.id, ...kept] : kept });
+      }
+      if (commands.length > 0) runCommands(commands);
     },
-    [tasks, groups, runCommands],
+    [tasks, groups, view.sort, runCommands],
   );
   useDropHandler(handleDragEnd);
 
@@ -174,87 +101,75 @@ export function BacklogView() {
     );
   }
 
+  const rows = (droppableId: string, shown: ReadonlyArray<Task>) => (
+    <Droppable droppableId={droppableId}>
+      {(provided, snapshot) => (
+        <div
+          ref={provided.innerRef}
+          {...provided.droppableProps}
+          className={cn("min-h-[2px]", snapshot.isDraggingOver && "bg-accent/30")}
+        >
+          {shown.map((task, index) => (
+            <Draggable key={task.id} draggableId={task.id} index={index}>
+              {(dragProvided, dragSnapshot) => (
+                <div
+                  ref={dragProvided.innerRef}
+                  {...dragProvided.draggableProps}
+                  {...dragProvided.dragHandleProps}
+                  className={cn(dragSnapshot.isDragging && "opacity-80")}
+                >
+                  <BacklogContextMenu task={task}>
+                    <BacklogRow task={task} query={query} onClick={() => handleRowClick(task)} />
+                  </BacklogContextMenu>
+                </div>
+              )}
+            </Draggable>
+          ))}
+          {provided.placeholder}
+        </div>
+      )}
+    </Droppable>
+  );
+
   return (
     <>
       <div className="flex h-full flex-col">
         {/* Top toolbar */}
-        <div className="flex items-center border-b px-4 py-2.5">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3 border-b px-4 py-2">
+          <div className="flex shrink-0 items-center gap-2">
             <h1 className="text-[13px] font-semibold text-foreground">
               Backlog
             </h1>
-            <span className="text-[11px] text-muted-foreground">
-              {tasks.length}
-            </span>
+            <BacklogCount />
           </div>
+          <BacklogFilterBar grouping viewLabel="View" className="ml-auto w-full max-w-80" />
         </div>
 
-        {/* Grouped list */}
         <div className="flex-1 overflow-y-auto">
-            {groups.map((group) => {
-              const isCollapsed = collapsedGroups.has(group.droppableId);
+          {view.grouped
+            ? groups.map((group) => {
+                const isCollapsed = collapsedGroups.has(group.id);
+                return (
+                  <div key={group.id}>
+                    <BacklogGroupHeader
+                      label={group.label}
+                      count={group.tasks.length}
+                      collapsed={isCollapsed}
+                      onToggle={() => toggleCollapse(group.id)}
+                      onAdd={() => handleOpenCreateDialog(group.label?.id ?? null)}
+                    />
+                    {!isCollapsed && rows(group.id, group.tasks)}
+                  </div>
+                );
+              })
+            : rows(BACKLOG_DROPPABLE, tasks)}
 
-              return (
-                <div key={group.droppableId}>
-                  <BacklogGroupHeader
-                    label={group.label}
-                    count={group.tasks.length}
-                    collapsed={isCollapsed}
-                    onToggle={() => toggleCollapse(group.droppableId)}
-                    onAdd={() => handleOpenCreateDialog(group.label?.id ?? null)}
-                  />
-
-                  {!isCollapsed && (
-                    <Droppable droppableId={group.droppableId}>
-                      {(provided, snapshot) => (
-                        <div
-                          ref={provided.innerRef}
-                          {...provided.droppableProps}
-                          className={cn(
-                            "min-h-[2px]",
-                            snapshot.isDraggingOver && "bg-accent/30",
-                          )}
-                        >
-                          {group.tasks.map((task, index) => (
-                            <Draggable
-                              key={task.id}
-                              draggableId={task.id}
-                              index={index}
-                            >
-                              {(dragProvided, dragSnapshot) => (
-                                <div
-                                  ref={dragProvided.innerRef}
-                                  {...dragProvided.draggableProps}
-                                  {...dragProvided.dragHandleProps}
-                                  className={cn(
-                                    dragSnapshot.isDragging && "opacity-80",
-                                  )}
-                                >
-                                  <BacklogContextMenu task={task}>
-                                    <BacklogRow
-                                      task={task}
-                                      onClick={() => handleRowClick(task)}
-                                    />
-                                  </BacklogContextMenu>
-                                </div>
-                              )}
-                            </Draggable>
-                          ))}
-                          {provided.placeholder}
-                        </div>
-                      )}
-                    </Droppable>
-                  )}
-                </div>
-              );
-            })}
-
-            {/* Empty state */}
-            {groups.every((g) => g.tasks.length === 0) && (
-              <div className="flex h-48 items-center justify-center text-[13px] text-muted-foreground">
-                No backlog items
-              </div>
-            )}
+          {all.length === 0 && (
+            <div className="flex h-48 items-center justify-center text-[13px] text-muted-foreground">
+              No backlog items
+            </div>
+          )}
+          {all.length > 0 && tasks.length === 0 && <BacklogNoMatch className="h-48 justify-center text-[13px]" />}
         </div>
       </div>
 

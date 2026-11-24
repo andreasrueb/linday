@@ -41,6 +41,7 @@ import { useToday } from "@/atoms/today";
 import { backlogOpenAtom, paletteAtom, type PaletteMode } from "@/atoms/ui";
 import { StatusBadge, taskBadge } from "@/components/todo/StatusBadge";
 import type { PaletteTask } from "@/data/Reads";
+import { isEditable } from "@/lib/dom";
 import { ESTIMATE_OPTIONS } from "@/lib/estimates";
 import { formatDay, formatDuration, formatEstimate, formatMs } from "@/lib/format";
 import {
@@ -138,10 +139,6 @@ const CHIPS: Partial<Record<Page["_tag"], string>> = {
 };
 
 const icon = "size-[15px]";
-
-const isEditable = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
 /**
  * The command palette. ⌘K opens it on the search, C on the title of a new

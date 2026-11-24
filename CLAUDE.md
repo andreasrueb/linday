@@ -76,6 +76,12 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   in `AppLayout`. What it computes from typed text (ranking, durations, days) is pure and lives in
   `lib/palette.ts`; it writes only through `commandsFn`, `createTaskFn` and `addTimeEntryFn`.
 
+- `apps/web/src/components/backlog/BacklogFilterBar.tsx`: the backlog's search field ("/") and the
+  one button holding its sort, grouping and filters, mounted by the backlog list and the drawer,
+  which show the same view (`backlogViewAtom`, `backlogSearchAtom`). What a view shows is pure and
+  lives in `lib/backlogView.ts`. Read the backlog with `useBacklog()`: a drop index refers to the
+  tasks shown, never to the whole backlog.
+
 Most model knowledge is Effect 3. For the Effect 4 API, read the docs and source shipped in the
 package: `apps/web/node_modules/effect/AGENTS.md`, `ai-docs/` and `src/` there.
 
