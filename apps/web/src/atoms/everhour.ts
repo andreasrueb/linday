@@ -13,6 +13,21 @@ export const everhourAttentionAtom = runtime
   .atom(EverhourSync.use((everhour) => everhour.attention))
   .pipe(live("everhourAttention", ["everhour_bookings", "everhour_task_links", "time_entries", "tasks"]));
 
+/** Everhour's timer, what waits to be sent and the week's totals, for the status area. */
+export const everhourStatusAtom = runtime
+  .atom(EverhourSync.use((everhour) => everhour.status))
+  .pipe(
+    live("everhourStatus", [
+      "integration_connections",
+      "everhour_bookings",
+      "everhour_timer_runs",
+      "everhour_records",
+      "everhour_task_links",
+      "time_entries",
+      "tasks",
+    ]),
+  );
+
 /** Where a task's time goes in Everhour, if decided. */
 export const everhourLinkAtom = Atom.family((taskId: string) =>
   runtime

@@ -35,6 +35,7 @@ import {
   pendingArrived,
   runEntries,
 } from "./plan";
+import { type EverhourStatus, mondayOf, timerOf, weekDays } from "./status";
 
 /*
  * The Everhour integration (desktop app only). Everhour is the source of
@@ -218,6 +219,16 @@ export interface EverhourAttention {
 }
 
 const RunningTaskRow = Schema.Struct({ id: Schema.String, runningSinceMs: Schema.Int });
+const RunningLinkedRow = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  runningSinceMs: Schema.Int,
+  matchedBy: Schema.NullOr(MatchedBy),
+  everhourTaskName: Schema.NullOr(Schema.String),
+});
+const ToSendRow = Schema.Struct({ taskId: Schema.String, day: Schema.String, bookedS: Schema.Int, localS: Schema.Int });
+const DayTotalRow = Schema.Struct({ day: Schema.String, seconds: Schema.Int });
+const DayRow = Schema.Struct({ day: Schema.String });
 const StatusRow = Schema.Struct({ status: TaskStatus });
 const TaskDay = Schema.Struct({ taskId: Schema.String, day: Schema.String });
 const Total = Schema.Struct({ total: Schema.Int });
@@ -262,6 +273,27 @@ const POLL = "1 minute";
 /** A correction sent this long before its answer was lost still counts when found in the history (clock skew). */
 const PENDING_SLACK_MS = 5 * 60_000;
 
+/**
+ * What the timer runs mean for corrections. `busy`: tasks whose run is being
+ * started or stopped, which wait until it is settled. `early`: per task and
+ * day (`task|day`), the part of linday's timer before Everhour's, which is
+ * linday's to send while Everhour's timer runs.
+ */
+const runShares = (runs: ReadonlyArray<RunRow>) => {
+  const busy = new Set<string>();
+  const early = new Map<string, number>();
+  for (const runRow of runs) {
+    const everhourStartMs = runRow.startedAt === null ? null : parseEverhourStamp(runRow.startedAt);
+    if (runRow.phase === "running" && runRow.day !== null && everhourStartMs !== null) {
+      const key = `${runRow.taskId}|${runRow.day}`;
+      early.set(key, (early.get(key) ?? 0) + earlySeconds(runRow.startedAtMs, everhourStartMs));
+    } else {
+      busy.add(runRow.taskId);
+    }
+  }
+  return { busy, early };
+};
+
 export class EverhourSync extends Context.Service<
   EverhourSync,
   {
@@ -283,6 +315,8 @@ export class EverhourSync extends Context.Service<
     /** Forgets the choice; a task from Linear is matched by its key again. */
     clearTask(taskId: string): Effect.Effect<void>;
     readonly attention: Effect.Effect<EverhourAttention>;
+    /** What the status area shows: Everhour's timer, what waits to be sent, and the week's totals. */
+    readonly status: Effect.Effect<EverhourStatus>;
     /** For a refused day. `accept`: leave Everhour as it is. `retry`: send the change again. */
     resolve(taskId: string, day: string, how: "accept" | "retry"): Effect.Effect<void>;
   }
@@ -300,6 +334,9 @@ export class EverhourSync extends Context.Service<
       const oneAtATime = yield* Semaphore.make(1);
       const wake = yield* Queue.sliding<void>(1);
       const started = yield* Ref.make(false);
+      // Whether the last sync of this session reached Everhour. Not stored: the
+      // first sync after a launch says it again.
+      const reached = yield* Ref.make(Option.none<boolean>());
 
       const transactional = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         sql.withTransaction(effect).pipe(
@@ -359,6 +396,45 @@ export class EverhourSync extends Context.Service<
         Request: Schema.Void,
         Result: RunningTaskRow,
         execute: () => sql`SELECT id, running_since_ms FROM tasks WHERE running_since_ms IS NOT NULL`,
+      });
+      const loadRunningLinked = findOne({
+        Request: Schema.Void,
+        Result: RunningLinkedRow,
+        execute: () => sql`
+          SELECT t.id, t.title, t.running_since_ms, l.matched_by, l.everhour_task_name
+          FROM tasks t LEFT JOIN everhour_task_links l ON l.task_id = t.id
+          WHERE t.running_since_ms IS NOT NULL`,
+      });
+      const loadToSend = findAll({
+        Request: Schema.Void,
+        Result: ToSendRow,
+        // The changed days of tasks that have an Everhour task, with linday's
+        // share as `loadLocalS` counts it.
+        execute: () => sql`
+          SELECT b.task_id, b.day, b.booked_s,
+                 (SELECT COALESCE(SUM((e.duration_ms + 59999) / 60000), 0) * 60 FROM time_entries e
+                  WHERE e.task_id = b.task_id AND e.day = b.day AND e.source != 'integration') AS local_s
+          FROM everhour_bookings b JOIN everhour_task_links l ON l.task_id = b.task_id
+          WHERE b.state = 'dirty' AND l.everhour_task_id IS NOT NULL`,
+      });
+      const loadDayTotals = findAll({
+        Request: Range,
+        Result: DayTotalRow,
+        execute: ({ from, to }) => sql`
+          SELECT day, SUM(seconds) AS seconds FROM everhour_records
+          WHERE day >= ${from} AND day <= ${to} GROUP BY day`,
+      });
+      const loadFlaggedDays = findAll({
+        Request: Range,
+        Result: DayRow,
+        // Days with a refused change, or with time of a task waiting for an Everhour task (as `loadUnmatched`).
+        execute: ({ from, to }) => sql`
+          SELECT DISTINCT b.day FROM everhour_bookings b
+          WHERE b.day >= ${from} AND b.day <= ${to}
+            AND (b.state = 'refused'
+                 OR (b.state = 'dirty'
+                     AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.task_id)
+                     AND NOT EXISTS (SELECT 1 FROM everhour_task_links l WHERE l.task_id = b.task_id)))`,
       });
       const loadStatus = findOne({
         Request: Schema.String,
@@ -503,6 +579,7 @@ export class EverhourSync extends Context.Service<
                 VALUES (${running.value.id}, ${running.value.runningSinceMs}, 'wanted')`);
             }
           }
+          yield* Ref.set(reached, Option.some(true));
           yield* invalidate([...CONNECTIONS, ...BOOKINGS, ...RUNS]);
         }).pipe(transactional);
         yield* requestSync;
@@ -560,6 +637,30 @@ export class EverhourSync extends Context.Service<
           elsewhere: yield* loadElsewhere(addDays(today, 1 - ELSEWHERE_DAYS)),
         };
       }).pipe(Effect.withSpan("EverhourSync.attention"));
+
+      const status = Effect.gen(function* () {
+        const today = dayOf(yield* Clock.currentTimeMillis, zone);
+        const runs = yield* loadRuns();
+        const { busy, early } = runShares(runs);
+        let toSendS = 0;
+        for (const row of yield* loadToSend()) {
+          if (busy.has(row.taskId)) continue;
+          toSendS += Math.abs(correctionFor(row.localS + (early.get(`${row.taskId}|${row.day}`) ?? 0), row.bookedS));
+        }
+        const monday = mondayOf(today);
+        const range = { from: monday, to: addDays(monday, 6) };
+        const totals = new Map((yield* loadDayTotals(range)).map((row) => [row.day, row.seconds]));
+        const flagged = new Set((yield* loadFlaggedDays(range)).map((row) => row.day));
+        const lastError = Option.match(yield* loadConnection(), { onNone: () => null, onSome: (row) => row.lastError });
+        return {
+          // Before the first sync of a session, a stored error says nothing new:
+          // assume the quiet case until the sync that is about to run says more.
+          reachable: Option.getOrElse(yield* Ref.get(reached), () => lastError === null),
+          timer: timerOf(Option.getOrNull(yield* loadRunningLinked()), runs),
+          toSendS,
+          week: weekDays(today, totals, flagged),
+        };
+      }).pipe(Effect.withSpan("EverhourSync.status"));
 
       const resolve = Effect.fn("EverhourSync.resolve")(function* (taskId: string, day: string, how: "accept" | "retry") {
         yield* Effect.gen(function* () {
@@ -1052,17 +1153,7 @@ export class EverhourSync extends Context.Service<
        * stopped waits until it is settled.
        */
       const sendCorrections = Effect.fnUntraced(function* (session: Session) {
-        const busy = new Set<string>();
-        const early = new Map<string, number>();
-        for (const runRow of yield* loadRuns()) {
-          const everhourStartMs = runRow.startedAt === null ? null : parseEverhourStamp(runRow.startedAt);
-          if (runRow.phase === "running" && runRow.day !== null && everhourStartMs !== null) {
-            const key = `${runRow.taskId}|${runRow.day}`;
-            early.set(key, (early.get(key) ?? 0) + earlySeconds(runRow.startedAtMs, everhourStartMs));
-          } else {
-            busy.add(runRow.taskId);
-          }
-        }
+        const { busy, early } = runShares(yield* loadRuns());
         for (const row of yield* loadDirty()) {
           if (busy.has(row.taskId)) continue;
           const earlyS = early.get(`${row.taskId}|${row.day}`) ?? 0;
@@ -1108,10 +1199,17 @@ export class EverhourSync extends Context.Service<
           return notices;
         }).pipe(
           Effect.matchEffect({
-            onFailure: (error) => recordOutcome({ syncedAtMs: null, error: error.message }),
+            onFailure: (error) =>
+              Effect.andThen(
+                Ref.set(reached, Option.some(error.reason !== "unavailable")),
+                recordOutcome({ syncedAtMs: null, error: error.message }),
+              ),
             onSuccess: (notices) =>
-              Effect.flatMap(Clock.currentTimeMillis, (now) =>
-                recordOutcome({ syncedAtMs: now, error: notices.length === 0 ? null : notices.join(" ") }),
+              Effect.andThen(
+                Ref.set(reached, Option.some(true)),
+                Effect.flatMap(Clock.currentTimeMillis, (now) =>
+                  recordOutcome({ syncedAtMs: now, error: notices.length === 0 ? null : notices.join(" ") }),
+                ),
               ),
           }),
         );
@@ -1161,6 +1259,7 @@ export class EverhourSync extends Context.Service<
         chooseTask,
         clearTask,
         attention,
+        status,
         resolve,
       });
     }),

@@ -22,6 +22,11 @@ export function formatDay(day: string, today: string): string {
   });
 }
 
+/** The weekday of a day (YYYY-MM-DD), e.g. "Mon". */
+export function formatWeekday(day: string): string {
+  return DateTime.formatUtc(calendarDay(day), { locale: "en-US", weekday: "short" });
+}
+
 /** Parts of a day (YYYY-MM-DD) for compact labels, e.g. { month: "Nov", day: "2" }. */
 export function dayParts(day: string): { month: string; day: string } {
   const date = calendarDay(day);
@@ -64,6 +69,11 @@ export function formatDuration(seconds: number): string {
   const remainingMinutes = minutes % 60;
   if (remainingMinutes === 0) return `${hours}h`;
   return `${hours}h ${remainingMinutes}m`;
+}
+
+/** A duration in whole minutes, rounded down, e.g. "0m" or "1h 30m": for totals that count minutes. */
+export function formatMinutes(seconds: number): string {
+  return seconds < 60 ? "0m" : formatDuration(seconds - (seconds % 60));
 }
 
 export function formatEstimate(minutes: number | null): string {

@@ -50,7 +50,7 @@ export function EverhourTaskPicker({ taskId, fromLinear }: { taskId: string; fro
           </span>
         )}
         {searching ? (
-          <TaskSearch onPick={pick} onCancel={() => setSearching(false)} />
+          <EverhourTaskSearch onPick={pick} onCancel={() => setSearching(false)} />
         ) : (
           <div className="flex flex-wrap gap-1.5">
             <Button variant="outline" size="sm" className="h-7 text-[12px]" onClick={() => setSearching(true)}>
@@ -76,7 +76,8 @@ export function EverhourTaskPicker({ taskId, fromLinear }: { taskId: string; fro
   );
 }
 
-function TaskSearch({ onPick, onCancel }: { onPick: (task: EverhourTaskRef) => void; onCancel: () => void }) {
+/** Searches Everhour's tasks by name or key and hands the chosen one to `onPick`. */
+export function EverhourTaskSearch({ onPick, onCancel }: { onPick: (task: EverhourTaskRef) => void; onCancel: () => void }) {
   const search = useAtomSet(searchEverhourTasksFn, { mode: "promise" });
   const [query, setQuery] = useState("");
   const [state, setState] = useState<

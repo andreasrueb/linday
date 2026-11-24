@@ -3,22 +3,13 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { Link } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  connectEverhourFn,
-  disconnectEverhourFn,
-  everhourAttentionAtom,
-  everhourConnectionAtom,
-  resolveEverhourDayFn,
-  syncEverhourFn,
-} from "@/atoms/everhour";
-import { useToday } from "@/atoms/today";
-import type { EverhourAttention, EverhourConnection } from "@/integrations/everhour/EverhourSync";
+import { connectEverhourFn, disconnectEverhourFn, everhourConnectionAtom, syncEverhourFn } from "@/atoms/everhour";
+import type { EverhourConnection } from "@/integrations/everhour/EverhourSync";
 import { desktop } from "@/lib/desktop";
-import { formatClock, formatDay, formatDuration, formatMs, formatShortDate } from "@/lib/format";
+import { formatClock, formatShortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** The message of an Everhour or Keychain error, or `fallback` for any other error. */
@@ -152,106 +143,14 @@ function Connected({ connection }: { connection: EverhourConnection }) {
           {connection.lastError}
         </p>
       )}
-      <Attention />
+      <p className="text-[12px] text-muted-foreground">
+        The Everhour status in the top bar shows the timer, the week's totals and anything that needs you.
+      </p>
       <div>
         <Button variant="ghost" size="sm" className="text-[12px] text-muted-foreground" onClick={() => disconnect()}>
           Disconnect
         </Button>
       </div>
-    </div>
-  );
-}
-
-/** Changes Everhour refused, tasks waiting for an Everhour task, and Everhour time linday has no task for. */
-function Attention() {
-  const attention = AsyncResult.getOrElse(
-    useAtomValue(everhourAttentionAtom),
-    (): EverhourAttention => ({ refused: [], unmatched: [], elsewhere: [] }),
-  );
-  const resolve = useAtomSet(resolveEverhourDayFn, { mode: "promise" });
-  const today = useToday();
-
-  const inSync = attention.refused.length === 0 && attention.unmatched.length === 0;
-
-  return (
-    <div className="flex flex-col gap-4">
-      {inSync && <p className="text-[12px] text-muted-foreground">Everything you tracked is in Everhour.</p>}
-      {attention.refused.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <h4 className="text-[12px] font-medium text-foreground">Not in Everhour</h4>
-          <ul className="flex flex-col divide-y rounded border">
-            {attention.refused.map((day) => (
-              <li key={`${day.taskId}:${day.day}`} className="flex flex-col gap-1 px-3 py-2 text-[12px]">
-                <div className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-medium text-foreground">{day.title ?? "Deleted task"}</span>
-                  <span className="text-muted-foreground">{formatDay(day.day, today)}</span>
-                  <span className="text-muted-foreground">
-                    &middot; linday {formatMs(day.localMs)}, sent {formatDuration(day.bookedS)}
-                  </span>
-                </div>
-                {day.note !== null && <p className="text-muted-foreground">{day.note}</p>}
-                <div className="flex gap-1.5">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-[12px]"
-                    onClick={() => resolve({ taskId: day.taskId, day: day.day, how: "accept" })}
-                  >
-                    Leave it
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 text-[12px]"
-                    onClick={() => resolve({ taskId: day.taskId, day: day.day, how: "retry" })}
-                  >
-                    Try again
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {attention.unmatched.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <h4 className="text-[12px] font-medium text-foreground">Waiting for an Everhour task</h4>
-          <p className="text-[11px] text-muted-foreground">
-            Tasks from Linear find their Everhour task by the issue key once it exists. Choose one for the others, or
-            choose not to book them.
-          </p>
-          <ul className="flex flex-col divide-y rounded border">
-            {attention.unmatched.map((task) => (
-              <li key={task.taskId} className="flex items-baseline gap-2 px-3 py-2 text-[12px]">
-                <Link to="/todo/$id" params={{ id: task.taskId }} className="font-medium text-foreground hover:underline">
-                  {task.title}
-                </Link>
-                <span className="text-muted-foreground">
-                  {formatMs(task.localMs)} on {task.days} {task.days === 1 ? "day" : "days"}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {attention.elsewhere.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <h4 className="text-[12px] font-medium text-foreground">Other time in Everhour</h4>
-          <p className="text-[11px] text-muted-foreground">
-            Your time in Everhour this week on tasks linday has none for.
-          </p>
-          <ul className="flex flex-col divide-y rounded border">
-            {attention.elsewhere.map((time) => (
-              <li key={`${time.everhourTaskName}:${time.day}`} className="flex items-baseline gap-2 px-3 py-2 text-[12px]">
-                <span className="text-foreground">{time.everhourTaskName}</span>
-                <span className="text-muted-foreground">
-                  {formatDay(time.day, today)} &middot; {formatDuration(time.seconds)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
     </div>
   );
 }

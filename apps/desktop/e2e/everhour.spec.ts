@@ -38,7 +38,7 @@ test("Everhour's timer follows linday's and books the run once; the key stays en
   await expect(page.getByText("Connected to acme as Test User.")).toBeVisible();
   await page.getByLabel("Everhour API key").fill(EVERHOUR_KEY);
   await page.getByRole("button", { name: "Connect Everhour" }).click();
-  await expect(page.getByText("Everything you tracked is in Everhour.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Everhour: 0m today" })).toBeVisible();
 
   // Quit: the Everhour key is in no database file, neither as typed nor encoded.
   await desktop.app.close();
@@ -70,10 +70,10 @@ test("Everhour's timer follows linday's and books the run once; the key stays en
   await main.getByRole("button", { name: "Pause" }).click();
   await expect.poll(everhour.runningTask).toBe(null);
 
-  // Everhour booked the run itself; linday sends nothing on top.
+  // Everhour booked the run itself, which the status in the top bar shows; linday sends nothing on top.
   await window.getByRole("link", { name: "Settings" }).click();
   await window.getByRole("button", { name: "Sync now" }).nth(1).click();
-  await expect(window.getByText("Everything you tracked is in Everhour.")).toBeVisible();
+  await expect(window.getByRole("button", { name: "Everhour: 1m today" })).toBeVisible();
   const today = everhour.writes[0]?.call === "start" ? everhour.writes[0].day : "";
   expect({ writes: everhour.writes, timesheet: everhour.timesheet() }).toEqual({
     writes: [{ call: "start", task: "ev:241", day: today }, { call: "stop" }],
@@ -85,5 +85,69 @@ test("Everhour's timer follows linday's and books the run once; the key stays en
   everhour.revoke();
   await window.getByRole("button", { name: "Sync now" }).nth(1).click();
   await window.getByRole("link", { name: "Today", exact: true }).click();
-  await expect(window.getByRole("link", { name: "Everhour: Everhour did not accept the API key." })).toBeVisible();
+  await expect(window.getByRole("button", { name: "Everhour: Everhour did not accept the API key." })).toBeVisible();
+});
+
+test("time on a task without an Everhour task waits in the status area until one is chosen there, and is booked once", async ({
+  launchDesktop,
+}) => {
+  const everhour = fakeEverhour([{ id: "ev:ops7", name: "Standup [OPS-7]" }]);
+  const install = (context: BrowserContext) => everhour.install(context);
+  const title = "Prepare the standup";
+
+  const desktop = await launchDesktop({ beforeWindow: install });
+  const page = desktop.window;
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByLabel("Everhour API key").fill(EVERHOUR_KEY);
+  await page.getByRole("button", { name: "Connect Everhour" }).click();
+  await expect(page.getByRole("button", { name: "Everhour: 0m today" })).toBeVisible();
+
+  // A task of linday's own, which no Everhour task matches, worked on for a moment.
+  const main = page.getByRole("main");
+  await page.getByRole("button", { name: /^Backlog/ }).click();
+  await page.getByRole("link", { name: "Open the backlog list" }).click();
+  await page.getByRole("button", { name: "Add task" }).click();
+  const dialog = page.getByRole("dialog", { name: "New issue" });
+  await dialog.getByPlaceholder("Issue title").fill(title);
+  await dialog.getByRole("button", { name: "Create issue" }).click();
+  await expect(dialog).toBeHidden();
+  await main.getByText(title).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Plan for" }).hover();
+  await page.getByRole("menuitem", { name: "Today" }).click();
+  await page.getByRole("link", { name: "Today", exact: true }).click();
+  await main.getByText(title).click();
+  await main.getByRole("button", { name: "Start" }).click();
+
+  // Already while it runs, the status says that this time goes nowhere.
+  const needsYou = page.getByRole("button", { name: "Everhour: 1 to check" });
+  await expect(needsYou).toBeVisible();
+  await main.getByRole("button", { name: "Pause" }).click();
+  await expect(main.getByText("Paused", { exact: true })).toBeVisible();
+  await expect(needsYou).toBeVisible();
+  expect(everhour.writes).toEqual([]);
+
+  // Chosen in the status area, the time is sent, and the status counts it.
+  await needsYou.click();
+  const panel = page.getByRole("dialog");
+  await expect(panel.getByText("on 1 day, no Everhour task yet.")).toBeVisible();
+  await panel.getByRole("button", { name: "Choose task" }).click();
+  await panel.getByLabel("Search Everhour tasks").fill("Standup");
+  await panel.getByRole("button", { name: "Search" }).click();
+  await panel.getByRole("button", { name: "Standup [OPS-7]" }).click();
+  await expect(page.getByRole("button", { name: "Everhour: 1m today" })).toBeVisible();
+  await expect(panel.getByText("Needs you")).toBeHidden();
+  const booked = [{ call: "add", task: "ev:ops7", seconds: 60 }];
+  expect(everhour.writes).toEqual(booked);
+
+  // After a restart the status still counts it, and nothing is sent again.
+  await desktop.app.close();
+  const relaunched = await launchDesktop({ beforeWindow: install });
+  await expect(relaunched.window.getByRole("button", { name: "Everhour: 1m today" })).toBeVisible();
+  await relaunched.window.getByRole("button", { name: "Everhour: 1m today" }).click();
+  await relaunched.window.getByRole("dialog").getByRole("button", { name: "Sync with Everhour now" }).click();
+  await expect(relaunched.window.getByRole("dialog").getByText(/^Synced \d\d:\d\d$/)).toBeVisible();
+  expect({ writes: everhour.writes, timesheet: everhour.timesheet() }).toEqual({
+    writes: booked,
+    timesheet: [{ task: "ev:ops7", date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), seconds: 60 }],
+  });
 });
