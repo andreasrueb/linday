@@ -26,11 +26,11 @@ test("a task created in the backlog is saved and opens its detail page", async (
   await expect(row).toBeVisible();
 
   // The database lives in the browser (SQLite stored in OPFS), so the
-  // task surviving a reload shows it was saved, not just rendered. The sidebar
+  // task surviving a reload shows it was saved, not just rendered. The top bar
   // count shows it is the only one.
   await page.reload();
   await expect(row).toBeVisible();
-  await expect(page.getByRole("link", { name: "Backlog 1", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Backlog 1", exact: true })).toBeVisible();
 
   await row.click();
   await expect(page).toHaveURL(/\/todo\/[0-9a-f-]+$/);

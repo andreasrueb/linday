@@ -66,7 +66,7 @@ export function CyclesView() {
   if (stats.length === 0) {
     return (
       <div className="flex h-full items-center justify-center text-[13px] text-muted-foreground">
-        <p>No days yet. Plan tasks for days in the Planning view.</p>
+        <p>No days yet. Plan tasks for days on the Week tab.</p>
       </div>
     );
   }
@@ -74,7 +74,7 @@ export function CyclesView() {
   return (
     <div className="flex h-full flex-col">
       <div className="border-b px-6 py-2.5">
-        <h1 className="text-[13px] font-semibold">History</h1>
+        <h1 className="text-[13px] font-semibold">Review</h1>
       </div>
       <div className="flex-1 overflow-y-auto">
         <div className="px-6 pt-6 pb-8">

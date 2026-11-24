@@ -39,7 +39,8 @@ test("the Linear key is stored encrypted, works after a restart, and the menu ba
   const relaunched = await launchDesktop({ beforeWindow: linear.install });
   const window = relaunched.window;
   const main = window.getByRole("main");
-  await window.getByRole("link", { name: /^Backlog/ }).click();
+  await window.getByRole("button", { name: /^Backlog/ }).click();
+  await window.getByRole("link", { name: "Open the backlog list" }).click();
   const row = main.getByText(issues[0]!.title);
   await expect(row).toBeVisible();
 

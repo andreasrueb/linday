@@ -16,10 +16,10 @@ export function EverhourStatus() {
     <Link
       to="/settings"
       title={connection.value.lastError}
-      className="mb-1 flex items-start gap-2 rounded px-2 py-1 text-[12px] text-destructive hover:bg-sidebar-accent/60"
+      className="mr-1 flex max-w-64 items-center gap-1.5 rounded px-2 py-1 text-[12px] text-destructive hover:bg-sidebar-accent/60"
     >
-      <AlertTriangle className="mt-0.5 size-[14px] shrink-0" />
-      <span className="line-clamp-2">Everhour: {connection.value.lastError}</span>
+      <AlertTriangle className="size-[14px] shrink-0" />
+      <span className="truncate">Everhour: {connection.value.lastError}</span>
     </Link>
   );
 }

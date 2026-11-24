@@ -56,7 +56,8 @@ test("Everhour's timer follows linday's and books the run once; the key stays en
   });
   const window = relaunched.window;
   const main = window.getByRole("main");
-  await window.getByRole("link", { name: /^Backlog/ }).click();
+  await window.getByRole("button", { name: /^Backlog/ }).click();
+  await window.getByRole("link", { name: "Open the backlog list" }).click();
   const row = main.getByText(issues[0]!.title);
   await row.click({ button: "right" });
   await window.getByRole("menuitem", { name: "Plan for" }).hover();

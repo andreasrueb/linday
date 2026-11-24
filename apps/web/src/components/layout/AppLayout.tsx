@@ -1,15 +1,19 @@
 import type { ReactNode } from "react";
 import { useAtomValue } from "@effect/atom-react";
+import { useRouterState } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Button } from "@/components/ui/button";
 import { startupAtom } from "@/atoms/data";
+import { backlogOpenAtom } from "@/atoms/ui";
 import { desktop } from "@/lib/desktop";
 import { DesktopSync } from "./DesktopSync";
 import { EverhourAutoSync } from "./EverhourAutoSync";
 import { LinearAutoSync } from "./LinearAutoSync";
 import { RunningTimerBanner } from "./RunningTimerBanner";
-import { Sidebar } from "./Sidebar";
+import { BacklogDrawer } from "./BacklogDrawer";
+import { BoardDnd } from "./BoardDnd";
+import { TopBar } from "./TopBar";
 
 interface AppLayoutProps {
   children: ReactNode;
@@ -22,6 +26,10 @@ interface AppLayoutProps {
  */
 export function AppLayout({ children }: AppLayoutProps) {
   const startup = useAtomValue(startupAtom);
+  const backlogOpen = useAtomValue(backlogOpenAtom);
+  // The backlog list shows the same tasks, so the drawer stays closed beside it. Read from the
+  // matched route, as the outlet is, so the two never show a task twice.
+  const onBacklogPage = useRouterState({ select: (state) => state.matches.at(-1)?.routeId === "/backlog" });
 
   return AsyncResult.match(startup, {
     onInitial: () => null,
@@ -37,15 +45,18 @@ export function AppLayout({ children }: AppLayoutProps) {
       </div>
     ),
     onSuccess: ({ value: day }) => (
-      <div key={day} className="flex h-screen">
+      <div key={day} className="flex h-screen flex-col">
         {desktop && <DesktopSync bridge={desktop} />}
         {desktop && <EverhourAutoSync />}
         <LinearAutoSync />
-        <Sidebar />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <RunningTimerBanner />
-          <main className="min-h-0 flex-1 overflow-hidden">{children}</main>
-        </div>
+        <TopBar />
+        <RunningTimerBanner />
+        <BoardDnd>
+          <div className="flex min-h-0 flex-1">
+            <main className="min-h-0 min-w-0 flex-1 overflow-hidden">{children}</main>
+            {backlogOpen && !onBacklogPage && <BacklogDrawer />}
+          </div>
+        </BoardDnd>
       </div>
     ),
   });

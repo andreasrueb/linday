@@ -7,7 +7,8 @@ test("the menu bar shows the running timer and pauses it while the window is clo
   const main = page.getByRole("main");
 
   // Create a task, plan it for today and start its timer.
-  await page.getByRole("link", { name: /^Backlog/ }).click();
+  await page.getByRole("button", { name: /^Backlog/ }).click();
+  await page.getByRole("link", { name: "Open the backlog list" }).click();
   await page.getByRole("button", { name: "Add task" }).click();
   const dialog = page.getByRole("dialog", { name: "New issue" });
   await dialog.getByPlaceholder("Issue title").fill(title);

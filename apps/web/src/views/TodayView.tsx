@@ -2,10 +2,11 @@ import { useState, useMemo, useCallback } from "react";
 import * as DateTime from "effect/DateTime";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { DragDropContext, Droppable, Draggable, type DropResult } from "@hello-pangea/dnd";
+import { Droppable, Draggable, type DropResult } from "@hello-pangea/dnd";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
 import type { BoardColumn, Command } from "@linday/shared";
+import { BACKLOG_DROPPABLE, useDropHandler } from "@/components/layout/BoardDnd";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { type BadgeStatus, StatusBadge } from "@/components/todo/StatusBadge";
 import { type Card, toCard } from "@/lib/cards";
@@ -18,7 +19,7 @@ import { formatDay, formatMs } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 interface TodayViewProps {
-  /** Optional date to open the board on (e.g. a future day from the sidebar) */
+  /** Optional date to open the board on (e.g. a day picked elsewhere) */
   initialDate?: string | null;
 }
 
@@ -92,14 +93,29 @@ export function TodayView({ initialDate }: TodayViewProps) {
       if (!destination) return;
       if (source.droppableId === destination.droppableId && source.index === destination.index) return;
 
-      const card = cards.find((c) => c.item.task.id === draggableId);
-      if (!card) return;
+      // Back to the backlog drawer: off this day's plan.
+      if (destination.droppableId === BACKLOG_DROPPABLE) {
+        runCommands([{ _tag: "Unplan", taskId: draggableId, day: currentDate }]);
+        return;
+      }
+
       const to = destination.droppableId as BoardColumn;
       const others = columnCards[to].filter((c) => c.item.task.id !== draggableId);
       const afterTaskId = destination.index > 0 ? (others[destination.index - 1]?.item.task.id ?? null) : null;
-      const commands = commandsForDrop(card, to, currentDate, afterTaskId);
+      const card = cards.find((c) => c.item.task.id === draggableId);
+      let commands: Command[];
+      if (source.droppableId === BACKLOG_DROPPABLE) {
+        // From the backlog drawer: planned for this day, and started or finished by the column.
+        commands = [{ _tag: "Plan", taskId: draggableId, day: currentDate, placement: { afterTaskId } }];
+        if (to === "inProgress") commands.push({ _tag: "Start", taskId: draggableId });
+        if (to === "done") commands.push({ _tag: "Finish", taskId: draggableId });
+      } else if (card) {
+        commands = commandsForDrop(card, to, currentDate, afterTaskId);
+      } else {
+        return;
+      }
 
-      if (to === "inProgress" && card.column !== "inProgress" && currentDate !== today) {
+      if (to === "inProgress" && card?.column !== "inProgress" && currentDate !== today) {
         setPendingStart(commands);
         return;
       }
@@ -107,6 +123,8 @@ export function TodayView({ initialDate }: TodayViewProps) {
     },
     [cards, columnCards, currentDate, today, runCommands],
   );
+
+  useDropHandler(handleDragEnd);
 
   const confirmStart = useCallback(() => {
     if (!pendingStart) return;
@@ -166,8 +184,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
       </div>
 
       {/* Kanban columns */}
-      <DragDropContext onDragEnd={handleDragEnd}>
-        <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1">
           {COLUMNS.map((col) => {
             const colCards = columnCards[col.id];
             return (
@@ -219,8 +236,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
               </div>
             );
           })}
-        </div>
-      </DragDropContext>
+      </div>
 
       {/* Starting from another day's board */}
       {pendingStart && (

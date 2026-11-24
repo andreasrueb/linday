@@ -73,6 +73,8 @@ const createWindow = () => {
     minHeight: 600,
     show: false,
     title: "Linday",
+    // The web app's top bar is the title bar; it leaves room for the window buttons.
+    titleBarStyle: "hiddenInset",
     webPreferences: {
       preload: path.join(import.meta.dirname, "preload.cjs"),
       contextIsolation: true,

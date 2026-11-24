@@ -15,9 +15,10 @@ test("a task planned for today moves on to the new day when the app stays open p
   // The list refreshes once the write has finished.
   await expect(page.getByRole("main").getByText(title)).toBeVisible();
 
-  // Plan it for today by dragging it from the backlog into today's column.
+  // Plan it for today by dragging it from the backlog drawer into today's column.
   await page.goto("/planning");
-  const card = page.getByRole("main").getByText(title);
+  await page.getByRole("button", { name: "Backlog 1", exact: true }).click();
+  const card = page.getByRole("complementary", { name: "Backlog" }).getByText(title);
   const todayHeading = page.getByRole("heading", { name: "Today", exact: true });
   const cardBox = (await card.boundingBox())!;
   const todayBox = (await todayHeading.boundingBox())!;

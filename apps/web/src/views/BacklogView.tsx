@@ -1,7 +1,6 @@
 import { useMemo, useCallback, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
-  DragDropContext,
   Droppable,
   Draggable,
   type DropResult,
@@ -14,6 +13,7 @@ import { useToday } from "@/atoms/today";
 import type { TaskSummary } from "@/data/Reads";
 import { cn } from "@/lib/utils";
 
+import { useDropHandler } from "@/components/layout/BoardDnd";
 import { BacklogRow } from "@/components/backlog/BacklogRow";
 import { BacklogGroupHeader } from "@/components/backlog/BacklogGroupHeader";
 import { BacklogContextMenu } from "@/components/backlog/BacklogContextMenu";
@@ -164,6 +164,7 @@ export function BacklogView() {
     },
     [tasks, groups, runCommands],
   );
+  useDropHandler(handleDragEnd);
 
   if (AsyncResult.isInitial(result)) {
     return (
@@ -189,8 +190,7 @@ export function BacklogView() {
         </div>
 
         {/* Grouped list */}
-        <DragDropContext onDragEnd={handleDragEnd}>
-          <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto">
             {groups.map((group) => {
               const isCollapsed = collapsedGroups.has(group.droppableId);
 
@@ -255,8 +255,7 @@ export function BacklogView() {
                 No backlog items
               </div>
             )}
-          </div>
-        </DragDropContext>
+        </div>
       </div>
 
       {/* Create dialog (reused from Planning view) */}
