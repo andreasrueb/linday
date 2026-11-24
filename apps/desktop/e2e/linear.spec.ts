@@ -47,7 +47,7 @@ test("the Linear key is stored encrypted, works after a restart, and the menu ba
   await row.click({ button: "right" });
   await window.getByRole("menuitem", { name: "Plan for" }).hover();
   await window.getByRole("menuitem", { name: "Today" }).click();
-  await window.getByRole("link", { name: "Current", exact: true }).click();
+  await window.getByRole("link", { name: "Today", exact: true }).click();
   await main.getByText(issues[0]!.title).click();
   await main.getByRole("button", { name: "Start" }).click();
   await expect.poll(relaunched.trayTitle).toMatch(/^ 0:00:\d\d {2}ENG-58$/);

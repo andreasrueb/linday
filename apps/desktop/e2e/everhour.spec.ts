@@ -61,7 +61,7 @@ test("Everhour's timer follows linday's and books the run once; the key stays en
   await row.click({ button: "right" });
   await window.getByRole("menuitem", { name: "Plan for" }).hover();
   await window.getByRole("menuitem", { name: "Today" }).click();
-  await window.getByRole("link", { name: "Current", exact: true }).click();
+  await window.getByRole("link", { name: "Today", exact: true }).click();
   await main.getByText(issues[0]!.title).click();
   await main.getByRole("button", { name: "Start" }).click();
   await expect.poll(everhour.runningTask).toBe("ev:241");
@@ -83,6 +83,6 @@ test("Everhour's timer follows linday's and books the run once; the key stays en
   // A revoked key shows next to the navigation, on every page.
   everhour.revoke();
   await window.getByRole("button", { name: "Sync now" }).nth(1).click();
-  await window.getByRole("link", { name: "Current", exact: true }).click();
+  await window.getByRole("link", { name: "Today", exact: true }).click();
   await expect(window.getByRole("link", { name: "Everhour: Everhour did not accept the API key." })).toBeVisible();
 });

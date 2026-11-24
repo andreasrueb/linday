@@ -20,7 +20,7 @@ test("the menu bar shows the running timer and pauses it while the window is clo
   await expect(row).toBeHidden();
 
   expect(await desktop.trayTitle()).toBe("");
-  await page.getByRole("link", { name: "Current", exact: true }).click();
+  await page.getByRole("link", { name: "Today", exact: true }).click();
   await main.getByText(title).click();
   await main.getByRole("button", { name: "Start" }).click();
   await expect(main.getByText("In Progress", { exact: true })).toBeVisible();

@@ -74,7 +74,7 @@ export function CyclesView() {
   return (
     <div className="flex h-full flex-col">
       <div className="border-b px-6 py-2.5">
-        <h1 className="text-[13px] font-semibold">Cycles</h1>
+        <h1 className="text-[13px] font-semibold">History</h1>
       </div>
       <div className="flex-1 overflow-y-auto">
         <div className="px-6 pt-6 pb-8">
