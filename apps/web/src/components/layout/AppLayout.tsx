@@ -6,6 +6,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Button } from "@/components/ui/button";
 import { startupAtom } from "@/atoms/data";
 import { backlogOpenAtom } from "@/atoms/ui";
+import { CommandPalette } from "@/components/palette/CommandPalette";
 import { desktop } from "@/lib/desktop";
 import { DesktopSync } from "./DesktopSync";
 import { EverhourAutoSync } from "./EverhourAutoSync";
@@ -57,6 +58,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             {backlogOpen && !onBacklogPage && <BacklogDrawer />}
           </div>
         </BoardDnd>
+        <CommandPalette />
       </div>
     ),
   });

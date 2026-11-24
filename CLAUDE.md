@@ -72,6 +72,10 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   drop at once with `moveOnBoardFn`, which projects the commands with the same `decide`
   (`lib/boardProjection.ts`) until the saved board replaces it.
 
+- `apps/web/src/components/palette`: the command palette (⌘K, or C for a new task), mounted once
+  in `AppLayout`. What it computes from typed text (ranking, durations, days) is pure and lives in
+  `lib/palette.ts`; it writes only through `commandsFn`, `createTaskFn` and `addTimeEntryFn`.
+
 Most model knowledge is Effect 3. For the Effect 4 API, read the docs and source shipped in the
 package: `apps/web/node_modules/effect/AGENTS.md`, `ai-docs/` and `src/` there.
 

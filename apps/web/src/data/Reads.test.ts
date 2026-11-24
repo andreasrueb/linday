@@ -306,3 +306,32 @@ test("a day's chart has its entries with task titles and the running timer; earl
     recent: [["Write", "2026-11-02", minutes(60)]],
   });
 });
+
+test("the palette lists every task with the first day from today on that shows it", async () => {
+  const { today, tomorrow, statements } = await runTest(
+    Effect.gen(function* () {
+      yield* seed;
+      // Planned twice: the earlier day counts.
+      yield* run([{ _tag: "Plan", taskId: "d", day: "2026-11-06" }]);
+      const reads = yield* Reads;
+      const { result, statements } = yield* countStatements(reads.palette("2026-11-03"));
+      return { today: result, tomorrow: yield* reads.palette("2026-11-04"), statements };
+    }),
+  );
+  const days = (tasks: typeof today) => tasks.map((task) => [task.id, task.plannedDay]);
+  // Done tasks too; a day the task was removed from ("c", "g") is not a plan.
+  expect(days(today)).toEqual([
+    ["a", "2026-11-03"],
+    ["b", "2026-11-03"],
+    ["c", null],
+    ["d", "2026-11-04"],
+    ["e", "2026-11-03"],
+    ["f", null],
+    ["g", null],
+    ["h", null],
+  ]);
+  expect(today[0]).toEqual({ ...taskA, plannedDay: "2026-11-03" });
+  // Seen from the next day, earlier boards no longer count.
+  expect(days(tomorrow).filter(([, day]) => day !== null)).toEqual([["d", "2026-11-04"]]);
+  expect(statements).toHaveLength(1);
+});

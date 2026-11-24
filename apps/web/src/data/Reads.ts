@@ -49,6 +49,14 @@ export type PlanItem = typeof PlanItem.Type;
 export const BoardItem = Schema.Struct({ ...PlanItem.fields, entries: Schema.Array(TimeEntry) });
 export type BoardItem = typeof BoardItem.Type;
 
+/** A task as the command palette lists it: any task, with the day it is next planned for. */
+export const PaletteTask = Schema.Struct({
+  ...TaskSummary.fields,
+  /** The first day from today on whose board shows the task, if any. */
+  plannedDay: Schema.NullOr(Day),
+});
+export type PaletteTask = typeof PaletteTask.Type;
+
 export interface TaskDetail {
   readonly task: TaskSummary;
   readonly days: ReadonlyArray<TaskDay>;
@@ -95,6 +103,7 @@ const SummaryRow = Schema.Struct({
   ...TaskSummary.fields,
   labels: Schema.fromJsonString(Schema.Array(Label)),
 });
+const PaletteRow = Schema.Struct({ ...SummaryRow.fields, plannedDay: Schema.NullOr(Day) });
 const PlanRow = Schema.Struct({
   ...SummaryRow.fields,
   day: Day,
@@ -144,6 +153,8 @@ export class Reads extends Context.Service<
     planning(from: string, to: string): Effect.Effect<ReadonlyArray<PlanItem>>;
     /** Unfinished tasks with no visible row today or later, in backlog order. */
     backlog(today: string): Effect.Effect<ReadonlyArray<TaskSummary>>;
+    /** Every task, done ones too, in backlog order, for the command palette. */
+    palette(today: string): Effect.Effect<ReadonlyArray<PaletteTask>>;
     task(id: string): Effect.Effect<Option.Option<TaskDetail>>;
     /** Statistics per day that has plans, time or completions, with the running timer. */
     stats(range?: DayRange): Effect.Effect<{ days: ReadonlyArray<DayStat>; running: RunningTimer | null }>;
@@ -206,6 +217,16 @@ export class Reads extends Context.Service<
           WHERE t.status != 'done'
             AND NOT EXISTS (SELECT 1 FROM task_days d
                             WHERE d.task_id = t.id AND d.day >= ${today} AND d.kind != 'unplanned')
+          ORDER BY t.position, t.id`,
+      });
+      const paletteRows = findAll({
+        Request: Day,
+        Result: PaletteRow,
+        execute: (today) => sql`
+          SELECT ${summaryColumns},
+            (SELECT MIN(d.day) FROM task_days d
+             WHERE d.task_id = t.id AND d.day >= ${today} AND d.kind != 'unplanned') AS planned_day
+          FROM tasks t
           ORDER BY t.position, t.id`,
       });
       const taskRow = findOne({
@@ -293,6 +314,11 @@ export class Reads extends Context.Service<
         }),
         backlog: Effect.fn("Reads.backlog")(function* (today: string) {
           return (yield* backlogRows(today)).map(toSummary);
+        }),
+        palette: Effect.fn("Reads.palette")(function* (today: string) {
+          return (yield* paletteRows(today)).map(
+            (row): PaletteTask => ({ ...toSummary(row), plannedDay: row.plannedDay }),
+          );
         }),
         task: Effect.fn("Reads.task")(
           function* (id: string) {

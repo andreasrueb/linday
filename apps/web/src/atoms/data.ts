@@ -70,6 +70,13 @@ export const backlogAtom = Atom.family((today: string) =>
     .pipe(live(`backlog:${today}`, ["tasks", "task_days", "time_entries", "task_labels", "labels"])),
 );
 
+/** Every task with the day it is next planned for, for the command palette. */
+export const paletteTasksAtom = Atom.family((today: string) =>
+  runtime
+    .atom(Reads.use((reads) => reads.palette(today)))
+    .pipe(live(`paletteTasks:${today}`, ["tasks", "task_days", "time_entries", "task_labels", "labels"])),
+);
+
 /** A task with its days and entries; `None` once it is deleted. */
 export const taskAtom = Atom.family((id: string) =>
   runtime.atom(Reads.use((reads) => reads.task(id))).pipe(live(`task:${id}`, BOARD_TABLES)),
@@ -138,7 +145,7 @@ const newId = Effect.gen(function* () {
   return yield* (yield* SecureRandom.SecureRandom).uuidV4();
 });
 
-/** Creates a task at the end of the backlog, optionally labelled and planned; succeeds with its id. */
+/** Creates a task at the end of the backlog, optionally labelled, planned and started; succeeds with its id. */
 export const createTaskFn = runtime
   .fn(
     (input: {
@@ -147,6 +154,7 @@ export const createTaskFn = runtime
       readonly estimateMinutes?: number | undefined;
       readonly labelId?: string | undefined;
       readonly day?: string | undefined;
+      readonly start?: boolean | undefined;
     }) =>
       Effect.gen(function* () {
         const commands = yield* Commands;
@@ -162,6 +170,7 @@ export const createTaskFn = runtime
           yield* commands.execute({ _tag: "SetLabels", taskId: id, labelIds: [input.labelId] });
         }
         if (input.day !== undefined) yield* commands.execute({ _tag: "Plan", taskId: id, day: input.day });
+        if (input.start === true) yield* commands.execute({ _tag: "Start", taskId: id });
         return id;
       }),
     concurrent,
