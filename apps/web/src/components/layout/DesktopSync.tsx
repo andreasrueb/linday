@@ -1,13 +1,15 @@
 import { useEffect } from "react";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { useContinueOffer } from "@/atoms/continue";
 import { commandFn, runningTimerAtom } from "@/atoms/data";
 import { linearKeysAtom } from "@/atoms/linear";
 import type { DesktopBridge } from "@/lib/desktop";
 
 /**
- * Keeps the desktop app's menu bar in step with the running timer, and pauses
- * a timer when the menu bar asks to. Renders nothing.
+ * Keeps the desktop app's menu bar in step with the running timer and the
+ * task to continue after a pause, and pauses a timer or starts that task again
+ * when the menu bar asks to. Renders nothing.
  */
 export function DesktopSync({ bridge }: { bridge: DesktopBridge }) {
   const result = useAtomValue(runningTimerAtom);
@@ -23,6 +25,24 @@ export function DesktopSync({ bridge }: { bridge: DesktopBridge }) {
   useEffect(() => {
     if (loaded) bridge.setRunningTimer(running === null ? null : { ...running, ticketKey });
   }, [bridge, loaded, running, ticketKey]);
+
+  const offer = useContinueOffer();
+  const offerTaskId = offer?.taskId ?? null;
+  const offerName = offer?.name ?? null;
+  useEffect(() => {
+    // Only once the timer is known: while it loads there is no offer to show or clear.
+    if (running === undefined) return;
+    bridge.setContinueOffer(offerTaskId === null || offerName === null ? null : { taskId: offerTaskId, name: offerName });
+  }, [bridge, running, offerTaskId, offerName]);
+
+  useEffect(
+    () =>
+      bridge.onContinueRequested((taskId) => {
+        // A task finished or deleted meanwhile is refused; the next report clears the offer.
+        runCommand({ _tag: "Start", taskId }).catch(() => undefined);
+      }),
+    [bridge, runCommand],
+  );
 
   useEffect(
     () =>

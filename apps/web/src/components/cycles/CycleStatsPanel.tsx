@@ -1,16 +1,33 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isInterval, pausedMs, type Span } from "@linday/shared";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { ProgressRing } from "./ProgressRing";
-import { formatMs } from "@/lib/format";
+import { dayChartAtom } from "@/atoms/data";
+import { formatMinutes, formatMs, localDayOf } from "@/lib/format";
+import { formatHours } from "@/lib/schedule";
 import type { DayStat } from "@/data/Reads";
 
 interface CycleStatsPanelProps {
   stat: DayStat;
+  /** The hours to work on the day by the schedule; 0 on a day without hours. */
+  targetMinutes: number;
 }
 
-const TARGET_MS = 8 * 3_600_000; // 8h workday
-
-export function CycleStatsPanel({ stat }: CycleStatsPanelProps) {
+export function CycleStatsPanel({ stat, targetMinutes }: CycleStatsPanelProps) {
+  // Breaks are not recorded: they are the gaps between the day's tracked work.
+  const chart = useAtomValue(dayChartAtom(stat.day));
+  const work: Span[] = [];
+  if (AsyncResult.isSuccess(chart)) {
+    for (const entry of chart.value.entries) {
+      if (isInterval(entry)) work.push({ startedAtMs: entry.startedAtMs, endedAtMs: entry.endedAtMs });
+    }
+    // A timer running on this day ended the pause before it; how long it has run does not matter.
+    const since = chart.value.running?.runningSinceMs ?? null;
+    if (since !== null && localDayOf(since) === stat.day) work.push({ startedAtMs: since, endedAtMs: since });
+  }
+  const breakTakenMs = pausedMs(work);
   const donePct = stat.plannedTasks > 0 ? Math.round((stat.completedTasks / stat.plannedTasks) * 100) : 0;
-  const capacityPct = Math.round((stat.trackedMs / TARGET_MS) * 100);
+  const capacityPct = targetMinutes === 0 ? null : Math.round((stat.trackedMs / (targetMinutes * 60_000)) * 100);
   const scopeLabel =
     stat.plannedMinutes > 0
       ? `${formatMs(stat.plannedMinutes * 60_000)} (${stat.plannedTasks} tasks)`
@@ -25,10 +42,23 @@ export function CycleStatsPanel({ stat }: CycleStatsPanelProps) {
         label="Completed"
         value={stat.completedTasks > 0 && stat.plannedTasks > 0 ? `${stat.completedTasks} \u00b7 ${donePct}%` : `${stat.completedTasks}`}
       />
+      <StatRow
+        color="bg-muted-foreground/20"
+        label="Hours"
+        value={targetMinutes === 0 ? "None" : formatHours(targetMinutes)}
+      />
+      {breakTakenMs >= 60_000 && (
+        <StatRow color="bg-sky-300" label="Breaks" value={formatMinutes(Math.floor(breakTakenMs / 1000))} />
+      )}
       <div className="flex items-center gap-2.5">
-        <ProgressRing value={Math.min(capacityPct, 100)} size={14} strokeWidth={2} variant="default" />
+        {/* A day without hours has nothing to fill. */}
+        {capacityPct !== null && (
+          <ProgressRing value={Math.min(capacityPct, 100)} size={14} strokeWidth={2} variant="default" />
+        )}
         <span className="text-[12px] text-muted-foreground">Tracked {formatMs(stat.trackedMs)}</span>
-        <span className="ml-auto text-[12px] font-medium tabular-nums text-foreground">{capacityPct}%</span>
+        {capacityPct !== null && (
+          <span className="ml-auto text-[12px] font-medium tabular-nums text-foreground">{capacityPct}%</span>
+        )}
       </div>
     </div>
   );

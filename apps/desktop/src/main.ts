@@ -20,7 +20,14 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { Channels } from "./channels";
-import { RunningReport, trayTitle, type RunningTimer } from "./running";
+import {
+  type ContinueOffer,
+  ContinueReport,
+  RunningReport,
+  shortTitle,
+  trayTitle,
+  type RunningTimer,
+} from "./running";
 
 /**
  * The packaged app serves the web build from app://linday. A standard, secure
@@ -56,6 +63,7 @@ const serveRenderer = (request: Request): Promise<Response> | Response => {
 let window: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let running: RunningTimer | null = null;
+let offer: ContinueOffer | null = null;
 let quitting = false;
 
 const showWindow = () => {
@@ -112,9 +120,22 @@ let trayMenu: Menu | null = null;
 
 const buildTrayMenu = () => {
   const timer = running;
+  const paused = offer;
   trayMenu = Menu.buildFromTemplate([
     ...(timer === null
-      ? [{ label: "No timer running", enabled: false }]
+      ? [
+          { label: "No timer running", enabled: false },
+          // For an hour after a pause: the task that was stopped.
+          ...(paused === null
+            ? []
+            : [
+                {
+                  id: "continue",
+                  label: `Continue ${shortTitle(paused.name)}`,
+                  click: () => window?.webContents.send(Channels.resume, paused.taskId),
+                },
+              ]),
+        ]
       : [
           { label: timer.title, enabled: false },
           {
@@ -132,6 +153,7 @@ const buildTrayMenu = () => {
 };
 
 const decodeReport = Schema.decodeUnknownOption(RunningReport);
+const decodeContinueReport = Schema.decodeUnknownOption(ContinueReport);
 
 const createTray = () => {
   const icon = nativeImage.createFromPath(path.join(RESOURCES_DIR, "trayTemplate.png"));
@@ -147,6 +169,13 @@ const createTray = () => {
     running = report.value;
     buildTrayMenu();
     Effect.runSync(renderTray);
+  });
+  ipcMain.on(Channels.continueOffer, (event, payload: unknown) => {
+    if (event.sender !== window?.webContents) return;
+    const report = decodeContinueReport(payload);
+    if (Option.isNone(report)) return;
+    offer = report.value;
+    buildTrayMenu();
   });
 
   // The window reports changes only; the elapsed time ticks here, so it stays

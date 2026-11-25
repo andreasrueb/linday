@@ -10,7 +10,22 @@ const run = Effect.fn("run")(function* (commands: ReadonlyArray<Command>) {
   for (const command of commands) yield* (yield* Commands).execute(command);
 });
 
-/** A small day of use: a labelled task worked on and finished, one planned. */
+const schedule = {
+  effectiveFrom: "1970-01-01",
+  monMinutes: 504,
+  tueMinutes: 504,
+  wedMinutes: 504,
+  thuMinutes: 504,
+  friMinutes: 504,
+  satMinutes: 0,
+  sunMinutes: 0,
+  breakMinutes: 45,
+  startMinutes: null,
+  breakStartMinutes: null,
+  fullTimeMinutes: 2520,
+};
+
+/** A small day of use: a labelled task worked on and finished, one planned, 42 hours a week. */
 const seed = Effect.gen(function* () {
   yield* setLocalTime("2026-11-03T09:00");
   yield* run([
@@ -19,6 +34,7 @@ const seed = Effect.gen(function* () {
     { _tag: "CreateLabel", id: "l1", name: "work", color: "#f00" },
     { _tag: "SetLabels", taskId: "a", labelIds: ["l1"] },
     { _tag: "Plan", taskId: "b", day: "2026-11-04" },
+    { _tag: "SetWorkSchedule", schedule },
     { _tag: "Start", taskId: "a" },
   ]);
   yield* setLocalTime("2026-11-03T09:30");
@@ -50,7 +66,9 @@ test("an exported backup imports into an empty database unchanged", async () => 
     task_days: 2,
     time_entries: 1,
     task_transitions: 2,
+    work_schedules: 1,
   });
+  expect(result.again.workSchedules).toEqual([schedule]);
   expect({ ...result.again, exportedAtMs: 0 }).toEqual({ ...result.snapshot, exportedAtMs: 0 });
 });
 
@@ -84,8 +102,24 @@ test("a dry run reports the counts and changes nothing", async () => {
   expect(result).toEqual({
     dry: {
       dryRun: true,
-      deletedCounts: { labels: 0, tasks: 1, task_labels: 0, task_days: 0, time_entries: 0, task_transitions: 0 },
-      insertedCounts: { labels: 1, tasks: 2, task_labels: 1, task_days: 2, time_entries: 1, task_transitions: 2 },
+      deletedCounts: {
+        labels: 0,
+        tasks: 1,
+        task_labels: 0,
+        task_days: 0,
+        time_entries: 0,
+        task_transitions: 0,
+        work_schedules: 0,
+      },
+      insertedCounts: {
+        labels: 1,
+        tasks: 2,
+        task_labels: 1,
+        task_days: 2,
+        time_entries: 1,
+        task_transitions: 2,
+        work_schedules: 1,
+      },
     },
     titles: [{ title: "Kept" }],
   });
@@ -111,6 +145,50 @@ test("a backup that breaks a rule across rows is refused with the rule, and the 
   expect(result.titles).toEqual([{ title: "Kept" }]);
 });
 
+test("a backup from before work schedules imports, and replaces the schedule with the default", async () => {
+  const json = await exportedJson();
+  const result = await runTest(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // What an earlier release exported: the same file without the key.
+      // @effect-diagnostics-next-line preferSchemaOverJson:off - the test edits the raw file
+      const { workSchedules: _schedules, ...old } = JSON.parse(json);
+      yield* setLocalTime("2026-11-03T12:00");
+      yield* run([{ _tag: "SetWorkSchedule", schedule }]);
+      const admin = yield* Admin;
+      // @effect-diagnostics-next-line preferSchemaOverJson:off - the test edits the raw file
+      const imported = yield* admin.importSnapshot(yield* admin.parseSnapshot(JSON.stringify(old)), { dryRun: false });
+      return {
+        tasks: imported.insertedCounts.tasks,
+        schedules: yield* sql`SELECT effective_from FROM work_schedules`,
+      };
+    }),
+  );
+  expect(result).toEqual({ tasks: 2, schedules: [] });
+});
+
+test("a schedule in a backup from before start and break times and the full-time week imports without them", async () => {
+  const json = await exportedJson();
+  const schedules = await runTest(
+    Effect.gen(function* () {
+      // @effect-diagnostics-next-line preferSchemaOverJson:off - the test edits the raw file
+      const backup = JSON.parse(json);
+      const {
+        startMinutes: _start,
+        breakStartMinutes: _breakStart,
+        fullTimeMinutes: _fullTime,
+        ...untimed
+      } = backup.workSchedules[0];
+      const admin = yield* Admin;
+      // @effect-diagnostics-next-line preferSchemaOverJson:off - the test edits the raw file
+      const snapshot = yield* admin.parseSnapshot(JSON.stringify({ ...backup, workSchedules: [untimed] }));
+      yield* admin.importSnapshot(snapshot, { dryRun: false });
+      return (yield* admin.exportSnapshot).workSchedules;
+    }),
+  );
+  expect(schedules).toEqual([{ ...schedule, fullTimeMinutes: null }]);
+});
+
 test("a file that is not a backup is refused with every problem listed", async () => {
   const issues = await runTest(
     Effect.gen(function* () {
@@ -133,10 +211,17 @@ test("resetting deletes everything and stops commands until reload", async () =>
       const snapshot = yield* admin.exportSnapshot;
       const error = yield* Effect.flip((yield* Commands).execute({ _tag: "CreateTask", id: "x", title: "x" }));
       return {
-        rows: [snapshot.tasks, snapshot.labels, snapshot.taskDays, snapshot.timeEntries, snapshot.taskTransitions],
+        rows: [
+          snapshot.tasks,
+          snapshot.labels,
+          snapshot.taskDays,
+          snapshot.timeEntries,
+          snapshot.taskTransitions,
+          snapshot.workSchedules,
+        ],
         reason: error.reason._tag,
       };
     }),
   );
-  expect(result).toEqual({ rows: [[], [], [], [], []], reason: "StorageReplaced" });
+  expect(result).toEqual({ rows: [[], [], [], [], [], []], reason: "StorageReplaced" });
 });

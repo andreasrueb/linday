@@ -43,6 +43,22 @@ const entryRow = (id: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const scheduleRow = (overrides: Record<string, unknown> = {}) => ({
+  effectiveFrom: "1970-01-01",
+  monMinutes: 504,
+  tueMinutes: 504,
+  wedMinutes: 504,
+  thuMinutes: 504,
+  friMinutes: 504,
+  satMinutes: 0,
+  sunMinutes: 0,
+  breakMinutes: 45,
+  startMinutes: null,
+  breakStartMinutes: null,
+  fullTimeMinutes: null,
+  ...overrides,
+});
+
 type Insert = { readonly table: string; readonly row: Record<string, unknown> };
 
 const insert = (table: string, row: Record<string, unknown>): Insert => ({ table, row });
@@ -163,6 +179,26 @@ const cases: ReadonlyArray<{
     rule: "a transition changes the status",
     valid: [taskA, insert("task_transitions", { taskId: "a", fromStatus: "ready", toStatus: "started", atMs: MS, day: "2026-11-03" })],
     invalid: [taskA, insert("task_transitions", { taskId: "a", fromStatus: "started", toStatus: "started", atMs: MS, day: "2026-11-03" })],
+  },
+  {
+    rule: "a day's hours fit in a day",
+    valid: [insert("work_schedules", scheduleRow({ monMinutes: 1440 }))],
+    invalid: [insert("work_schedules", scheduleRow({ monMinutes: 1441 }))],
+  },
+  {
+    rule: "a usual start is a time of day",
+    valid: [insert("work_schedules", scheduleRow({ startMinutes: 480, breakStartMinutes: 720 }))],
+    invalid: [insert("work_schedules", scheduleRow({ startMinutes: 1500 }))],
+  },
+  {
+    rule: "a full-time week has hours and fits in a week",
+    valid: [insert("work_schedules", scheduleRow({ fullTimeMinutes: 10080 }))],
+    invalid: [insert("work_schedules", scheduleRow({ fullTimeMinutes: 0 }))],
+  },
+  {
+    rule: "one schedule version starts on a day",
+    valid: [insert("work_schedules", scheduleRow()), insert("work_schedules", scheduleRow({ effectiveFrom: "2027-01-04" }))],
+    invalid: [insert("work_schedules", scheduleRow()), insert("work_schedules", scheduleRow({ monMinutes: 432 }))],
   },
   {
     rule: "label names are unique by key",

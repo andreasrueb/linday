@@ -1,4 +1,5 @@
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -19,6 +20,9 @@ export const Millis = Schema.Int;
 
 /** A non-negative number of minutes. */
 export const Minutes = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** Minutes that fit in one day. */
+export const DayMinutes = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1440 }));
 
 /** Text that is not empty once trimmed. */
 export const Title = Schema.String.check(
@@ -123,3 +127,40 @@ export type Label = typeof Label.Type;
 
 /** The key that makes two label names the same label. */
 export const labelNameKey = (name: string): string => name.trim().normalize("NFC").toLowerCase();
+
+/** The days of a week, Monday first. */
+export const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+
+/** A time of day in minutes after midnight, or `null` when none is set; a row or backup without it has none. */
+const TimeOfDay = Schema.NullOr(DayMinutes).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null)));
+
+/** The minutes of a full-time week, or `null` when the hours are not a share of one; a row or backup without it has none. */
+const FullTimeMinutes = Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10080 }))).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(null)),
+);
+
+/**
+ * The hours to work on each weekday, from `effectiveFrom` until the next
+ * version starts. A day with 0 minutes is not a working day. `breakMinutes` is
+ * the usual break on a working day. `startMinutes` is when a working day
+ * usually starts and `breakStartMinutes` when its break does; they place the
+ * day on the clock for the forecast and the review chart, and never change
+ * what is tracked. `fullTimeMinutes` is the full-time week the hours are a
+ * share of ("80% of 42h"); it only says how the hours were entered.
+ */
+export const WorkSchedule = Schema.Struct({
+  effectiveFrom: Day,
+  monMinutes: DayMinutes,
+  tueMinutes: DayMinutes,
+  wedMinutes: DayMinutes,
+  thuMinutes: DayMinutes,
+  friMinutes: DayMinutes,
+  satMinutes: DayMinutes,
+  sunMinutes: DayMinutes,
+  breakMinutes: DayMinutes,
+  startMinutes: TimeOfDay,
+  breakStartMinutes: TimeOfDay,
+  fullTimeMinutes: FullTimeMinutes,
+});
+export type WorkSchedule = typeof WorkSchedule.Type;

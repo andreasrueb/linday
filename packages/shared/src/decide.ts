@@ -3,10 +3,11 @@ import * as Result from "effect/Result";
 import { dayOf, nextMidnight, splitAtMidnights, startOfDay } from "./calendar";
 import type { Change, TaskContent } from "./changes";
 import type { Command, Origin, Placement } from "./commands";
-import type { DayKind, Label, Task, TaskDay, TaskStatus, TimeEntry } from "./model";
+import type { DayKind, Label, Task, TaskDay, TaskStatus, TimeEntry, WorkSchedule } from "./model";
 import { dayKindRank, isInterval, isPlanKind, labelNameKey } from "./model";
 import { nothingOwned, type Ownership, ownershipViolation } from "./ownership";
 import { CommandRejected, type RejectionReason } from "./rejection";
+import { DEFAULT_WORK_SCHEDULE, sameSchedule, scheduleProblem } from "./schedule";
 
 /** What `decide` knows about one task. */
 export interface TaskSnapshot {
@@ -38,6 +39,8 @@ export interface Context {
   /** The latest end of any interval entry. */
   readonly latestIntervalEndMs: number | null;
   readonly labels: ReadonlyArray<Label>;
+  /** Every version of the work schedule, for the commands that change it. */
+  readonly workSchedules: ReadonlyArray<WorkSchedule>;
   readonly ownership: Ownership;
 }
 
@@ -50,6 +53,7 @@ export const emptyContext: Context = {
   overlapping: [],
   latestIntervalEndMs: null,
   labels: [],
+  workSchedules: [],
   ownership: nothingOwned,
 };
 
@@ -620,6 +624,24 @@ const run = (command: Command, draft: Draft): void => {
     }
     case "DayChange": {
       dayChange(draft);
+      return;
+    }
+    case "SetWorkSchedule": {
+      const after = command.schedule;
+      const problem = scheduleProblem(after);
+      if (problem !== null) reject({ _tag: "InvalidSchedule", message: problem });
+      const before = ctx.workSchedules.find((version) => version.effectiveFrom === after.effectiveFrom) ?? null;
+      if (before !== null && sameSchedule(before, after)) return;
+      // The first saved version would also cover every earlier day: keep the default for those.
+      if (ctx.workSchedules.length === 0 && after.effectiveFrom > DEFAULT_WORK_SCHEDULE.effectiveFrom) {
+        draft.emit({ _tag: "PutWorkSchedule", before: null, after: DEFAULT_WORK_SCHEDULE });
+      }
+      draft.emit({ _tag: "PutWorkSchedule", before, after });
+      return;
+    }
+    case "DeleteWorkSchedule": {
+      const schedule = ctx.workSchedules.find((version) => version.effectiveFrom === command.effectiveFrom);
+      if (schedule !== undefined) draft.emit({ _tag: "DeleteWorkSchedule", schedule });
       return;
     }
   }

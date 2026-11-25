@@ -6,6 +6,8 @@ import {
   computeCumulativeCurve,
   computeEarnedValueCurve,
   normalizeOverlappingEntries,
+  pacePoints,
+  pauseSpans,
 } from "./cycleChartMath";
 
 const zone = DateTime.zoneMakeNamedUnsafe("Europe/Zurich");
@@ -98,5 +100,47 @@ describe("average curve", () => {
 
     // One day with 120 minutes; two half-days would average to 60.
     expectNear(average.at(-1)!.y, 120);
+  });
+});
+
+describe("pacePoints", () => {
+  test("rises an hour per hour from the usual start and stays flat during the usual break", () => {
+    // 8h24 from 08:00 with 45 minutes at 12:00: four hours before the break, done at 17:09.
+    const plan = { startMinutes: 480, endMinutes: 1029, targetMinutes: 504, pause: { startMinutes: 720, endMinutes: 765 } };
+    expect(pacePoints(plan)).toEqual([
+      { x: 8, y: 0 },
+      { x: 12, y: 240 },
+      { x: 12.75, y: 240 },
+      { x: 17.15, y: 504 },
+    ]);
+  });
+
+  test("is one straight line when the break has no time", () => {
+    expect(pacePoints({ startMinutes: 540, endMinutes: 1044, targetMinutes: 504, pause: null })).toEqual([
+      { x: 9, y: 0 },
+      { x: 17.4, y: 504 },
+    ]);
+  });
+});
+
+describe("pauseSpans", () => {
+  test("are the gaps between tracked work; a change of task and the time after the last work are none", () => {
+    const entries = [
+      makeEntry("a", "2026-01-05T08:00", "2026-01-05T10:00"),
+      // Started the instant a stopped: no pause.
+      makeEntry("b", "2026-01-05T10:00", "2026-01-05T12:00"),
+      makeEntry("a", "2026-01-05T12:45", "2026-01-05T15:00"),
+      // Stopped and started within the same minute: too short to show.
+      makeEntry("a", "2026-01-05T15:00:30", "2026-01-05T16:00"),
+    ];
+    expect(pauseSpans(entries, true, local("2026-01-05T17:00"))).toEqual([{ from: 12, to: 12.75 }]);
+  });
+
+  test("a day with one stretch of work, or none, has no pause", () => {
+    const now = local("2026-01-05T17:00");
+    expect([pauseSpans([makeEntry("a", "2026-01-05T08:00", "2026-01-05T10:00")], true, now), pauseSpans([], true, now)]).toEqual([
+      [],
+      [],
+    ]);
   });
 });

@@ -17,7 +17,7 @@ import { useToday } from "@/atoms/today";
 import type { TaskSummary } from "@/data/Reads";
 import { addDays } from "@/lib/time";
 import { formatDay } from "@/lib/format";
-import { ESTIMATE_OPTIONS } from "@/lib/estimates";
+import { useEstimateOptions } from "@/atoms/schedule";
 
 interface BacklogContextMenuProps {
   task: TaskSummary;
@@ -31,6 +31,7 @@ export function BacklogContextMenu({
   const allLabels = AsyncResult.getOrElse(useAtomValue(labelsAtom), () => []);
   const stats = AsyncResult.getOrElse(useAtomValue(statsAtom), () => ({ days: [], running: null }));
   const today = useToday();
+  const estimateOptions = useEstimateOptions();
   const runCommands = useAtomSet(commandsFn);
   const run = (command: Command) => runCommands([command]);
 
@@ -96,7 +97,7 @@ export function BacklogContextMenu({
         <ContextMenuSub>
           <ContextMenuSubTrigger>Set Estimate</ContextMenuSubTrigger>
           <ContextMenuSubContent>
-            {ESTIMATE_OPTIONS.map((opt) => (
+            {estimateOptions.map((opt) => (
               <ContextMenuItem
                 key={opt.label}
                 onClick={() => setEstimate(opt.value)}

@@ -128,14 +128,12 @@ export const highlight = (text: string, query: string): ReadonlyArray<TextPart> 
   return parts;
 };
 
-/** Minutes in a working day, as estimates count it ("1d"). */
-const DAY_MINUTES = 480;
-
 /**
  * A typed duration in minutes: "45m", "45 min", "90" (minutes), "1h", "1.5h",
- * "1,5h", "1h30", "1h 30m", "1:30", "1d". Null for anything else and for zero.
+ * "1,5h", "1h30", "1h 30m", "1:30", "1d" (a working day of `workdayMinutes`).
+ * Null for anything else and for zero.
  */
-export const parseDuration = (text: string): number | null => {
+export const parseDuration = (text: string, workdayMinutes: number): number | null => {
   const input = text.trim().toLowerCase();
   let minutes: number | null = null;
   let m: RegExpExecArray | null;
@@ -143,7 +141,7 @@ export const parseDuration = (text: string): number | null => {
   else if ((m = /^(\d{1,3}(?:[.,]\d+)?)\s*h(?:\s*([0-5]?\d)\s*(?:m|min)?)?$/.exec(input))) {
     minutes = Number(m[1]!.replace(",", ".")) * 60 + Number(m[2] ?? 0);
   } else if ((m = /^(\d{1,4})\s*(?:m|min)?$/.exec(input))) minutes = Number(m[1]);
-  else if ((m = /^(\d{1,2})\s*d$/.exec(input))) minutes = Number(m[1]) * DAY_MINUTES;
+  else if ((m = /^(\d{1,2})\s*d$/.exec(input))) minutes = Number(m[1]) * workdayMinutes;
   if (minutes === null) return null;
   const rounded = Math.round(minutes);
   return rounded > 0 ? rounded : null;

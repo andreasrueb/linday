@@ -12,7 +12,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ESTIMATE_OPTIONS } from "@/lib/estimates";
+import { useEstimateOptions } from "@/atoms/schedule";
 
 interface CreateTodoDialogProps {
   open: boolean;
@@ -61,7 +61,8 @@ export function CreateTodoDialog({
     [handleSubmit],
   );
 
-  const currentEstimate = ESTIMATE_OPTIONS.find((o) => o.value === estimate);
+  const estimateOptions = useEstimateOptions();
+  const currentEstimate = estimateOptions.find((o) => o.value === estimate);
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) reset(); onOpenChange(v); }}>
@@ -108,7 +109,7 @@ export function CreateTodoDialog({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
-                {ESTIMATE_OPTIONS.map((option) => (
+                {estimateOptions.map((option) => (
                   <DropdownMenuItem
                     key={option.label}
                     onClick={() => setEstimate(option.value)}

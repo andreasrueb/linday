@@ -1,15 +1,16 @@
 import { useEffect } from "react";
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { BarChart3, CalendarDays, Inbox, Settings, Sun } from "lucide-react";
-import { backlogAtom, runningTimerAtom } from "@/atoms/data";
+import { BarChart3, CalendarDays, Inbox, Pause, Play, Settings, Sun } from "lucide-react";
+import { backlogAtom, commandFn, runningTimerAtom } from "@/atoms/data";
+import { useContinueOffer } from "@/atoms/continue";
 import { useNow } from "@/atoms/clock";
 import { linearKeysAtom } from "@/atoms/linear";
 import { useToday } from "@/atoms/today";
 import { backlogOpenAtom } from "@/atoms/ui";
 import { desktop } from "@/lib/desktop";
-import { formatMs } from "@/lib/format";
+import { formatMinutes, formatMs } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { EverhourStatus } from "./EverhourStatus";
 
@@ -25,7 +26,8 @@ const NO_KEYS: ReadonlyMap<string, string> = new Map();
 const noDrag = "[-webkit-app-region:no-drag]";
 
 /**
- * The app's navigation: three tabs, the running timer, the backlog drawer
+ * The app's navigation: three tabs, the running timer with a pause button
+ * (or, for an hour after a pause, the task to continue), the backlog drawer
  * toggle and settings. In the desktop app it is the window's title bar.
  */
 export function TopBar() {
@@ -36,6 +38,7 @@ export function TopBar() {
   const running = AsyncResult.getOrElse(useAtomValue(runningTimerAtom), () => null);
   const keys = AsyncResult.getOrElse(useAtomValue(linearKeysAtom), () => NO_KEYS);
   const now = useNow(running !== null);
+  const runCommand = useAtomSet(commandFn);
   const [backlogOpen, setBacklogOpen] = useAtom(backlogOpenAtom);
   const onBacklogPage = pathname === "/backlog";
 
@@ -100,6 +103,17 @@ export function TopBar() {
             <span className="shrink-0 tabular-nums text-muted-foreground">{formatMs(now - running.runningSinceMs)}</span>
           </Link>
         )}
+        {running !== null && (
+          <button
+            onClick={() => runCommand({ _tag: "Pause", taskId: running.taskId })}
+            aria-label="Pause timer"
+            title="Pause timer"
+            className="-ml-1 mr-1 rounded-full border bg-background p-1.5 text-sidebar-foreground/70 hover:border-primary/50 hover:text-foreground"
+          >
+            <Pause className="size-3" />
+          </button>
+        )}
+        <ContinuePill />
         <button
           onClick={() => setBacklogOpen((open) => !open)}
           aria-pressed={backlogOpen && !onBacklogPage}
@@ -132,5 +146,29 @@ export function TopBar() {
         </Link>
       </div>
     </header>
+  );
+}
+
+/**
+ * For an hour after a pause: starts the timer of the task that was stopped.
+ * Its own component, so the clock it follows re-renders nothing else.
+ */
+function ContinuePill() {
+  const offer = useContinueOffer();
+  const runCommand = useAtomSet(commandFn);
+  if (offer === null) return null;
+  return (
+    <button
+      onClick={() => runCommand({ _tag: "Start", taskId: offer.taskId })}
+      aria-label={`Continue ${offer.name}`}
+      title="Start the timer of the task you paused"
+      className="mr-1 flex max-w-72 items-center gap-2 rounded-full border border-dashed bg-background px-3 py-1 text-[12px] hover:border-primary/50"
+    >
+      <Play className="size-3 shrink-0 text-primary" />
+      <span className="truncate">Continue {offer.name}</span>
+      <span className="shrink-0 tabular-nums text-muted-foreground">
+        paused {formatMinutes(Math.floor(Math.max(0, offer.nowMs - offer.pausedAtMs) / 1000))}
+      </span>
+    </button>
   );
 }

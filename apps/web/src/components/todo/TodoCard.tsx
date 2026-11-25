@@ -1,5 +1,6 @@
 import { Timer, Triangle } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useWorkdayMinutes } from "@/atoms/schedule";
 import { formatEstimate, formatMs, formatShortDate } from "@/lib/format";
 import type { Label } from "@linday/shared";
 import { type BadgeStatus, StatusBadge } from "./StatusBadge";
@@ -7,6 +8,8 @@ import { LabelBadge } from "./LabelBadge";
 
 interface TodoCardProps {
   title: string;
+  /** The key of the ticket the task mirrors (`ENG-58`), shown before the title. */
+  issueKey?: string | undefined;
   status: BadgeStatus;
   estimateMinutes: number | null;
   labels: ReadonlyArray<Label>;
@@ -21,6 +24,7 @@ interface TodoCardProps {
 
 export function TodoCard({
   title,
+  issueKey,
   status,
   estimateMinutes,
   labels,
@@ -33,6 +37,7 @@ export function TodoCard({
   const isActive = status === "in_progress";
   const hasLabels = labels.length > 0;
   const hasEstimate = estimateMinutes !== null;
+  const workdayMinutes = useWorkdayMinutes();
   const hasTime = trackedMs >= 1000;
   const hasMeta = hasEstimate || hasLabels || hasTime || !!badge;
 
@@ -47,7 +52,14 @@ export function TodoCard({
       {/* Title row: status icon + title */}
       <div className="flex items-start gap-2">
         <StatusBadge status={status} className="mt-0.5" />
-        <span className="min-w-0 flex-1 text-[13px] font-medium leading-snug text-foreground">{title}</span>
+        <span className="min-w-0 flex-1 text-[13px] font-medium leading-snug text-foreground">
+          {issueKey !== undefined && (
+            <span className="mr-1.5 whitespace-nowrap font-mono text-[11px] font-normal text-muted-foreground">
+              {issueKey}
+            </span>
+          )}
+          {title}
+        </span>
       </div>
 
       {/* Metadata row */}
@@ -61,7 +73,7 @@ export function TodoCard({
           {hasEstimate && (
             <span className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground">
               <Triangle className="h-3 w-3" />
-              {formatEstimate(estimateMinutes)}
+              {formatEstimate(estimateMinutes, workdayMinutes)}
             </span>
           )}
           {hasTime && (

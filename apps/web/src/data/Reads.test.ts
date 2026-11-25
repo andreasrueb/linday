@@ -335,3 +335,61 @@ test("the palette lists every task with the first day from today on that shows i
   expect(days(tomorrow).filter(([, day]) => day !== null)).toEqual([["d", "2026-11-04"]]);
   expect(statements).toHaveLength(1);
 });
+
+test("the task worked on last is the one whose work ended latest, and none once it is finished", async () => {
+  const result = await runTest(
+    Effect.gen(function* () {
+      const reads = yield* Reads;
+      yield* setLocalTime("2026-11-03T09:00");
+      yield* run([
+        { _tag: "CreateTask", id: "a", title: "Write" },
+        { _tag: "CreateTask", id: "b", title: "Review" },
+      ]);
+      const nothingYet = yield* reads.lastWorked;
+      // b first, then a: a is the last one worked on, though b comes later by id.
+      yield* run([{ _tag: "Start", taskId: "b" }]);
+      yield* setLocalTime("2026-11-03T09:30");
+      yield* run([{ _tag: "Start", taskId: "a" }]);
+      yield* setLocalTime("2026-11-03T10:00");
+      yield* run([{ _tag: "Pause", taskId: "a" }]);
+      const paused = yield* reads.lastWorked;
+      yield* run([{ _tag: "Finish", taskId: "a" }]);
+      // b was worked on before a, but it is not what was paused.
+      const finished = yield* reads.lastWorked;
+      return { nothingYet, paused, finished };
+    }),
+  );
+  expect(result).toEqual({
+    nothingYet: null,
+    paused: { taskId: "a", title: "Write", endedAtMs: ms("2026-11-03T10:00") },
+    finished: null,
+  });
+});
+
+test("the schedule versions read back as saved", async () => {
+  const version = (effectiveFrom: string, dayMinutes: number) => ({
+    effectiveFrom,
+    monMinutes: dayMinutes,
+    tueMinutes: dayMinutes,
+    wedMinutes: dayMinutes,
+    thuMinutes: dayMinutes,
+    friMinutes: dayMinutes,
+    satMinutes: 0,
+    sunMinutes: 0,
+    breakMinutes: 45,
+    startMinutes: 480,
+    breakStartMinutes: null,
+    fullTimeMinutes: 2520,
+  });
+  const schedules = await runTest(
+    Effect.gen(function* () {
+      yield* setLocalTime("2026-11-03T12:00");
+      yield* run([
+        { _tag: "SetWorkSchedule", schedule: version("2027-01-04", 432) },
+        { _tag: "SetWorkSchedule", schedule: version("1970-01-01", 504) },
+      ]);
+      return yield* (yield* Reads).workSchedules;
+    }),
+  );
+  expect(schedules).toEqual([version("1970-01-01", 504), version("2027-01-04", 432)]);
+});

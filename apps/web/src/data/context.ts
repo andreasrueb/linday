@@ -8,6 +8,7 @@ import {
   TaskDay,
   type TaskSnapshot,
   TimeEntry,
+  WorkSchedule,
 } from "@linday/shared";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -90,6 +91,11 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
     execute: ({ startMs, endMs }) =>
       sql`SELECT * FROM time_entries WHERE ended_at_ms > ${startMs} AND started_at_ms < ${endMs}`,
   });
+  const allSchedules = findAll({
+    Request: Schema.Void,
+    Result: WorkSchedule,
+    execute: () => sql`SELECT * FROM work_schedules`,
+  });
   const allLabels = findAll({ Request: Schema.Void, Result: Label, execute: () => sql`SELECT * FROM labels` });
   const allPositions = findAll({
     Request: Schema.Void,
@@ -140,6 +146,7 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
     let overlapRange: { startMs: number; endMs: number } | undefined;
     let needsLabels = false;
     let needsPositions = false;
+    let needsSchedules = false;
 
     const running = Option.getOrUndefined(yield* runningTask());
     if (running !== undefined) taskIds.add(running.id);
@@ -189,6 +196,10 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
       case "DayChange":
         for (const row of yield* carryCandidates(today)) taskIds.add(row.id);
         break;
+      case "SetWorkSchedule":
+      case "DeleteWorkSchedule":
+        needsSchedules = true;
+        break;
       default:
         taskIds.add(command.taskId);
     }
@@ -220,6 +231,7 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
         onSome: (row) => row.latest,
       }),
       labels: needsLabels ? yield* allLabels() : [],
+      workSchedules: needsSchedules ? yield* allSchedules() : [],
     };
   });
 };

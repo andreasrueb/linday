@@ -100,6 +100,16 @@ export const runningTimerAtom = runtime
   .atom(Reads.use((reads) => reads.running))
   .pipe(live("runningTimer", ["tasks"]));
 
+/** Every version of the work schedule; empty while the default applies. */
+export const workSchedulesAtom = runtime
+  .atom(Reads.use((reads) => reads.workSchedules))
+  .pipe(live("workSchedules", ["work_schedules"]));
+
+/** The task worked on last, to continue after a pause; `null` when it is done. */
+export const lastWorkedAtom = runtime
+  .atom(Reads.use((reads) => reads.lastWorked))
+  .pipe(live("lastWorked", ["time_entries", "tasks"]));
+
 export const labelsAtom = runtime.atom(Reads.use((reads) => reads.labels)).pipe(live("labels", ["labels"]));
 
 export const tableRowsAtom = Atom.family((table: TableName) =>

@@ -85,13 +85,14 @@ test("the first occurrence of each word is marked", () => {
   expect(highlight("Plain", "x")).toEqual([{ text: "Plain", match: false }]);
 });
 
-test("typed durations become minutes", () => {
+test("typed durations become minutes, a day as long as a working day of the schedule", () => {
   const inputs = ["45m", "45 min", "90", "1h", "1.5h", "1,5h", "1h30", "1h 30m", "1:30", "2d", " 2H "];
-  expect(inputs.map(parseDuration)).toEqual([45, 45, 90, 60, 90, 90, 90, 90, 90, 960, 120]);
+  // 8h24 a day, as with 42 hours over five days.
+  expect(inputs.map((text) => parseDuration(text, 504))).toEqual([45, 45, 90, 60, 90, 90, 90, 90, 90, 1008, 120]);
 });
 
 test("anything that is not a duration, and zero, is refused", () => {
-  expect(["", "0", "0m", "0:00", "soon", "1.5", "1h90", "-5m", "1:75"].map(parseDuration)).toEqual(
+  expect(["", "0", "0m", "0:00", "soon", "1.5", "1h90", "-5m", "1:75"].map((text) => parseDuration(text, 480))).toEqual(
     Array.from({ length: 9 }, () => null),
   );
 });

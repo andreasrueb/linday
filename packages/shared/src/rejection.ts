@@ -32,6 +32,8 @@ export const RejectionReason = Schema.Union([
   /** Only an integration may write duration-only entries. */
   Schema.TaggedStruct("IntegrationOnly", {}),
   Schema.TaggedStruct("OwnedByIntegration", { target: Target, integrationId: Schema.String }),
+  /** A work schedule whose times do not fit together, e.g. a break before the day starts. */
+  Schema.TaggedStruct("InvalidSchedule", { message: Schema.String }),
   /** The data was replaced by an import or reset; the app has to reload first. */
   Schema.TaggedStruct("StorageReplaced", {}),
 ]);

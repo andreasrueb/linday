@@ -1,4 +1,4 @@
-import { Day, DayKind, Label, Minutes, TaskDay, TaskStatus, TimeEntry } from "@linday/shared";
+import { Day, DayKind, Label, Minutes, TaskDay, TaskStatus, TimeEntry, WorkSchedule } from "@linday/shared";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -85,6 +85,14 @@ export const RunningTimer = Schema.Struct({
 });
 export type RunningTimer = typeof RunningTimer.Type;
 
+/** The task worked on last, with when that work ended. */
+export const LastWorked = Schema.Struct({
+  taskId: Schema.String,
+  title: Schema.String,
+  endedAtMs: Schema.Int,
+});
+export type LastWorked = typeof LastWorked.Type;
+
 export const ChartEntry = Schema.Struct({
   ...TimeEntry.fields,
   title: Schema.String,
@@ -165,6 +173,13 @@ export class Reads extends Context.Service<
     labels: Effect.Effect<ReadonlyArray<Label>>;
     /** The running timer, if any. */
     running: Effect.Effect<RunningTimer | null>;
+    /** Every version of the work schedule, earliest first; empty while the default applies. */
+    workSchedules: Effect.Effect<ReadonlyArray<WorkSchedule>>;
+    /**
+     * The task of the latest tracked interval, to continue after a pause;
+     * `null` when that task is done or nothing was tracked yet.
+     */
+    lastWorked: Effect.Effect<LastWorked | null>;
   }
 >()("linday/data/Reads") {
   static readonly layer = Layer.effect(
@@ -299,6 +314,23 @@ export class Reads extends Context.Service<
         execute: () => sql`SELECT * FROM labels`,
       });
 
+      const allSchedules = findAll({
+        Request: Schema.Void,
+        Result: WorkSchedule,
+        execute: () => sql`SELECT * FROM work_schedules ORDER BY effective_from`,
+      });
+      // The latest interval of any task; a finished task is told apart afterwards,
+      // so an earlier task is not offered in its place.
+      const latestWork = findOne({
+        Request: Schema.Void,
+        Result: Schema.Struct({ ...LastWorked.fields, status: TaskStatus }),
+        execute: () => sql`
+          SELECT e.task_id, t.title, t.status, e.ended_at_ms
+          FROM time_entries e JOIN tasks t ON t.id = e.task_id
+          WHERE e.ended_at_ms IS NOT NULL
+          ORDER BY e.ended_at_ms DESC, e.id LIMIT 1`,
+      });
+
       /** Several statements that must see one snapshot. */
       const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         sql.withTransaction(effect).pipe(Effect.catchTag("SqlError", Effect.die));
@@ -351,6 +383,12 @@ export class Reads extends Context.Service<
         }),
         labels: Effect.map(allLabels(), (labels) => [...labels].sort(byNameKey)),
         running: Effect.map(runningTimer(), Option.getOrNull),
+        workSchedules: allSchedules(),
+        lastWorked: Effect.map(latestWork(), (row) =>
+          Option.isSome(row) && row.value.status !== "done"
+            ? { taskId: row.value.taskId, title: row.value.title, endedAtMs: row.value.endedAtMs }
+            : null,
+        ),
       });
     }),
   );

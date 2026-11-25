@@ -3,20 +3,24 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Droppable, Draggable, type DropResult } from "@hello-pangea/dnd";
 import { useNavigate } from "@tanstack/react-router";
-import type { Command } from "@linday/shared";
+import { type Command, targetMinutesOn } from "@linday/shared";
 import { BACKLOG_DROPPABLE, useDropHandler } from "@/components/layout/BoardDnd";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { commandsFn, PLANNING_DAYS, planningAtom } from "@/atoms/data";
 import { useNow } from "@/atoms/clock";
+import { useWorkSchedules } from "@/atoms/schedule";
+import { linearKeysAtom } from "@/atoms/linear";
 import { useToday } from "@/atoms/today";
 import type { PlanItem } from "@/data/Reads";
 import { type Card, toCard } from "@/lib/cards";
 import { addDays } from "@/lib/time";
 import { formatDay } from "@/lib/format";
+import { formatHours } from "@/lib/schedule";
 import { cn } from "@/lib/utils";
 
 const COLUMN_WIDTH = 300;
 
+const NO_KEYS: ReadonlyMap<string, string> = new Map();
 const NO_ITEMS: ReadonlyArray<PlanItem> = [];
 
 /** The task right before `index` in `ids` without `movedId`; `null` for the top. */
@@ -29,11 +33,13 @@ export function PlanningView() {
   const navigate = useNavigate();
   const onTaskClick = (taskId: string) => navigate({ to: "/todo/$id", params: { id: taskId } });
   const today = useToday();
+  const schedules = useWorkSchedules();
 
   const days = useMemo(() => Array.from({ length: PLANNING_DAYS }, (_, i) => addDays(today, i)), [today]);
 
   const planningResult = useAtomValue(planningAtom(today));
   const items = AsyncResult.getOrElse(planningResult, () => NO_ITEMS);
+  const keys = AsyncResult.getOrElse(useAtomValue(linearKeysAtom), () => NO_KEYS);
   const now = useNow(items.some((item) => item.task.runningSinceMs !== null));
 
   const cardsByDay = useMemo(() => {
@@ -95,6 +101,10 @@ export function PlanningView() {
         {days.map((day) => {
           const cards = cardsByDay.get(day) ?? [];
           const isToday = day === today;
+          const targetMinutes = targetMinutesOn(schedules, day);
+          // What is still to do on the day: its budgets, else what is left of the estimates.
+          const plannedMinutes = cards.reduce((sum, card) => sum + (card.column === "done" ? 0 : (card.minutes ?? 0)), 0);
+          const overPlanned = targetMinutes > 0 && plannedMinutes > targetMinutes;
           return (
             <div
               key={day}
@@ -113,6 +123,25 @@ export function PlanningView() {
                   </h2>
                   <span className="text-[11px] text-muted-foreground">{cards.length}</span>
                 </div>
+                <span
+                  title={
+                    targetMinutes === 0
+                      ? "No hours on this day in your work schedule"
+                      : overPlanned
+                        ? "More is planned than the day has hours"
+                        : "Planned against the day's hours"
+                  }
+                  className={cn(
+                    "text-[11px] tabular-nums",
+                    overPlanned ? "font-medium text-amber-600" : "text-muted-foreground",
+                  )}
+                >
+                  {targetMinutes === 0
+                    ? "No hours"
+                    : plannedMinutes === 0
+                      ? formatHours(targetMinutes)
+                      : `${formatHours(plannedMinutes)} / ${formatHours(targetMinutes)}`}
+                </span>
               </div>
 
               <Droppable droppableId={day}>
@@ -134,6 +163,7 @@ export function PlanningView() {
                             >
                               <TodoCard
                                 title={card.item.task.title}
+                                issueKey={keys.get(card.item.task.id)}
                                 status={card.badge}
                                 estimateMinutes={card.minutes}
                                 labels={card.item.task.labels}

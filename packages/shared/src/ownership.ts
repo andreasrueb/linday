@@ -63,6 +63,8 @@ export const touches = (change: Change): ReadonlyArray<Target> => {
     case "UpdateDay":
     case "DeleteDay":
     case "InsertLabel":
+    case "PutWorkSchedule":
+    case "DeleteWorkSchedule":
       return [];
   }
 };

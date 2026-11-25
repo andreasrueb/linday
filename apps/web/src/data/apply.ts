@@ -63,6 +63,13 @@ export const makeApply = (sql: SqlClient.SqlClient) =>
         }
         return;
       }
+      case "PutWorkSchedule": {
+        const { effectiveFrom, ...fields } = change.after;
+        return yield* sql`INSERT INTO work_schedules ${sql.insert(change.after)}
+                          ON CONFLICT (effective_from) DO UPDATE SET ${sql.update(fields)}`;
+      }
+      case "DeleteWorkSchedule":
+        return yield* sql`DELETE FROM work_schedules WHERE effective_from = ${change.schedule.effectiveFrom}`;
     }
   });
 
@@ -93,6 +100,9 @@ const tablesOf = (change: Change): ReadonlyArray<TableName> => {
       return ["labels"];
     case "SetTaskLabels":
       return ["task_labels"];
+    case "PutWorkSchedule":
+    case "DeleteWorkSchedule":
+      return ["work_schedules"];
   }
 };
 

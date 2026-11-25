@@ -20,7 +20,7 @@ export interface Desktop {
   readonly userData: string;
   /** The text next to the menu bar icon. */
   trayTitle(): Promise<string>;
-  /** Clicks a menu bar menu item by id ("pause", "open"). */
+  /** Clicks a menu bar menu item by id ("pause", "continue", "open"). */
   clickTray(id: string): Promise<void>;
 }
 

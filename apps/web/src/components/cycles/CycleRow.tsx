@@ -11,6 +11,8 @@ import {
 import { ProgressRing } from "./ProgressRing";
 import { CycleChart } from "./CycleChart";
 import { CycleStatsPanel } from "./CycleStatsPanel";
+import { workdayPlanOn } from "@linday/shared";
+import { useWorkSchedules } from "@/atoms/schedule";
 import { useToday } from "@/atoms/today";
 import { dayPhase } from "@/lib/time";
 import { dayParts, formatDay } from "@/lib/format";
@@ -34,6 +36,7 @@ export function CycleRow({
 }: CycleRowProps) {
   const navigate = useNavigate();
   const today = useToday();
+  const plan = workdayPlanOn(useWorkSchedules(), stat.day);
   const date = dayParts(stat.day);
   const phase = dayPhase(stat.day, today);
   const isCurrent = phase === "today";
@@ -153,10 +156,10 @@ export function CycleRow({
             )}
             <div className="flex items-stretch">
               <div className="min-w-0 flex-1 p-4">
-                <CycleChart day={stat.day} />
+                <CycleChart day={stat.day} plan={plan} />
               </div>
               <div className="border-l border-border" />
-              <CycleStatsPanel stat={stat} />
+              <CycleStatsPanel stat={stat} targetMinutes={plan?.targetMinutes ?? 0} />
             </div>
           </div>
         )}

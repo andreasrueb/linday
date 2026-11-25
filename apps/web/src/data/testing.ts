@@ -30,6 +30,15 @@ const TestDatabase = Layer.mergeAll(SqliteMigrator.layer({ loader: migrations })
   Layer.provideMerge(TestSql),
 );
 
+/** Run `effect` against an in-memory database without any table, to test migrations. */
+export const runUnmigrated = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>): Promise<A> =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(ForeignKeys.pipe(Layer.provideMerge(TestSql), Layer.provideMerge(Reactivity.layer))),
+      Effect.scoped,
+    ),
+  );
+
 export interface TestOptions {
   readonly timeZone?: string;
   /** Integration hooks, which may read the database; none by default. */

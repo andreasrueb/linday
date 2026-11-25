@@ -126,6 +126,8 @@ export const eventsOf = (changes: ReadonlyArray<Change>): DomainEvent[] =>
       case "AppendTransition":
       case "SetTaskPosition":
       case "InsertLabel":
+      case "PutWorkSchedule":
+      case "DeleteWorkSchedule":
         return [];
     }
   });

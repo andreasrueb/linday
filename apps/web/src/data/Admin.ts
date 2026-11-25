@@ -1,4 +1,4 @@
-import { Label, Task, TaskDay, TaskTransition, TimeEntry } from "@linday/shared";
+import { Label, Task, TaskDay, TaskTransition, TimeEntry, WorkSchedule } from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -18,7 +18,11 @@ import { StorageGuard } from "./StorageGuard";
 
 const TaskLabelRow = Schema.Struct({ taskId: Schema.String, labelId: Schema.String });
 
-/** A full backup of the database, as exported to and imported from JSON. */
+/**
+ * A full backup of the database, as exported to and imported from JSON. A
+ * backup from before work schedules has none; it imports with none, so the
+ * default schedule applies.
+ */
 export const Snapshot = Schema.Struct({
   version: Schema.Literal(1),
   exportedAtMs: Schema.Int,
@@ -28,6 +32,7 @@ export const Snapshot = Schema.Struct({
   taskDays: Schema.Array(TaskDay),
   timeEntries: Schema.Array(TimeEntry),
   taskTransitions: Schema.Array(TaskTransition),
+  workSchedules: Schema.Array(WorkSchedule).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 export type Snapshot = typeof Snapshot.Type;
 
@@ -42,6 +47,7 @@ const SNAPSHOT_TABLES = [
   ["taskDays", "task_days"],
   ["timeEntries", "time_entries"],
   ["taskTransitions", "task_transitions"],
+  ["workSchedules", "work_schedules"],
 ] as const satisfies ReadonlyArray<readonly [Exclude<keyof Snapshot, "version" | "exportedAtMs">, TableName]>;
 
 /**
@@ -140,6 +146,11 @@ export class Admin extends Context.Service<
           Result: TaskTransition,
           execute: () => sql`SELECT * FROM task_transitions ORDER BY seq`,
         }),
+        workSchedules: findAll({
+          Request: Schema.Void,
+          Result: WorkSchedule,
+          execute: () => sql`SELECT * FROM work_schedules ORDER BY effective_from`,
+        }),
       };
 
       const count = (table: TableName) =>
@@ -164,6 +175,7 @@ export class Admin extends Context.Service<
           taskDays: yield* tableRows.taskDays(),
           timeEntries: yield* tableRows.timeEntries(),
           taskTransitions: yield* tableRows.taskTransitions(),
+          workSchedules: yield* tableRows.workSchedules(),
         };
       }).pipe(transactional, Effect.withSpan("Admin.exportSnapshot"));
 

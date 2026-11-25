@@ -5,8 +5,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useEstimateOptions, useWorkdayMinutes } from "@/atoms/schedule";
 import { formatEstimate } from "@/lib/format";
-import { ESTIMATE_OPTIONS } from "@/lib/estimates";
 
 interface EstimatePickerProps {
   value: number | null;
@@ -14,15 +14,17 @@ interface EstimatePickerProps {
 }
 
 export function EstimatePicker({ value, onChange }: EstimatePickerProps) {
+  const options = useEstimateOptions();
+  const workdayMinutes = useWorkdayMinutes();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="sm" className="h-auto justify-start px-2 py-1.5 font-normal">
-          {formatEstimate(value)}
+          {formatEstimate(value, workdayMinutes)}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        {ESTIMATE_OPTIONS.map((option) => (
+        {options.map((option) => (
           <DropdownMenuItem
             key={option.label}
             onClick={() => onChange(option.value)}

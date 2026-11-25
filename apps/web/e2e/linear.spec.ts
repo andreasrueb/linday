@@ -50,9 +50,10 @@ test("Linear issues become tasks and finish when they reach Testing", async ({ p
   await page.goto("/settings");
   await page.getByRole("button", { name: "Sync now" }).click();
   await page.goto("/today");
-  // Finishing puts it on today's board, as the only task and done.
+  // Finishing puts it on today's board, as the only task and done; its card names the ticket.
   await expect(main.getByText("1/1 done")).toBeVisible();
   await expect(main.getByText(issues[0]!.title)).toBeVisible();
+  await expect(main.getByText("ENG-58")).toBeVisible();
 
   // Saved, not only shown: after a reload it is still done, and nothing was ever written to Linear.
   await page.reload();

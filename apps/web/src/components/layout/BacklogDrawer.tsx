@@ -9,6 +9,7 @@ import { BacklogContextMenu } from "@/components/backlog/BacklogContextMenu";
 import { BacklogFilterBar, BacklogNoMatch } from "@/components/backlog/BacklogFilterBar";
 import { Highlighted } from "@/components/backlog/Highlighted";
 import { CreateTodoDialog } from "@/components/todo/CreateTodoDialog";
+import { useWorkdayMinutes } from "@/atoms/schedule";
 import { formatEstimate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { BACKLOG_DROPPABLE } from "./BoardDnd";
@@ -19,6 +20,7 @@ export function BacklogDrawer() {
   const { all, visible: tasks, keys, query } = useBacklog();
   const createTask = useAtomSet(createTaskFn, { mode: "promise" });
   const [createOpen, setCreateOpen] = useState(false);
+  const workdayMinutes = useWorkdayMinutes();
 
   return (
     <aside aria-label="Backlog" className="flex w-72 shrink-0 flex-col border-l bg-sidebar">
@@ -82,7 +84,7 @@ export function BacklogDrawer() {
                         </span>
                         {task.estimateMinutes !== null && (
                           <span className="shrink-0 text-[11px] text-muted-foreground">
-                            {formatEstimate(task.estimateMinutes)}
+                            {formatEstimate(task.estimateMinutes, workdayMinutes)}
                           </span>
                         )}
                       </div>

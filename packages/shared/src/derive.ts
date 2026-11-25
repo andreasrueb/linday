@@ -21,6 +21,38 @@ export const runningMsOn = (
   return Math.max(0, end - start);
 };
 
+/** A stretch of time with both ends. */
+export interface Span {
+  readonly startedAtMs: number;
+  readonly endedAtMs: number;
+}
+
+/**
+ * The pauses of a day: the gaps between its stretches of tracked work, in
+ * order. A break is not recorded; it is the time the timer was stopped. With
+ * `untilMs` (now, on today) the time since the last work ended counts as a
+ * pause in progress. Overlapping and touching stretches leave no gap.
+ */
+export const pausesOf = (work: ReadonlyArray<Span>, untilMs: number | null = null): Span[] => {
+  const sorted = [...work].sort((a, b) => a.startedAtMs - b.startedAtMs);
+  const pauses: Span[] = [];
+  let coveredUntil: number | null = null;
+  for (const span of sorted) {
+    if (coveredUntil !== null && span.startedAtMs > coveredUntil) {
+      pauses.push({ startedAtMs: coveredUntil, endedAtMs: span.startedAtMs });
+    }
+    coveredUntil = coveredUntil === null ? span.endedAtMs : Math.max(coveredUntil, span.endedAtMs);
+  }
+  if (coveredUntil !== null && untilMs !== null && untilMs > coveredUntil) {
+    pauses.push({ startedAtMs: coveredUntil, endedAtMs: untilMs });
+  }
+  return pauses;
+};
+
+/** The total of `pausesOf`. */
+export const pausedMs = (work: ReadonlyArray<Span>, untilMs: number | null = null): number =>
+  pausesOf(work, untilMs).reduce((sum, pause) => sum + (pause.endedAtMs - pause.startedAtMs), 0);
+
 export interface DayStatusInput {
   /** The task's status now. */
   readonly status: TaskStatus;

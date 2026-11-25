@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures";
 
-test("the menu bar shows the running timer and pauses it while the window is closed", async ({ launchDesktop }) => {
+test("the menu bar shows the running timer, pauses and continues it, also while the window is closed", async ({ launchDesktop }) => {
   const title = "Write the report";
   const desktop = await launchDesktop();
   const page = desktop.window;
@@ -26,6 +26,14 @@ test("the menu bar shows the running timer and pauses it while the window is clo
   await main.getByRole("button", { name: "Start" }).click();
   await expect(main.getByText("In Progress", { exact: true })).toBeVisible();
   await expect.poll(desktop.trayTitle).toMatch(/^ 0:00:\d\d {2}Write the report$/);
+
+  // Pausing from the menu bar offers the task again there; continuing starts its timer.
+  await desktop.clickTray("pause");
+  await expect.poll(desktop.trayTitle).toBe("");
+  await expect(page.getByRole("button", { name: "Continue Write the report" })).toBeVisible();
+  await desktop.clickTray("continue");
+  await expect.poll(desktop.trayTitle).toMatch(/^ 0:00:\d\d {2}Write the report$/);
+  await expect(page.getByRole("button", { name: "Continue Write the report" })).toBeHidden();
 
   // Closing the window hides it; the app keeps running in the menu bar.
   const isVisible = () => desktop.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible());

@@ -22,6 +22,17 @@ export function formatDay(day: string, today: string): string {
   });
 }
 
+/** A day (YYYY-MM-DD) with its year, e.g. "Mon, Jan 4, 2027". */
+export function formatDate(day: string): string {
+  return DateTime.formatUtc(calendarDay(day), {
+    locale: "en-US",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 /** The weekday of a day (YYYY-MM-DD), e.g. "Mon". */
 export function formatWeekday(day: string): string {
   return DateTime.formatUtc(calendarDay(day), { locale: "en-US", weekday: "short" });
@@ -76,9 +87,10 @@ export function formatMinutes(seconds: number): string {
   return seconds < 60 ? "0m" : formatDuration(seconds - (seconds % 60));
 }
 
-export function formatEstimate(minutes: number | null): string {
+/** An estimate, e.g. "45m", "2h" or "1d" for a working day of `workdayMinutes`. */
+export function formatEstimate(minutes: number | null, workdayMinutes: number): string {
   if (minutes === null) return "—";
   if (minutes < 60) return `${minutes}m`;
-  if (minutes === 480) return "1d";
+  if (minutes === workdayMinutes) return "1d";
   return `${minutes / 60}h`;
 }

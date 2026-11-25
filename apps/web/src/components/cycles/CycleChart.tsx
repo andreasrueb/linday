@@ -9,22 +9,28 @@ import { PatternLines } from "@visx/pattern";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { isInterval, startOfDay } from "@linday/shared";
+import { isInterval, startOfDay, type WorkdayPlan } from "@linday/shared";
 import { dayChartAtom, recentEntriesAtom } from "@/atoms/data";
 import { useNow } from "@/atoms/clock";
 import { useToday } from "@/atoms/today";
 import type { ChartEntry, RunningTimer } from "@/data/Reads";
+import { formatHours, formatTimeOfDay } from "@/lib/schedule";
 import { dayPhase } from "@/lib/time";
 import {
+  type HourSpan,
   type PlotEntry,
   computeAverageCurve,
   computeCumulativeCurve,
   computeEarnedValueCurve,
+  pacePoints,
+  pauseSpans,
 } from "./cycleChartMath";
 import type { Point } from "./cycleChartMath";
 
 interface CycleChartProps {
   day: string;
+  /** Where the day's hours lie on the clock by the schedule; `null` on a day without hours. */
+  plan: WorkdayPlan | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -35,9 +41,6 @@ const localZone = DateTime.zoneMakeLocal();
 
 const DAY_START = 6;
 const DAY_END = 23;
-const CORE_START = 9;
-const CORE_END = 17;
-const TARGET_HOURS = 8;
 const MARGIN = { top: 16, right: 12, bottom: 32, left: 36 };
 
 // ---------------------------------------------------------------------------
@@ -54,6 +57,8 @@ function CycleChartInner({
   minHour,
   maxHour,
   maxMinutes,
+  plan,
+  pauses,
   isToday,
   nowHour,
 }: {
@@ -66,6 +71,9 @@ function CycleChartInner({
   minHour: number;
   maxHour: number;
   maxMinutes: number;
+  plan: WorkdayPlan | null;
+  /** The gaps between tracked work. */
+  pauses: HourSpan[];
   isToday: boolean;
   nowHour: number;
 }) {
@@ -95,21 +103,23 @@ function CycleChartInner({
     return `${Math.round(v / 60)}h`;
   }
 
-  // Explicit y-axis ticks at every 2h, always including the 8h target
+  // Explicit y-axis ticks at every 2h
   const yTickValues: number[] = [];
   for (let m = 0; m <= maxMinutes; m += 120) {
     yTickValues.push(m);
   }
 
   const patternId = `off-hours-stripes-${day}`;
-  // Non-core zones: before CORE_START and after CORE_END
+  // Off hours: before the day's usual start and after its hours are done; all of a day without hours.
+  const clampX = (hour: number) => Math.min(innerWidth, Math.max(0, xScale(hour)));
   const offLeftX1 = 0;
-  const offLeftX2 = xScale(CORE_START);
-  const offRightX1 = xScale(CORE_END);
+  const offLeftX2 = plan === null ? innerWidth : clampX(plan.startMinutes / 60);
+  const offRightX1 = plan === null ? innerWidth : clampX(plan.endMinutes / 60);
   const offRightX2 = innerWidth;
+  const targetMinutes = plan?.targetMinutes ?? 0;
 
   return (
-    <svg width={width} height={height}>
+    <svg width={width} height={height} role="img" aria-label={describePlan(plan)}>
       <PatternLines
         id={patternId}
         height={5}
@@ -120,7 +130,7 @@ function CycleChartInner({
       />
 
       <Group left={MARGIN.left} top={MARGIN.top}>
-        {/* Off-hours hatched background (before 9am) */}
+        {/* Off-hours hatched background (before the day starts) */}
         {offLeftX2 > offLeftX1 && (
           <rect
             x={offLeftX1}
@@ -131,7 +141,7 @@ function CycleChartInner({
             opacity={0.4}
           />
         )}
-        {/* Off-hours hatched background (after 5pm) */}
+        {/* Off-hours hatched background (after the day's hours are done) */}
         {offRightX2 > offRightX1 && (
           <rect
             x={offRightX1}
@@ -143,6 +153,34 @@ function CycleChartInner({
           />
         )}
 
+        {/* The usual break of the schedule, where it has a time */}
+        {plan !== null && plan.pause !== null && (
+          <rect
+            x={clampX(plan.pause.startMinutes / 60)}
+            y={0}
+            width={Math.max(0, clampX(plan.pause.endMinutes / 60) - clampX(plan.pause.startMinutes / 60))}
+            height={innerHeight}
+            fill="#E0F2FE"
+            stroke="#7DD3FC"
+            strokeWidth={1}
+            strokeDasharray="3 3"
+            opacity={0.7}
+          />
+        )}
+
+        {/* The pauses taken: the gaps between tracked work */}
+        {pauses.map((span) => (
+          <rect
+            key={span.from}
+            x={clampX(span.from)}
+            y={0}
+            width={Math.max(0, clampX(span.to) - clampX(span.from))}
+            height={innerHeight}
+            fill="#7DD3FC"
+            opacity={0.3}
+          />
+        ))}
+
         {/* Grid rows */}
         <GridRows
           scale={yScale}
@@ -152,28 +190,31 @@ function CycleChartInner({
           tickValues={yTickValues}
         />
 
-        {/* 8h target dashed line */}
-        <line
-          x1={0}
-          y1={yScale(TARGET_HOURS * 60)}
-          x2={innerWidth}
-          y2={yScale(TARGET_HOURS * 60)}
-          stroke="#6B6B6B"
-          strokeWidth={1}
-          strokeDasharray="6 4"
-          opacity={0.4}
-        />
+        {/* The day's hours as a dashed line; a day without hours has none */}
+        {targetMinutes > 0 && (
+          <line
+            x1={0}
+            y1={yScale(targetMinutes)}
+            x2={innerWidth}
+            y2={yScale(targetMinutes)}
+            stroke="#6B6B6B"
+            strokeWidth={1}
+            strokeDasharray="6 4"
+            opacity={0.4}
+          />
+        )}
 
-        {/* Ideal pace line: 1h elapsed = 1h worked, 9am→5pm */}
-        <line
-          x1={xScale(CORE_START)}
-          y1={yScale(0)}
-          x2={xScale(CORE_END)}
-          y2={yScale(TARGET_HOURS * 60)}
-          stroke="#D4D4D4"
-          strokeWidth={1}
-          strokeDasharray="4 3"
-        />
+        {/* Ideal pace line: 1h elapsed = 1h worked from the usual start, flat during the usual break */}
+        {plan !== null && (
+          <LinePath
+            data={pacePoints(plan)}
+            x={(d) => xScale(d.x)}
+            y={(d) => yScale(d.y)}
+            stroke="#D4D4D4"
+            strokeWidth={1}
+            strokeDasharray="4 3"
+          />
+        )}
 
         {/* 7-day average line */}
         {avgCurve.length > 1 && (
@@ -293,6 +334,16 @@ function CycleChartInner({
 // Outer component (data fetching + responsive wrapper)
 // ---------------------------------------------------------------------------
 
+/** The chart's name for assistive technology: the day's hours and where they lie on the clock. */
+const describePlan = (plan: WorkdayPlan | null): string => {
+  if (plan === null) return "Tracked time on a day without hours";
+  const pause =
+    plan.pause === null
+      ? ""
+      : `, break ${formatTimeOfDay(plan.pause.startMinutes)} to ${formatTimeOfDay(plan.pause.endMinutes)}`;
+  return `Tracked time against ${formatHours(plan.targetMinutes)}, ${formatTimeOfDay(plan.startMinutes)} to ${formatTimeOfDay(plan.endMinutes % 1440)}${pause}`;
+};
+
 /** Interval entries as the chart plots them; duration-only time has no place on a clock axis. */
 const toPlotEntries = (entries: ReadonlyArray<ChartEntry>): PlotEntry[] =>
   entries.flatMap((entry) =>
@@ -323,7 +374,9 @@ const runningEntry = (running: RunningTimer | null, day: string): PlotEntry[] =>
         },
       ];
 
-export function CycleChart({ day }: CycleChartProps) {
+export function CycleChart({ day, plan }: CycleChartProps) {
+  const targetMinutes = plan?.targetMinutes ?? 0;
+  const planStartHour = plan === null ? DAY_START : Math.floor(plan.startMinutes / 60);
   const currentResult = useAtomValue(dayChartAtom(day));
   const recentResult = useAtomValue(recentEntriesAtom(day));
   const today = useToday();
@@ -357,22 +410,23 @@ export function CycleChart({ day }: CycleChartProps) {
     const earnedCurve = computeEarnedValueCurve(entries, isToday, now);
     const avgCurve = computeAverageCurve(recentEntries, localZone);
 
-    const min = DAY_START;
+    // An early start widens the day to the left.
+    const min = Math.min(DAY_START, planStartHour);
     let max = DAY_END;
     for (const p of todayCurve) max = Math.max(max, Math.ceil(p.x));
     for (const p of earnedCurve) max = Math.max(max, Math.ceil(p.x));
     if (isToday) max = Math.max(max, Math.ceil(nowHour));
 
-    // Always show at least 10h to leave room for overtime above the 8h target
-    const OVERTIME_HEADROOM = 10 * 60;
-    let maxMin = OVERTIME_HEADROOM;
+    // Always show at least 10h, and two hours above the day's hours for overtime
+    let maxMin = Math.max(10 * 60, targetMinutes + 120);
     for (const p of todayCurve) maxMin = Math.max(maxMin, p.y);
     for (const p of earnedCurve) maxMin = Math.max(maxMin, p.y);
     for (const p of avgCurve) maxMin = Math.max(maxMin, p.y);
     maxMin = Math.ceil(maxMin / 60) * 60;
 
     return { todayCurve, earnedCurve, avgCurve, minHour: min, maxHour: max, maxMinutes: maxMin };
-  }, [entries, recentEntries, isToday, now, nowHour]);
+  }, [entries, recentEntries, isToday, now, nowHour, targetMinutes, planStartHour]);
+  const pauses = useMemo(() => pauseSpans(entries, isToday, now), [entries, isToday, now]);
 
   if (AsyncResult.isFailure(currentResult) || AsyncResult.isFailure(recentResult)) {
     return (
@@ -411,6 +465,8 @@ export function CycleChart({ day }: CycleChartProps) {
           minHour={minHour}
           maxHour={maxHour}
           maxMinutes={maxMinutes}
+          plan={plan}
+          pauses={pauses}
           isToday={isToday}
           nowHour={nowHour}
         />

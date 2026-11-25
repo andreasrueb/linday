@@ -59,6 +59,12 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   of writes (`Change`s) or a `CommandRejected`. All rules live there: one running timer, the
   midnight stop and split, carry-over, planning, ownership by integrations. `eventsOf(changes)`
   derives the `DomainEvent`s; `derive.ts` holds read-time helpers (`runningMsOn`, `statusOnDay`).
+  `schedule.ts` holds the work schedule: versions that each start on a day (`scheduleOn`,
+  `targetMinutesOn`), with a default while none is saved, where a day lies on the clock
+  (`workdayPlanOn`) and when its hours are done (`finishAtMs`). A break is never recorded: it is
+  the time the timer was stopped, derived from the gaps between tracked work (`pausesOf`).
+  The settings form never changes days that are over unless asked: changing the version in force
+  saves a new version from today (`saveCommands` in `apps/web/src/lib/schedule.ts`).
 - `apps/web/src/data`: `Commands` (the only write path: loads the context, runs `decide`, writes,
   calls the integration hooks, invalidates the touched tables after commit), `Reads` (one statement
   per screen), `Admin` (backup, checked import, reset), `invariants.ts` (rules across rows),
@@ -113,8 +119,9 @@ running timer. The web app stays the whole app; the desktop shell adds only nati
   (`LINDAY_DEV_URL`), with its own data directory ("Linday Dev").
 - The renderer is sandboxed. The preload (`preload.ts`) exposes `window.lindayDesktop`, typed in
   `apps/web/src/lib/desktop.ts`; the web app checks for it and runs without it in a browser.
-  `DesktopSync` reports the running timer and pauses it on request; the main process validates
-  every IPC payload with `Schema`.
+  `DesktopSync` reports the running timer and the task to continue after a pause, and pauses the
+  timer or starts that task again on request; the main process validates every IPC payload with
+  `Schema`.
 - Closing the window hides it: the renderer holds the database and keeps the menu bar current.
   The app quits from the menu bar or with ⌘Q. A single instance lock keeps a second launch from
   opening the database twice.

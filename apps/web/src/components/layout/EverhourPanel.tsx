@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { targetMinutesOn } from "@linday/shared";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, ExternalLink, RefreshCw } from "lucide-react";
@@ -7,8 +8,9 @@ import { Button } from "@/components/ui/button";
 import { EverhourTaskSearch } from "@/components/todo/EverhourTaskPicker";
 import { chooseEverhourTaskFn, resolveEverhourDayFn, syncEverhourFn } from "@/atoms/everhour";
 import { linearKeysAtom } from "@/atoms/linear";
+import { useWorkSchedules } from "@/atoms/schedule";
 import type { EverhourAttention, EverhourConnection } from "@/integrations/everhour/EverhourSync";
-import type { EverhourDay, EverhourStatus, EverhourTimer } from "@/integrations/everhour/status";
+import { type EverhourDay, type EverhourStatus, type EverhourTimer, mondayOf } from "@/integrations/everhour/status";
 import {
   formatClock,
   formatDay,
@@ -19,15 +21,13 @@ import {
   formatWeekday,
   localDayOf,
 } from "@/lib/format";
+import { formatHours, weekTargetMinutes } from "@/lib/schedule";
 import { cn } from "@/lib/utils";
 
 const NO_KEYS: ReadonlyMap<string, string> = new Map();
 
 /** Everhour's own timesheet, for what linday does not show. */
 const EVERHOUR_URL = "https://app.everhour.com/#/time";
-
-/** A bar this tall is a full working day; a longer day sets the scale instead. */
-const FULL_DAY_S = 8 * 3600;
 
 interface PanelProps {
   readonly connection: EverhourConnection;
@@ -207,16 +207,29 @@ function TimerBlock({
   );
 }
 
-/** Everhour's totals of the week as bars; the running timer counts for today. */
+/**
+ * Everhour's totals of the week as bars against the hours of the work
+ * schedule (the dashed marks); the running timer counts for today.
+ */
 function Week({ week, today, liveS }: { week: ReadonlyArray<EverhourDay>; today: string; liveS: number }) {
-  const days = week.map((day) => (day.day === today ? { ...day, seconds: day.seconds + liveS } : day));
+  const schedules = useWorkSchedules();
+  const days = week.map((day) => ({
+    ...day,
+    seconds: day.day === today ? day.seconds + liveS : day.seconds,
+    targetS: targetMinutesOn(schedules, day.day) * 60,
+  }));
   const total = days.reduce((sum, day) => sum + day.seconds, 0);
-  const scale = Math.max(FULL_DAY_S, ...days.map((day) => day.seconds));
+  const weekTarget = weekTargetMinutes(schedules, mondayOf(today));
+  // The tallest bar or target sets the scale; an empty week without hours still needs one.
+  const scale = Math.max(1, ...days.map((day) => Math.max(day.seconds, day.targetS)));
   return (
     <section className="px-3.5 py-3" aria-label="This week in Everhour">
       <div className="flex items-baseline gap-2">
         <h4 className="flex-1 text-[11px] font-medium text-muted-foreground">This week in Everhour</h4>
-        <span className="font-semibold tabular-nums">{formatMinutes(total)}</span>
+        <span className="tabular-nums">
+          <span className="font-semibold">{formatMinutes(total)}</span>
+          {weekTarget > 0 && <span className="text-muted-foreground"> of {formatHours(weekTarget)}</span>}
+        </span>
       </div>
       <ol className="mt-2.5 grid gap-2" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>
         {days.map((day) => {
@@ -234,7 +247,14 @@ function Week({ week, today, liveS }: { week: ReadonlyArray<EverhourDay>; today:
                 )}
                 {day.day <= today && formatMinutes(day.seconds)}
               </span>
-              <span className="flex h-10 w-full items-end border-b">
+              <span className="relative flex h-10 w-full items-end border-b">
+                {day.targetS > 0 && (
+                  <span
+                    title={`${formatHours(day.targetS / 60)} by your work schedule`}
+                    className="absolute inset-x-0 border-t border-dashed border-foreground/40"
+                    style={{ bottom: `${Math.round((day.targetS / scale) * 100)}%` }}
+                  />
+                )}
                 <span
                   className={cn("w-full rounded-t-[3px]", isToday ? "bg-primary" : "bg-primary/35")}
                   style={{ height: `${Math.round((day.seconds / scale) * 100)}%` }}

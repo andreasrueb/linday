@@ -36,14 +36,15 @@ import {
   statsAtom,
 } from "@/atoms/data";
 import { useNow } from "@/atoms/clock";
+import { useContinueOffer } from "@/atoms/continue";
 import { linearKeysAtom } from "@/atoms/linear";
 import { useToday } from "@/atoms/today";
 import { backlogOpenAtom, paletteAtom, type PaletteMode } from "@/atoms/ui";
 import { StatusBadge, taskBadge } from "@/components/todo/StatusBadge";
 import type { PaletteTask } from "@/data/Reads";
+import { useEstimateOptions, useWorkdayMinutes } from "@/atoms/schedule";
 import { isEditable } from "@/lib/dom";
-import { ESTIMATE_OPTIONS } from "@/lib/estimates";
-import { formatDay, formatDuration, formatEstimate, formatMs } from "@/lib/format";
+import { formatDay, formatDuration, formatEstimate, formatMinutes, formatMs } from "@/lib/format";
 import {
   highlight,
   matches,
@@ -223,6 +224,9 @@ function PaletteBody({ opened, close }: { opened: Exclude<PaletteMode, "closed">
   const stats = AsyncResult.getOrElse(useAtomValue(statsAtom), () => ({ days: [], running: null }));
   const running = AsyncResult.getOrElse(useAtomValue(runningTimerAtom), () => null);
   const now = useNow(running !== null);
+  const offer = useContinueOffer();
+  const estimateOptions = useEstimateOptions();
+  const workdayMinutes = useWorkdayMinutes();
   const setBacklogOpen = useAtomSet(backlogOpenAtom);
   const runCommands = useAtomSet(commandsFn, { mode: "promise" });
   const createTask = useAtomSet(createTaskFn, { mode: "promise" });
@@ -300,7 +304,7 @@ function PaletteBody({ opened, close }: { opened: Exclude<PaletteMode, "closed">
           {tracked >= 60_000 ? (
             <span>{formatMs(tracked)}</span>
           ) : (
-            task.estimateMinutes !== null && <span>{formatEstimate(task.estimateMinutes)}</span>
+            task.estimateMinutes !== null && <span>{formatEstimate(task.estimateMinutes, workdayMinutes)}</span>
           )}
         </>
       ),
@@ -418,6 +422,24 @@ function PaletteBody({ opened, close }: { opened: Exclude<PaletteMode, "closed">
     ];
   };
 
+  /** After a pause: the task that was stopped, to start again. */
+  const continueRows = (): Row[] =>
+    offer === null
+      ? []
+      : [
+          {
+            id: "continue",
+            section: "Paused",
+            icon: <Play className={icon} />,
+            label: "Continue",
+            subject: offer.name,
+            detail: <span>paused {formatMinutes(Math.floor(Math.max(0, offer.nowMs - offer.pausedAtMs) / 1000))}</span>,
+            hints: [["↵", "Start timer"]],
+            run: () => execute([{ _tag: "Start", taskId: offer.taskId }]),
+            more: { _tag: "task", taskId: offer.taskId },
+          },
+        ];
+
   const rootRows = (): Row[] => {
     const text = query.trim();
     if (!loaded) return [];
@@ -433,12 +455,13 @@ function PaletteBody({ opened, close }: { opened: Exclude<PaletteMode, "closed">
         ...(shown === undefined ? [] : [taskRow(shown, "This task", sectionOf(shown, today))]),
         // The shown task's own row already pauses it.
         ...(shown !== undefined && shown.runningSinceMs !== null ? [] : runningRows()),
+        ...continueRows(),
         ...todays.map((task) => taskRow(task, "Today", "Today")),
         ...commandRows(),
       ];
     }
     const found = searchTasks(tasks, keys, text, today).map((match) => taskRow(match.task, match.section, match.section));
-    const commands = [...runningRows(), ...commandRows()]
+    const commands = [...runningRows(), ...continueRows(), ...commandRows()]
       .filter((row) => typeof row.label === "string" && matches(row.label, text))
       .map((row) => ({ ...row, section: "Commands" }));
     return [...found, ...commands, createRow(text)];
@@ -489,7 +512,7 @@ function PaletteBody({ opened, close }: { opened: Exclude<PaletteMode, "closed">
         id: "estimate",
         icon: <Triangle className={icon} />,
         label: "Set estimate…",
-        detail: <span>{task.estimateMinutes === null ? "None" : formatEstimate(task.estimateMinutes)}</span>,
+        detail: <span>{task.estimateMinutes === null ? "None" : formatEstimate(task.estimateMinutes, workdayMinutes)}</span>,
         ...submenu("estimate"),
       },
       {
@@ -564,7 +587,7 @@ function PaletteBody({ opened, close }: { opened: Exclude<PaletteMode, "closed">
   const estimateRows = (task: PaletteTask): Row[] => {
     const setEstimate = (minutes: number | null) => () =>
       execute([{ _tag: "UpdateTask", taskId: task.id, estimateMinutes: minutes }]);
-    const rows: Row[] = ESTIMATE_OPTIONS.filter((option) => matches(option.label, query)).map((option) => ({
+    const rows: Row[] = estimateOptions.filter((option) => matches(option.label, query)).map((option) => ({
       id: `estimate:${option.label}`,
       icon: <Triangle className={icon} />,
       label: option.label,
@@ -572,8 +595,8 @@ function PaletteBody({ opened, close }: { opened: Exclude<PaletteMode, "closed">
       hints: [["↵", "Set"]],
       run: setEstimate(option.value),
     }));
-    const typed = parseDuration(query);
-    if (typed !== null && !ESTIMATE_OPTIONS.some((option) => option.value === typed)) {
+    const typed = parseDuration(query, workdayMinutes);
+    if (typed !== null && !estimateOptions.some((option) => option.value === typed)) {
       rows.push({
         id: "estimate:typed",
         icon: <Triangle className={icon} />,
@@ -611,7 +634,7 @@ function PaletteBody({ opened, close }: { opened: Exclude<PaletteMode, "closed">
   };
 
   const timeRows = (task: PaletteTask): Row[] => {
-    const minutes = parseDuration(query);
+    const minutes = parseDuration(query, workdayMinutes);
     if (minutes === null) return [];
     return [
       {

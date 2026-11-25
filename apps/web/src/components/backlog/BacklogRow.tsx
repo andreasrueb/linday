@@ -3,6 +3,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Triangle } from "lucide-react";
 import { linearKeysAtom } from "@/atoms/linear";
 import { cn } from "@/lib/utils";
+import { useWorkdayMinutes } from "@/atoms/schedule";
 import { formatEstimate, formatShortDate } from "@/lib/format";
 import { StatusBadge, taskBadge } from "@/components/todo/StatusBadge";
 import { LabelBadge } from "@/components/todo/LabelBadge";
@@ -22,6 +23,7 @@ const NO_KEYS: ReadonlyMap<string, string> = new Map();
 export function BacklogRow({ task, query = "", onClick, className }: BacklogRowProps) {
   const hasLabels = task.labels.length > 0;
   const hasEstimate = task.estimateMinutes !== null;
+  const workdayMinutes = useWorkdayMinutes();
   const issueKey = AsyncResult.getOrElse(useAtomValue(linearKeysAtom), () => NO_KEYS).get(task.id);
 
   return (
@@ -62,7 +64,7 @@ export function BacklogRow({ task, query = "", onClick, className }: BacklogRowP
         {hasEstimate && (
           <span className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground">
             <Triangle className="h-3 w-3" />
-            {formatEstimate(task.estimateMinutes)}
+            {formatEstimate(task.estimateMinutes, workdayMinutes)}
           </span>
         )}
 

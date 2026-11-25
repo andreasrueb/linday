@@ -143,10 +143,12 @@ const applyChange = (items: ReadonlyArray<BoardItem>, change: Change, day: strin
         // Labels added here are not on the board yet; they show once saved.
         task: { ...item.task, labels: item.task.labels.filter((label) => change.after.includes(label.id)) },
       }));
-    // A task or row that is not on this board yet shows once saved.
+    // A task or row that is not on this board yet shows once saved; the schedule is not on a board.
     case "InsertTask":
     case "InsertDay":
     case "InsertLabel":
+    case "PutWorkSchedule":
+    case "DeleteWorkSchedule":
       return [...items];
   }
 };

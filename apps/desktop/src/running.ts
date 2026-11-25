@@ -13,6 +13,17 @@ export type RunningTimer = typeof RunningTimer.Type;
 /** A report from the window: the running timer, or `null` when none runs. */
 export const RunningReport = Schema.NullOr(RunningTimer);
 
+/** The task the app window offers to continue after a pause. */
+export const ContinueOffer = Schema.Struct({
+  taskId: Schema.String,
+  /** Its ticket key, or its title without one. */
+  name: Schema.String,
+});
+export type ContinueOffer = typeof ContinueOffer.Type;
+
+/** A report from the window: the task to continue, or `null` when there is none. */
+export const ContinueReport = Schema.NullOr(ContinueOffer);
+
 /** Menu bar space is short; longer labels are cut with an ellipsis. */
 const MAX_TITLE_LENGTH = 24;
 

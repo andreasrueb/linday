@@ -1,3 +1,4 @@
+import type { WorkdayPlan } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 
 /** A piece of tracked time as the chart plots it. */
@@ -84,6 +85,45 @@ export function normalizeOverlappingEntries(
   }
 
   return normalized;
+}
+
+/**
+ * The pace of a day worked as the schedule has it: an hour worked per hour
+ * from the usual start, flat during the usual break, up to the day's hours.
+ */
+export function pacePoints(plan: WorkdayPlan): Point[] {
+  const start = { x: plan.startMinutes / 60, y: 0 };
+  const end = { x: plan.endMinutes / 60, y: plan.targetMinutes };
+  if (plan.pause === null) return [start, end];
+  const workedBefore = plan.pause.startMinutes - plan.startMinutes;
+  return [
+    start,
+    { x: plan.pause.startMinutes / 60, y: workedBefore },
+    { x: plan.pause.endMinutes / 60, y: workedBefore },
+    end,
+  ];
+}
+
+/** A stretch of the day in hours of the clock, e.g. 12:00 to 12:45 is 12 to 12.75. */
+export interface HourSpan {
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * The pauses of the charted day: the gaps of a minute or more between its
+ * tracked work. A break is not recorded; it is the time the timer was stopped.
+ */
+export function pauseSpans(entries: PlotEntry[], isToday: boolean, now: DateTime.Zoned): HourSpan[] {
+  const spans: HourSpan[] = [];
+  let workedUntil: number | null = null;
+  for (const entry of normalizeOverlappingEntries(entries, isToday, now)) {
+    if (workedUntil !== null && entry.startHour - workedUntil >= 1 / 60) {
+      spans.push({ from: workedUntil, to: entry.startHour });
+    }
+    workedUntil = workedUntil === null ? entry.endHour : Math.max(workedUntil, entry.endHour);
+  }
+  return spans;
 }
 
 export function computeCumulativeCurve(

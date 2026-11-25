@@ -11,6 +11,7 @@ import {
   snapshot,
   task,
 } from "./fixtures";
+import { DEFAULT_WORK_SCHEDULE } from "./schedule";
 
 const TODAY = "2026-11-03";
 const NOW = "2026-11-03T10:00";
@@ -469,5 +470,70 @@ describe("tasks and labels", () => {
       { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: now, discarded: true },
       { _tag: "DeleteTask", task: t, entries: [entry], days: [row("a", TODAY)] },
     ]);
+  });
+});
+
+describe("work schedule", () => {
+  const version = (effectiveFrom: string, dayMinutes: number) => ({
+    effectiveFrom,
+    monMinutes: dayMinutes,
+    tueMinutes: dayMinutes,
+    wedMinutes: dayMinutes,
+    thuMinutes: dayMinutes,
+    friMinutes: dayMinutes,
+    satMinutes: 0,
+    sunMinutes: 0,
+    breakMinutes: 45,
+    startMinutes: null,
+    breakStartMinutes: null,
+    fullTimeMinutes: null,
+  });
+
+  test("a version is added, replaced when one starts the same day, and left alone when nothing differs", () => {
+    const saved = version("2027-01-04", 504);
+    const ctx = context([], { workSchedules: [version("1970-01-01", 480), saved] });
+    expect([
+      changes({ _tag: "SetWorkSchedule", schedule: version("2027-06-01", 432) }, ctx, env(NOW)),
+      changes({ _tag: "SetWorkSchedule", schedule: version("2027-01-04", 432) }, ctx, env(NOW)),
+      changes({ _tag: "SetWorkSchedule", schedule: { ...saved } }, ctx, env(NOW)),
+      // The same hours, now as a share of a full-time week.
+      changes({ _tag: "SetWorkSchedule", schedule: { ...saved, fullTimeMinutes: 2520 } }, ctx, env(NOW)),
+    ]).toEqual([
+      [{ _tag: "PutWorkSchedule", before: null, after: version("2027-06-01", 432) }],
+      [{ _tag: "PutWorkSchedule", before: saved, after: version("2027-01-04", 432) }],
+      [],
+      [{ _tag: "PutWorkSchedule", before: saved, after: { ...saved, fullTimeMinutes: 2520 } }],
+    ]);
+  });
+
+  test("a first change that starts later keeps the default for the days before it", () => {
+    const later = version("2027-01-04", 432);
+    const fromStart = version("1970-01-01", 504);
+    expect([
+      changes({ _tag: "SetWorkSchedule", schedule: later }, context([]), env(NOW)),
+      changes({ _tag: "SetWorkSchedule", schedule: fromStart }, context([]), env(NOW)),
+    ]).toEqual([
+      [
+        { _tag: "PutWorkSchedule", before: null, after: DEFAULT_WORK_SCHEDULE },
+        { _tag: "PutWorkSchedule", before: null, after: later },
+      ],
+      [{ _tag: "PutWorkSchedule", before: null, after: fromStart }],
+    ]);
+  });
+
+  test("a version whose break would start before the day does is refused", () => {
+    const schedule = { ...version("1970-01-01", 504), startMinutes: 480, breakStartMinutes: 420 };
+    expect(rejection({ _tag: "SetWorkSchedule", schedule }, context([]), env(NOW))).toEqual({
+      _tag: "InvalidSchedule",
+      message: "The break starts before the day does.",
+    });
+  });
+
+  test("deleting removes the version starting that day only", () => {
+    const ctx = context([], { workSchedules: [version("1970-01-01", 480), version("2027-01-04", 504)] });
+    expect([
+      changes({ _tag: "DeleteWorkSchedule", effectiveFrom: "2027-01-04" }, ctx, env(NOW)),
+      changes({ _tag: "DeleteWorkSchedule", effectiveFrom: "2027-01-05" }, ctx, env(NOW)),
+    ]).toEqual([[{ _tag: "DeleteWorkSchedule", schedule: version("2027-01-04", 504) }], []]);
   });
 });

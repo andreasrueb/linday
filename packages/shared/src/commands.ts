@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { Day, Millis, Minutes, Title } from "./model";
+import { Day, Millis, Minutes, Title, WorkSchedule } from "./model";
 
 /** Who issued a command: the user, or an integration applying remote changes. */
 export const Origin = Schema.Union([
@@ -92,6 +92,10 @@ export const DeleteTimeEntry = Schema.TaggedStruct("DeleteTimeEntry", { entryId:
 /** Stops a timer left running at midnight and carries unfinished tasks to today. */
 export const DayChange = Schema.TaggedStruct("DayChange", {});
 
+/** Saves the schedule version starting on its `effectiveFrom`, replacing one that starts that day. */
+export const SetWorkSchedule = Schema.TaggedStruct("SetWorkSchedule", { schedule: WorkSchedule });
+export const DeleteWorkSchedule = Schema.TaggedStruct("DeleteWorkSchedule", { effectiveFrom: Day });
+
 export const Command = Schema.Union([
   CreateTask,
   UpdateTask,
@@ -113,5 +117,7 @@ export const Command = Schema.Union([
   EditTimeEntry,
   DeleteTimeEntry,
   DayChange,
+  SetWorkSchedule,
+  DeleteWorkSchedule,
 ]);
 export type Command = typeof Command.Type;

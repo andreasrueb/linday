@@ -449,3 +449,69 @@ test("commands run together are written together or not at all", async () => {
     state: { tasks: [{ id: "a", status: "ready", running: 0 }], days: [], time: [] },
   });
 });
+
+test("a schedule version is stored once per start day; saving that day again replaces it", async () => {
+  const version = (effectiveFrom: string, dayMinutes: number, breakMinutes = 0) => ({
+    effectiveFrom,
+    monMinutes: dayMinutes,
+    tueMinutes: dayMinutes,
+    wedMinutes: dayMinutes,
+    thuMinutes: dayMinutes,
+    friMinutes: 0,
+    satMinutes: 0,
+    sunMinutes: 0,
+    breakMinutes,
+    startMinutes: null,
+    breakStartMinutes: null,
+    fullTimeMinutes: null,
+  });
+  const result = await runTest(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* at("2026-11-03T09:00");
+      yield* exec({ _tag: "SetWorkSchedule", schedule: version("1970-01-01", 504) });
+      yield* exec({ _tag: "SetWorkSchedule", schedule: version("2027-01-04", 540) });
+      yield* exec({ _tag: "SetWorkSchedule", schedule: version("2027-01-04", 630, 45) });
+      // Saved again with only a start, a break time and a full-time week added: the same row, now with them.
+      yield* exec({
+        _tag: "SetWorkSchedule",
+        schedule: { ...version("2027-01-04", 630, 45), startMinutes: 480, breakStartMinutes: 720, fullTimeMinutes: 2520 },
+      });
+      yield* exec({ _tag: "SetWorkSchedule", schedule: version("2027-06-01", 480) });
+      yield* exec({ _tag: "DeleteWorkSchedule", effectiveFrom: "2027-06-01" });
+      const rejected = yield* Effect.flip(
+        (yield* Commands).execute({ _tag: "SetWorkSchedule", schedule: version("2027-02-30", 480) }),
+      );
+      return {
+        rows: yield* sql`
+          SELECT effective_from, mon_minutes, fri_minutes, break_minutes, start_minutes, break_start_minutes,
+                 full_time_minutes
+          FROM work_schedules ORDER BY effective_from`,
+        rejected: rejected.reason._tag,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    rows: [
+      {
+        effectiveFrom: "1970-01-01",
+        monMinutes: 504,
+        friMinutes: 0,
+        breakMinutes: 0,
+        startMinutes: null,
+        breakStartMinutes: null,
+        fullTimeMinutes: null,
+      },
+      {
+        effectiveFrom: "2027-01-04",
+        monMinutes: 630,
+        friMinutes: 0,
+        breakMinutes: 45,
+        startMinutes: 480,
+        breakStartMinutes: 720,
+        fullTimeMinutes: 2520,
+      },
+    ],
+    rejected: "InvalidInput",
+  });
+});

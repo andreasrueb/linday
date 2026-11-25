@@ -5,6 +5,7 @@ import { ExportImportCard } from "@/components/settings/ExportImportCard";
 import { DangerZoneCard } from "@/components/settings/DangerZoneCard";
 import { EverhourCard } from "@/components/settings/EverhourCard";
 import { LinearCard } from "@/components/settings/LinearCard";
+import { WorkScheduleCard } from "@/components/settings/WorkScheduleCard";
 
 const TABS = ["General", "Admin Explorer"] as const;
 type Tab = (typeof TABS)[number];
@@ -43,6 +44,7 @@ export function SettingsView() {
       <div className="flex-1 overflow-y-auto p-6">
         {activeTab === "General" && (
           <div className="mx-auto flex max-w-3xl flex-col gap-5">
+            <WorkScheduleCard />
             <LinearCard />
             <EverhourCard />
           </div>

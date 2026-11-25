@@ -2,6 +2,9 @@ import * as Migrator from "effect/sql/Migrator";
 import m0001 from "./migrations/0001_schema";
 import m0002 from "./migrations/0002_integrations";
 import m0003 from "./migrations/0003_everhour";
+import m0004 from "./migrations/0004_work_schedule";
+import m0005 from "./migrations/0005_schedule_times";
+import m0006 from "./migrations/0006_schedule_full_time";
 
 /**
  * Every schema change, in order. Users keep their data across releases, so a
@@ -11,4 +14,7 @@ export const migrations = Migrator.fromRecord({
   "0001_schema": m0001,
   "0002_integrations": m0002,
   "0003_everhour": m0003,
+  "0004_work_schedule": m0004,
+  "0005_schedule_times": m0005,
+  "0006_schedule_full_time": m0006,
 });

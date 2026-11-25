@@ -6,6 +6,7 @@ export const TABLES = [
   "task_transitions",
   "labels",
   "task_labels",
+  "work_schedules",
   // Integration tables. `integration_secrets` is left out on purpose: no listing may show it.
   "integration_connections",
   "integration_task_links",

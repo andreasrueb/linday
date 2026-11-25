@@ -5,13 +5,15 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Droppable, Draggable, type DropResult } from "@hello-pangea/dnd";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
-import type { BoardColumn, Command } from "@linday/shared";
+import { type BoardColumn, type Command, isInterval } from "@linday/shared";
 import { BACKLOG_DROPPABLE, useDropHandler } from "@/components/layout/BoardDnd";
+import { DayHours } from "@/components/day/DayHours";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { type BadgeStatus, StatusBadge } from "@/components/todo/StatusBadge";
 import { type Card, toCard } from "@/lib/cards";
 import { boardAtom, moveOnBoardFn } from "@/atoms/data";
 import { useNow } from "@/atoms/clock";
+import { linearKeysAtom } from "@/atoms/linear";
 import { useToday } from "@/atoms/today";
 import type { BoardItem } from "@/data/Reads";
 import { addDays, dayPhase } from "@/lib/time";
@@ -29,6 +31,7 @@ const COLUMNS: { id: BoardColumn; label: string; badge: BadgeStatus }[] = [
   { id: "done", label: "Done", badge: "done" },
 ];
 
+const NO_KEYS: ReadonlyMap<string, string> = new Map();
 const NO_ITEMS: ReadonlyArray<BoardItem> = [];
 
 /** The commands that move `card` into `to`, after `afterTaskId` on `day`. */
@@ -68,6 +71,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
     [moveOnBoard],
   );
   const items = AsyncResult.getOrElse(board, () => NO_ITEMS);
+  const keys = AsyncResult.getOrElse(useAtomValue(linearKeysAtom), () => NO_KEYS);
   const now = useNow(items.some((item) => item.task.runningSinceMs !== null));
 
   const cards = useMemo(() => items.map((item) => toCard(item, currentDate, today, now)), [items, currentDate, today, now]);
@@ -80,6 +84,18 @@ export function TodayView({ initialDate }: TodayViewProps) {
 
   const plannedMinutes = items.reduce((sum, item) => sum + (item.plannedMinutes ?? 0), 0);
   const trackedMs = cards.reduce((sum, card) => sum + card.trackedMs, 0);
+  // The day's stretches of work, for the breaks between them.
+  const work = useMemo(
+    () =>
+      items.flatMap((item) =>
+        item.entries.flatMap((entry) =>
+          isInterval(entry) ? [{ startedAtMs: entry.startedAtMs, endedAtMs: entry.endedAtMs }] : [],
+        ),
+      ),
+    [items],
+  );
+  const runningSinceMs =
+    currentDate === today ? (items.find((item) => item.task.runningSinceMs !== null)?.task.runningSinceMs ?? null) : null;
 
   // A pending start belongs to the day it was made on.
   const goToDay = useCallback((day: string) => {
@@ -177,9 +193,14 @@ export function TodayView({ initialDate }: TodayViewProps) {
           <span>
             {columnCards.done.length}/{cards.length} done
           </span>
-          <span>
-            {formatMs(plannedMinutes * 60_000)} planned &middot; {formatMs(trackedMs)} tracked
-          </span>
+          <span>{formatMs(plannedMinutes * 60_000)} planned</span>
+          <DayHours
+            day={currentDate}
+            today={today}
+            trackedMs={trackedMs}
+            work={work}
+            runningSinceMs={runningSinceMs}
+          />
         </div>
       </div>
 
@@ -216,6 +237,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
                               >
                                 <TodoCard
                                   title={card.item.task.title}
+                                  issueKey={keys.get(card.item.task.id)}
                                   status={card.badge}
                                   estimateMinutes={card.minutes}
                                   labels={card.item.task.labels}
