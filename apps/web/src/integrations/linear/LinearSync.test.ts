@@ -263,7 +263,69 @@ test("a rejected key or a failed request writes nothing and shows as the last er
   });
 });
 
-test("an issue given to someone else is detached: the task keeps its time and becomes editable", async () => {
+test("unticking a team or losing an issue clears the tasks without time; tasks with time stay linked", async () => {
+  const WEB_DEV = { id: "web-dev", name: "In Progress", type: "started" };
+  const ws = workspace([
+    issue(1),
+    issue(2),
+    issue(3, { teamId: "web", assigneeId: null, state: WEB_DEV }),
+    issue(4, { teamId: "web", assigneeId: null, state: WEB_DEV }),
+  ]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const commands = yield* Commands;
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      yield* linear.setUnassignedTeams(["web"]);
+      yield* linear.sync;
+      // Planned, but no time: still not worked on.
+      yield* commands.execute({ _tag: "Plan", taskId: "linear:issue-2", day: "2026-11-04" });
+      yield* commands.execute({ _tag: "Plan", taskId: "linear:issue-3", day: "2026-11-04" });
+      yield* commands.execute({ _tag: "Start", taskId: "linear:issue-4" });
+      yield* at("2026-11-03T09:30");
+      yield* commands.execute({ _tag: "Pause", taskId: "linear:issue-4" });
+
+      yield* linear.setUnassignedTeams([]);
+      yield* move(ws, 2, { assigneeId: "user-other" });
+      yield* move(ws, 4, { title: "Renamed in Linear" });
+      yield* linear.sync;
+      const after = yield* state;
+      const titleEdit = yield* Effect.flip(
+        commands.execute({ _tag: "UpdateTask", taskId: "linear:issue-4", title: "Renamed locally" }),
+      );
+
+      yield* linear.setUnassignedTeams(["web"]);
+      yield* linear.sync;
+      return {
+        after,
+        titleEdit: titleEdit.reason._tag,
+        trackedMs: yield* sql`SELECT SUM(duration_ms) AS ms FROM time_entries WHERE task_id = 'linear:issue-4'`,
+        tickedAgain: (yield* state).tasks.map((task) => task.id),
+      };
+    }),
+  );
+  expect(result).toEqual({
+    after: {
+      tasks: [
+        { id: "linear:issue-1", title: "Issue 1", status: "ready", running: 0 },
+        { id: "linear:issue-4", title: "Renamed in Linear", status: "started", running: 0 },
+      ],
+      days: [{ taskId: "linear:issue-4", day: "2026-11-03" }],
+      links: [
+        { taskId: "linear:issue-1", state: "linked" },
+        { taskId: "linear:issue-4", state: "linked" },
+      ],
+    },
+    titleEdit: "OwnedByIntegration",
+    trackedMs: [{ ms: 30 * 60_000 }],
+    // Issue 3 is back in scope and comes back; issue 2 stays Alex's.
+    tickedAgain: ["linear:issue-1", "linear:issue-3", "linear:issue-4"],
+  });
+});
+
+test("a link detached by an earlier version is followed and linked again", async () => {
   const ws = workspace([issue(1)]);
   const result = await run(
     ws,
@@ -276,20 +338,16 @@ test("an issue given to someone else is detached: the task keeps its time and be
       yield* commands.execute({ _tag: "Start", taskId: "linear:issue-1" });
       yield* at("2026-11-03T09:30");
       yield* commands.execute({ _tag: "Pause", taskId: "linear:issue-1" });
-      yield* move(ws, 1, { assigneeId: "user-other" });
+      yield* sql`UPDATE integration_task_links SET state = 'detached'`;
+      yield* move(ws, 1, { assigneeId: "user-other", state: S.testing });
       yield* linear.sync;
-      yield* commands.execute({ _tag: "UpdateTask", taskId: "linear:issue-1", title: "Handed over to Sam" });
-      return {
-        ...(yield* state),
-        trackedMs: yield* sql`SELECT SUM(duration_ms) AS ms FROM time_entries WHERE task_id = 'linear:issue-1'`,
-      };
+      return yield* state;
     }),
   );
   expect(result).toEqual({
-    tasks: [{ id: "linear:issue-1", title: "Handed over to Sam", status: "started", running: 0 }],
+    tasks: [{ id: "linear:issue-1", title: "Issue 1", status: "done", running: 0 }],
     days: [{ taskId: "linear:issue-1", day: "2026-11-03" }],
-    links: [{ taskId: "linear:issue-1", state: "detached" }],
-    trackedMs: [{ ms: 30 * 60_000 }],
+    links: [{ taskId: "linear:issue-1", state: "linked" }],
   });
 });
 

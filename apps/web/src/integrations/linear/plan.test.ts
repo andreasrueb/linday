@@ -59,7 +59,7 @@ const link = (n: number, phase: Phase, state: Link["state"] = "linked"): Link =>
 
 const local = (n: number, status: TaskStatus, overrides: Partial<LocalTask> = {}): [string, LocalTask] => [
   taskIdOf(`issue-${n}`),
-  { title: `Issue ${n}`, description: null, status, running: false, ...overrides },
+  { title: `Issue ${n}`, description: null, status, running: false, tracked: status !== "ready", ...overrides },
 ];
 
 const plan = (input: {
@@ -67,9 +67,11 @@ const plan = (input: {
   linkedIssues?: LinearIssue[];
   links?: Link[];
   tasks?: Array<[string, LocalTask]>;
+  unassignedTeamIds?: string[];
 }) =>
   planSync({
     viewerId: ME,
+    unassignedTeamIds: input.unassignedTeamIds ?? [],
     candidates: input.candidates ?? [],
     linkedIssues: input.linkedIssues ?? [],
     startedStates,
@@ -105,7 +107,7 @@ test("issues in scope become tasks; issues waiting in the hand-off state do not"
         { _tag: "CreateTask", id: "linear:issue-1", title: "Issue 1", description: "Export invoices as CSV" },
       ],
       link: {
-        state: "linked",
+        _tag: "Put",
         remote: snapshot(1, "open", { stateName: S.ready.name, description: "Export invoices as CSV" }),
       },
     },
@@ -114,7 +116,7 @@ test("issues in scope become tasks; issues waiting in the hand-off state do not"
       identifier: "ENG-2",
       taskId: "linear:issue-2",
       commands: [{ _tag: "CreateTask", id: "linear:issue-2", title: "Issue 2", description: null }],
-      link: { state: "linked", remote: snapshot(2, "open", { stateName: S.review.name }) },
+      link: { _tag: "Put", remote: snapshot(2, "open", { stateName: S.review.name }) },
     },
   ]);
 });
@@ -157,30 +159,89 @@ test("title and description follow Linear field by field, and an unchanged issue
       identifier: "ENG-1",
       taskId: "linear:issue-1",
       commands: [{ _tag: "UpdateTask", taskId: "linear:issue-1", title: "Renamed in Linear" }],
-      link: { state: "linked", remote: snapshot(1, "open", { title: "Renamed in Linear" }) },
+      link: { _tag: "Put", remote: snapshot(1, "open", { title: "Renamed in Linear" }) },
     },
   ]);
 });
 
-test("an issue given to someone else or archived is detached, and linked again once it is back in scope", () => {
+test("an issue no longer mine takes its task along only when no time was tracked on it", () => {
+  const WEB = { teamId: "web", assigneeId: null };
+  const cases: Array<[LinearIssue, boolean]> = [
+    [issue(1, { assigneeId: "user-other" }), false],
+    [issue(2, { assigneeId: "user-other" }), true],
+    [issue(3, WEB), false],
+    [issue(4, WEB), true],
+    [issue(5, { archived: true }), false],
+    [issue(6, { archived: true }), true],
+    // Still mine: unassigned in a picked team, or mine and done without any time.
+    [issue(7, { teamId: "eng", assigneeId: null }), false],
+    [issue(8, { state: S.live }), false],
+  ];
   const steps = plan({
-    candidates: [issue(4, { title: "Mine again" })],
-    linkedIssues: [
-      issue(1, { assigneeId: "user-other" }),
-      issue(2, { archived: true }),
-      // Unassigned is not someone else's: it stays linked.
-      issue(3, { assigneeId: null }),
+    unassignedTeamIds: ["eng"],
+    linkedIssues: cases.map(([i]) => i),
+    // Issues 9 and 10 are gone from Linear: deleted, or out of reach.
+    links: [...cases.map((_, n) => link(n + 1, "open")), link(9, "open"), link(10, "open")],
+    tasks: [
+      ...cases.map(([, tracked], n) => local(n + 1, "ready", { tracked })),
+      local(9, "ready", { tracked: false }),
+      local(10, "started", { tracked: true }),
     ],
-    links: [link(1, "open"), link(2, "open"), link(3, "open"), link(4, "open", "detached")],
-    tasks: [local(1, "started"), local(2, "started"), local(3, "started"), local(4, "started")],
   });
-  expect(steps.map((step) => ({ taskId: step.taskId, commands: step.commands, state: step.link?.state }))).toEqual([
+  const removed = (n: number) => ({
+    issueId: `issue-${n}`,
+    identifier: `ENG-${n}`,
+    taskId: `linear:issue-${n}`,
+    commands: [{ _tag: "DeleteTask", taskId: `linear:issue-${n}` }],
+    link: { _tag: "Remove" },
+  });
+  expect(steps).toEqual([
+    removed(1),
+    removed(3),
+    removed(5),
     {
-      taskId: "linear:issue-4",
-      commands: [{ _tag: "UpdateTask", taskId: "linear:issue-4", title: "Mine again" }],
-      state: "linked",
+      issueId: "issue-8",
+      identifier: "ENG-8",
+      taskId: "linear:issue-8",
+      commands: [{ _tag: "Finish", taskId: "linear:issue-8" }],
+      link: { _tag: "Put", remote: snapshot(8, "handedOff", { stateName: S.live.name }) },
     },
-    { taskId: "linear:issue-1", commands: [], state: "detached" },
-    { taskId: "linear:issue-2", commands: [], state: "detached" },
+    removed(9),
+  ]);
+});
+
+test("a link detached by an earlier version follows its issue again", () => {
+  const steps = plan({
+    linkedIssues: [
+      issue(1, { assigneeId: "user-other", title: "Renamed in Linear" }),
+      issue(2, { state: S.testing }),
+      // Unchanged since it was detached: only the link is written.
+      issue(3),
+    ],
+    links: [link(1, "open", "detached"), link(2, "open", "detached"), link(3, "open", "detached")],
+    tasks: [local(1, "started"), local(2, "started"), local(3, "started")],
+  });
+  expect(steps).toEqual([
+    {
+      issueId: "issue-1",
+      identifier: "ENG-1",
+      taskId: "linear:issue-1",
+      commands: [{ _tag: "UpdateTask", taskId: "linear:issue-1", title: "Renamed in Linear" }],
+      link: { _tag: "Put", remote: snapshot(1, "open", { title: "Renamed in Linear" }) },
+    },
+    {
+      issueId: "issue-2",
+      identifier: "ENG-2",
+      taskId: "linear:issue-2",
+      commands: [{ _tag: "Finish", taskId: "linear:issue-2" }],
+      link: { _tag: "Put", remote: snapshot(2, "handedOff") },
+    },
+    {
+      issueId: "issue-3",
+      identifier: "ENG-3",
+      taskId: "linear:issue-3",
+      commands: [],
+      link: { _tag: "Put", remote: snapshot(3, "open") },
+    },
   ]);
 });

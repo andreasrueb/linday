@@ -69,6 +69,7 @@ const TaskRow = Schema.Struct({
   description: Schema.NullOr(Schema.String),
   status: TaskStatus,
   runningSinceMs: Schema.NullOr(Schema.Int),
+  entryCount: Schema.Int,
 });
 
 const Ids = Schema.Array(Schema.String);
@@ -150,7 +151,9 @@ export class LinearSync extends Context.Service<
         Request: Ids,
         Result: TaskRow,
         execute: (ids) =>
-          sql`SELECT id, title, description, status, running_since_ms FROM tasks WHERE id IN ${sql.in(ids)}`,
+          sql`SELECT id, title, description, status, running_since_ms,
+                     (SELECT COUNT(*) FROM time_entries e WHERE e.task_id = tasks.id) AS entry_count
+              FROM tasks WHERE id IN ${sql.in(ids)}`,
       });
       const encodeSettings = (settings: LinearSettings) => Schema.encodeEffect(SettingsJson)(settings).pipe(Effect.orDie);
       const encodeRemote = (remote: RemoteSnapshot) => Schema.encodeEffect(RemoteJson)(remote).pipe(Effect.orDie);
@@ -220,7 +223,11 @@ export class LinearSync extends Context.Service<
       /** One issue's commands and its link, together or not at all. */
       const applyStep = Effect.fnUntraced(function* (step: SyncStep) {
         yield* commands.executeAll(step.commands, origin);
-        if (step.link !== null) {
+        if (step.link?._tag === "Remove") {
+          yield* run(sql`DELETE FROM integration_task_links
+                         WHERE integration_id = ${LINEAR} AND task_id = ${step.taskId}`);
+          yield* invalidate(LINKS);
+        } else if (step.link?._tag === "Put") {
           const remote = yield* encodeRemote(step.link.remote);
           yield* run(sql`
             INSERT INTO integration_task_links ${sql.insert({
@@ -228,7 +235,7 @@ export class LinearSync extends Context.Service<
               taskId: step.taskId,
               externalId: step.issueId,
               remote,
-              state: step.link.state,
+              state: "linked",
             })}
             ON CONFLICT (integration_id, task_id) DO UPDATE SET remote = excluded.remote, state = excluded.state`);
           yield* invalidate(LINKS);
@@ -243,11 +250,17 @@ export class LinearSync extends Context.Service<
         const tasks = new Map<string, LocalTask>(
           (taskIds.length === 0 ? [] : yield* loadTasks(taskIds)).map((row) => [
             row.id,
-            { title: row.title, description: row.description, status: row.status, running: row.runningSinceMs !== null },
+            {
+              title: row.title,
+              description: row.description,
+              status: row.status,
+              running: row.runningSinceMs !== null,
+              tracked: row.runningSinceMs !== null || row.entryCount > 0,
+            },
           ]),
         );
-        // Detached issues are not followed, and deleted tasks stay deleted.
-        const followed = links.filter((link) => link.state === "linked" && tasks.has(link.taskId));
+        // Deleted tasks stay deleted: their issues are not followed.
+        const followed = links.filter((link) => tasks.has(link.taskId));
         const linkedIssues = yield* api.issues(
           key,
           followed.map((link) => link.externalId),
@@ -255,7 +268,15 @@ export class LinearSync extends Context.Service<
         const teamIds = [...new Set([...candidates, ...linkedIssues].map((issue) => issue.teamId))];
         const startedStates = yield* api.startedStates(key, teamIds);
 
-        const steps = planSync({ viewerId: settings.viewerId, candidates, linkedIssues, startedStates, links, tasks });
+        const steps = planSync({
+          viewerId: settings.viewerId,
+          unassignedTeamIds: settings.unassignedTeamIds,
+          candidates,
+          linkedIssues,
+          startedStates,
+          links,
+          tasks,
+        });
         const refused: string[] = [];
         for (const step of steps) {
           yield* applyStep(step).pipe(

@@ -4,7 +4,7 @@ import type { LinearIssue, LinearStartedState } from "./LinearApi";
 
 /*
  * What one sync does, as pure data: which tasks to create, update, finish,
- * reopen or detach, and which links to write. Read-only towards Linear.
+ * reopen or delete, and which links to write or remove. Read-only towards Linear.
  *
  * - The hand-off state of a team is its last `started` state by position
  *   ("Testing" in ENG and WEB). From there on the developer's work is done.
@@ -14,6 +14,10 @@ import type { LinearIssue, LinearStartedState } from "./LinearApi";
  *   about the timer.
  * - Remote changes count only against the stored snapshot, so a local Finish
  *   stays while the issue has not moved in Linear.
+ * - An issue that is no longer mine (someone else's, unassigned in a team not
+ *   picked, archived or deleted) takes its task along if no time was tracked
+ *   on it. A task with time stays, still linked, so it keeps following the
+ *   issue and Everhour still finds it by its key.
  */
 
 export const LINEAR = "linear";
@@ -34,6 +38,7 @@ export const RemoteSnapshot = Schema.Struct({
 });
 export type RemoteSnapshot = typeof RemoteSnapshot.Type;
 
+/** `detached` is no longer written: a sync links such tasks again or deletes them. */
 export const LinkState = Schema.Literals(["linked", "detached"]);
 export type LinkState = typeof LinkState.Type;
 
@@ -50,7 +55,12 @@ export interface LocalTask {
   readonly description: string | null;
   readonly status: TaskStatus;
   readonly running: boolean;
+  /** Time was tracked on it, or its timer runs. */
+  readonly tracked: boolean;
 }
+
+/** Write the link with what linday saw of the issue, or remove it with its task. */
+export type LinkWrite = { readonly _tag: "Put"; readonly remote: RemoteSnapshot } | { readonly _tag: "Remove" };
 
 /** Commands to run for one issue, and the link to write with them, in one transaction. */
 export interface SyncStep {
@@ -58,14 +68,16 @@ export interface SyncStep {
   readonly identifier: string;
   readonly taskId: string;
   readonly commands: ReadonlyArray<Command>;
-  readonly link: { readonly state: LinkState; readonly remote: RemoteSnapshot } | null;
+  readonly link: LinkWrite | null;
 }
 
 export interface SyncInput {
   readonly viewerId: string;
+  /** Teams whose unassigned issues are mine. */
+  readonly unassignedTeamIds: ReadonlyArray<string>;
   /** Issues in scope according to Linear: mine or unassigned in picked teams, unstarted or started. */
   readonly candidates: ReadonlyArray<LinearIssue>;
-  /** The linked issues as they are now; missing ones no longer exist or are out of reach. */
+  /** The issues of links with a task, as they are now; missing ones no longer exist or are out of reach. */
   readonly linkedIssues: ReadonlyArray<LinearIssue>;
   readonly startedStates: ReadonlyArray<LinearStartedState>;
   readonly links: ReadonlyArray<Link>;
@@ -85,6 +97,11 @@ export const handOffStateIds = (states: ReadonlyArray<LinearStartedState>): Read
   }
   return new Set([...last.values()].map((state) => state.id));
 };
+
+/** Mine: assigned to me, or unassigned in a picked team; never when archived. Any state. */
+export const isMine = (issue: LinearIssue, viewerId: string, unassignedTeamIds: ReadonlySet<string>): boolean =>
+  !issue.archived &&
+  (issue.assigneeId === viewerId || (issue.assigneeId === null && unassignedTeamIds.has(issue.teamId)));
 
 const DONE_TYPES = new Set(["completed", "canceled", "duplicate"]);
 
@@ -127,6 +144,7 @@ const contentUpdate = (taskId: string, task: LocalTask, issue: LinearIssue): Com
 
 export const planSync = (input: SyncInput): SyncStep[] => {
   const handOff = handOffStateIds(input.startedStates);
+  const unassignedTeamIds = new Set(input.unassignedTeamIds);
   const linkByIssue = new Map(input.links.map((link) => [link.externalId, link]));
   const candidateIds = new Set(
     input.candidates.filter((issue) => phaseOf(issue, handOff) === "open").map((issue) => issue.id),
@@ -140,6 +158,7 @@ export const planSync = (input: SyncInput): SyncStep[] => {
     const taskId = link?.taskId ?? taskIdOf(issue.id);
     const task = input.tasks.get(taskId);
     const phase = phaseOf(issue, handOff);
+    const put = (remote: RemoteSnapshot): LinkWrite => ({ _tag: "Put", remote });
     const step = (commands: ReadonlyArray<Command>, next: SyncStep["link"]) => {
       if (commands.length > 0 || next !== null) {
         steps.push({ issueId: issue.id, identifier: issue.identifier, taskId, commands, link: next });
@@ -153,24 +172,16 @@ export const planSync = (input: SyncInput): SyncStep[] => {
         task === undefined
           ? [{ _tag: "CreateTask", id: taskId, title: titleOf(issue), description: issue.description }]
           : contentUpdate(taskId, task, issue);
-      step(commands, { state: "linked", remote: snapshotOf(issue, phase) });
+      step(commands, put(snapshotOf(issue, phase)));
       continue;
     }
 
     // Linked once and its task is gone: the user deleted it, so it stays deleted.
     if (task === undefined) continue;
 
-    if (link.state === "detached") {
-      // Taken back once it is in scope again.
-      if (candidateIds.has(issue.id)) {
-        step(contentUpdate(taskId, task, issue), { state: "linked", remote: snapshotOf(issue, phase) });
-      }
-      continue;
-    }
-
-    // Someone else's now, or archived: the task stays, with its time, but is no longer Linear's.
-    if (issue.archived || (issue.assigneeId !== null && issue.assigneeId !== input.viewerId)) {
-      step([], { state: "detached", remote: snapshotOf(issue, link.remote.phase) });
+    // No longer mine and never worked on: it leaves the backlog, and comes back if it is mine again.
+    if (!task.tracked && !isMine(issue, input.viewerId, unassignedTeamIds)) {
+      step([{ _tag: "DeleteTask", taskId }], { _tag: "Remove" });
       continue;
     }
 
@@ -186,7 +197,22 @@ export const planSync = (input: SyncInput): SyncStep[] => {
       }
     }
     const remote = snapshotOf(issue, seenPhase);
-    step(commands, sameSnapshot(remote, link.remote) ? null : { state: "linked", remote });
+    // A link detached by an earlier version is linked again.
+    step(commands, link.state === "linked" && sameSnapshot(remote, link.remote) ? null : put(remote));
+  }
+
+  // Deleted in Linear, or out of reach: a task never worked on goes; one with time stays as it is.
+  for (const link of input.links) {
+    if (issues.has(link.externalId)) continue;
+    const task = input.tasks.get(link.taskId);
+    if (task === undefined || task.tracked) continue;
+    steps.push({
+      issueId: link.externalId,
+      identifier: link.remote.identifier,
+      taskId: link.taskId,
+      commands: [{ _tag: "DeleteTask", taskId: link.taskId }],
+      link: { _tag: "Remove" },
+    });
   }
   return steps;
 };

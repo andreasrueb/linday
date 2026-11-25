@@ -154,6 +154,7 @@ function Connected({ connection }: { connection: LinearConnection }) {
 function TeamPicker({ selected }: { selected: ReadonlyArray<string> }) {
   const teamsResult = useAtomValue(linearTeamsAtom);
   const setTeams = useAtomSet(setLinearTeamsFn, { mode: "promise" });
+  const sync = useAtomSet(syncLinearFn);
   const [filter, setFilter] = useState("");
   // The choice shows at once; the saved one replaces it once it is written.
   const [pending, setPending] = useState<ReadonlyArray<string> | null>(null);
@@ -163,14 +164,18 @@ function TeamPicker({ selected }: { selected: ReadonlyArray<string> }) {
   const toggle = (teamId: string) => {
     const next = chosen.has(teamId) ? current.filter((id) => id !== teamId) : [...current, teamId];
     setPending(next);
-    setTeams(next).finally(() => setPending(null));
+    // Synced right away, so issues of an unticked team leave the backlog now.
+    setTeams(next)
+      .then(() => sync())
+      .finally(() => setPending(null));
   };
 
   return (
     <fieldset className="flex flex-col gap-2">
       <legend className="text-[12px] font-medium text-foreground">Unassigned issues are mine in</legend>
       <p className="text-[11px] text-muted-foreground">
-        Issues assigned to you are always imported. Pick the teams where unassigned issues are your work too.
+        Issues assigned to you are always imported. Pick the teams where unassigned issues are your work too. An
+        issue that is no longer yours leaves the backlog, unless you tracked time on it.
       </p>
       {AsyncResult.match(teamsResult, {
         onInitial: () => <p className="text-[12px] text-muted-foreground">Loading teams...</p>,
