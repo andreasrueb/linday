@@ -12,7 +12,8 @@ import { ProgressRing } from "./ProgressRing";
 import { CycleChart } from "./CycleChart";
 import { CycleStatsPanel } from "./CycleStatsPanel";
 import { workdayPlanOn } from "@linday/shared";
-import { useWorkSchedules } from "@/atoms/schedule";
+import { TimeOffBadge } from "@/components/day/TimeOffChip";
+import { useDayOff, useWorkSchedules } from "@/atoms/schedule";
 import { useToday } from "@/atoms/today";
 import { dayPhase } from "@/lib/time";
 import { dayParts, formatDay } from "@/lib/format";
@@ -36,7 +37,9 @@ export function CycleRow({
 }: CycleRowProps) {
   const navigate = useNavigate();
   const today = useToday();
+  // The chart shows the day as the schedule has it; time off, which has no time of day, does not move it.
   const plan = workdayPlanOn(useWorkSchedules(), stat.day);
+  const dayOff = useDayOff(stat.day);
   const date = dayParts(stat.day);
   const phase = dayPhase(stat.day, today);
   const isCurrent = phase === "today";
@@ -115,6 +118,7 @@ export function CycleRow({
               Completed
             </Badge>
           ) : null}
+          {dayOff !== null && <TimeOffBadge off={dayOff} />}
 
           {/* Right-aligned stats */}
           <div className="ml-auto flex items-center gap-4">

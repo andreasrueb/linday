@@ -14,6 +14,7 @@ import {
   weekdayOf,
   weeklyMinutesOf,
   workdaysOf,
+  type TimeOff,
   type WorkSchedule,
 } from "@linday/shared";
 import * as Schema from "effect/Schema";
@@ -83,9 +84,12 @@ export const formatHours = (minutes: number): string => {
   return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
 };
 
-/** The hours of the seven days starting at `monday`; a week in which the schedule changes has some of each version. */
-export const weekTargetMinutes = (versions: ReadonlyArray<WorkSchedule>, monday: string): number =>
-  WEEKDAYS.reduce((sum, _weekday, offset) => sum + targetMinutesOn(versions, addDays(monday, offset)), 0);
+/** The hours to work in the seven days starting at `monday`, less the time off; a week in which the schedule changes has some of each version. */
+export const weekTargetMinutes = (
+  versions: ReadonlyArray<WorkSchedule>,
+  monday: string,
+  timeOff: ReadonlyArray<TimeOff>,
+): number => WEEKDAYS.reduce((sum, _weekday, offset) => sum + targetMinutesOn(versions, addDays(monday, offset), timeOff), 0);
 
 /** The first Monday after `day`. */
 export const nextMonday = (day: string): string => addDays(day, 7 - WEEKDAYS.indexOf(weekdayOf(day)));

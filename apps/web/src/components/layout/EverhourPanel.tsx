@@ -1,14 +1,14 @@
 import { useCallback, useState } from "react";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { targetMinutesOn } from "@linday/shared";
+import { scheduledMinutesOn } from "@linday/shared";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, ChevronRight, ExternalLink, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, RefreshCw, TreePalm } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EverhourTaskSearch } from "@/components/todo/EverhourTaskPicker";
 import { chooseEverhourTaskFn, resolveEverhourDayFn, syncEverhourFn } from "@/atoms/everhour";
 import { linearKeysAtom } from "@/atoms/linear";
-import { useWorkSchedules } from "@/atoms/schedule";
+import { useTimeOff, useWorkSchedules } from "@/atoms/schedule";
 import type { EverhourAttention, EverhourConnection } from "@/integrations/everhour/EverhourSync";
 import { type EverhourDay, type EverhourStatus, type EverhourTimer, mondayOf } from "@/integrations/everhour/status";
 import {
@@ -22,6 +22,7 @@ import {
   localDayOf,
 } from "@/lib/format";
 import { formatHours, weekTargetMinutes } from "@/lib/schedule";
+import { dayOffLabel, dayOffOn } from "@/lib/timeOff";
 import { cn } from "@/lib/utils";
 
 const NO_KEYS: ReadonlyMap<string, string> = new Map();
@@ -209,19 +210,27 @@ function TimerBlock({
 
 /**
  * Everhour's totals of the week as bars against the hours of the work
- * schedule (the dashed marks); the running timer counts for today.
+ * schedule (the dashed marks); the running timer counts for today. Time off
+ * fills its part of a day's hours as a hatched block, the way Everhour counts
+ * it: worked and hatched reaching the mark is a full day.
  */
 function Week({ week, today, liveS }: { week: ReadonlyArray<EverhourDay>; today: string; liveS: number }) {
   const schedules = useWorkSchedules();
-  const days = week.map((day) => ({
-    ...day,
-    seconds: day.day === today ? day.seconds + liveS : day.seconds,
-    targetS: targetMinutesOn(schedules, day.day) * 60,
-  }));
+  const timeOff = useTimeOff();
+  const days = week.map((day) => {
+    const off = dayOffOn(schedules, day.day, timeOff);
+    return {
+      ...day,
+      seconds: day.day === today ? day.seconds + liveS : day.seconds,
+      scheduledS: scheduledMinutesOn(schedules, day.day) * 60,
+      off,
+      offS: (off?.offMinutes ?? 0) * 60,
+    };
+  });
   const total = days.reduce((sum, day) => sum + day.seconds, 0);
-  const weekTarget = weekTargetMinutes(schedules, mondayOf(today));
-  // The tallest bar or target sets the scale; an empty week without hours still needs one.
-  const scale = Math.max(1, ...days.map((day) => Math.max(day.seconds, day.targetS)));
+  const weekTarget = weekTargetMinutes(schedules, mondayOf(today), timeOff);
+  // The tallest bar or mark sets the scale; an empty week without hours still needs one.
+  const scale = Math.max(1, ...days.map((day) => Math.max(day.seconds + day.offS, day.scheduledS)));
   return (
     <section className="px-3.5 py-3" aria-label="This week in Everhour">
       <div className="flex items-baseline gap-2">
@@ -245,20 +254,35 @@ function Week({ week, today, liveS }: { week: ReadonlyArray<EverhourDay>; today:
                 {day.flagged && (
                   <span className="size-1.5 rounded-full bg-amber-500" title="Something on this day needs you" />
                 )}
-                {day.day <= today && formatMinutes(day.seconds)}
+                {day.off?.fullDay && day.seconds === 0 ? (
+                  <TreePalm className="size-[11px]" aria-label={`Day off: ${dayOffLabel(day.off)}`} />
+                ) : (
+                  day.day <= today && formatMinutes(day.seconds)
+                )}
               </span>
-              <span className="relative flex h-10 w-full items-end border-b">
-                {day.targetS > 0 && (
+              <span className="relative flex h-10 w-full flex-col-reverse border-b">
+                {day.scheduledS > 0 && (
                   <span
-                    title={`${formatHours(day.targetS / 60)} by your work schedule`}
+                    title={`${formatHours(day.scheduledS / 60)} by your work schedule`}
                     className="absolute inset-x-0 border-t border-dashed border-foreground/40"
-                    style={{ bottom: `${Math.round((day.targetS / scale) * 100)}%` }}
+                    style={{ bottom: `${Math.round((day.scheduledS / scale) * 100)}%` }}
                   />
                 )}
                 <span
-                  className={cn("w-full rounded-t-[3px]", isToday ? "bg-primary" : "bg-primary/35")}
+                  className={cn(
+                    "w-full shrink-0",
+                    day.offS === 0 && "rounded-t-[3px]",
+                    isToday ? "bg-primary" : "bg-primary/35",
+                  )}
                   style={{ height: `${Math.round((day.seconds / scale) * 100)}%` }}
                 />
+                {day.off !== null && (
+                  <span
+                    title={`${dayOffLabel(day.off)}: ${formatHours(day.off.offMinutes)} off`}
+                    className="time-off-hatch w-full shrink-0 rounded-t-[3px] bg-foreground/[0.07]"
+                    style={{ height: `${Math.round((day.offS / scale) * 100)}%` }}
+                  />
+                )}
               </span>
               <span className={cn("text-[11px]", isToday ? "font-semibold text-foreground" : "text-muted-foreground")}>
                 {isToday ? "Today" : formatWeekday(day.day)}

@@ -3,11 +3,11 @@ import * as Result from "effect/Result";
 import { dayOf, nextMidnight, splitAtMidnights, startOfDay } from "./calendar";
 import type { Change, TaskContent } from "./changes";
 import type { Command, Origin, Placement } from "./commands";
-import type { DayKind, Label, Task, TaskDay, TaskStatus, TimeEntry, WorkSchedule } from "./model";
+import type { DayKind, Label, Task, TaskDay, TaskStatus, TimeEntry, TimeOff, WorkSchedule } from "./model";
 import { dayKindRank, isInterval, isPlanKind, labelNameKey } from "./model";
 import { nothingOwned, type Ownership, ownershipViolation } from "./ownership";
 import { CommandRejected, type RejectionReason } from "./rejection";
-import { DEFAULT_WORK_SCHEDULE, sameSchedule, scheduleProblem } from "./schedule";
+import { DEFAULT_WORK_SCHEDULE, sameSchedule, sameTimeOff, scheduleProblem, timeOffProblem } from "./schedule";
 
 /** What `decide` knows about one task. */
 export interface TaskSnapshot {
@@ -41,6 +41,8 @@ export interface Context {
   readonly labels: ReadonlyArray<Label>;
   /** Every version of the work schedule, for the commands that change it. */
   readonly workSchedules: ReadonlyArray<WorkSchedule>;
+  /** Every saved time off, of any source, for the command that replaces it. */
+  readonly timeOff: ReadonlyArray<TimeOff>;
   readonly ownership: Ownership;
 }
 
@@ -54,6 +56,7 @@ export const emptyContext: Context = {
   latestIntervalEndMs: null,
   labels: [],
   workSchedules: [],
+  timeOff: [],
   ownership: nothingOwned,
 };
 
@@ -642,6 +645,33 @@ const run = (command: Command, draft: Draft): void => {
     case "DeleteWorkSchedule": {
       const schedule = ctx.workSchedules.find((version) => version.effectiveFrom === command.effectiveFrom);
       if (schedule !== undefined) draft.emit({ _tag: "DeleteWorkSchedule", schedule });
+      return;
+    }
+    case "ReplaceTimeOff": {
+      const { source, from, to, entries } = command;
+      const invalid = (message: string) => reject({ _tag: "InvalidTimeOff", message });
+      if (to < from) invalid("The range ends before it starts.");
+      const listed = new Set<string>();
+      for (const entry of entries) {
+        const problem = timeOffProblem(entry);
+        if (problem !== null) invalid(problem);
+        if (listed.has(entry.sourceId)) invalid(`Time off ${entry.sourceId} is listed twice.`);
+        listed.add(entry.sourceId);
+      }
+      const saved = ctx.timeOff.filter((timeOff) => timeOff.source === source);
+      const savedById = new Map(saved.map((timeOff) => [timeOff.sourceId, timeOff]));
+      for (const entry of entries) {
+        const after: TimeOff = { source, ...entry };
+        // Found by id wherever it was saved, so an entry moved into the range is not added twice.
+        const before = savedById.get(entry.sourceId) ?? null;
+        if (before === null || !sameTimeOff(before, after)) draft.emit({ _tag: "PutTimeOff", before, after });
+      }
+      // Gone from the source: cancelled, or moved out of the range, where a later range finds it again.
+      for (const timeOff of saved) {
+        if (!listed.has(timeOff.sourceId) && timeOff.startDay <= to && timeOff.endDay >= from) {
+          draft.emit({ _tag: "DeleteTimeOff", timeOff });
+        }
+      }
       return;
     }
   }

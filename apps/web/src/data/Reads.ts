@@ -1,4 +1,4 @@
-import { Day, DayKind, Label, Minutes, TaskDay, TaskStatus, TimeEntry, WorkSchedule } from "@linday/shared";
+import { Day, DayKind, Label, Minutes, TaskDay, TaskStatus, TimeEntry, TimeOff, WorkSchedule } from "@linday/shared";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -175,6 +175,8 @@ export class Reads extends Context.Service<
     running: Effect.Effect<RunningTimer | null>;
     /** Every version of the work schedule, earliest first; empty while the default applies. */
     workSchedules: Effect.Effect<ReadonlyArray<WorkSchedule>>;
+    /** Every saved time off, of any source, earliest first. */
+    timeOff: Effect.Effect<ReadonlyArray<TimeOff>>;
     /**
      * The task of the latest tracked interval, to continue after a pause;
      * `null` when that task is done or nothing was tracked yet.
@@ -319,6 +321,11 @@ export class Reads extends Context.Service<
         Result: WorkSchedule,
         execute: () => sql`SELECT * FROM work_schedules ORDER BY effective_from`,
       });
+      const allTimeOff = findAll({
+        Request: Schema.Void,
+        Result: TimeOff,
+        execute: () => sql`SELECT * FROM time_off ORDER BY start_day, source, source_id`,
+      });
       // The latest interval of any task; a finished task is told apart afterwards,
       // so an earlier task is not offered in its place.
       const latestWork = findOne({
@@ -384,6 +391,7 @@ export class Reads extends Context.Service<
         labels: Effect.map(allLabels(), (labels) => [...labels].sort(byNameKey)),
         running: Effect.map(runningTimer(), Option.getOrNull),
         workSchedules: allSchedules(),
+        timeOff: allTimeOff(),
         lastWorked: Effect.map(latestWork(), (row) =>
           Option.isSome(row) && row.value.status !== "done"
             ? { taskId: row.value.taskId, title: row.value.title, endedAtMs: row.value.endedAtMs }

@@ -34,6 +34,8 @@ export const RejectionReason = Schema.Union([
   Schema.TaggedStruct("OwnedByIntegration", { target: Target, integrationId: Schema.String }),
   /** A work schedule whose times do not fit together, e.g. a break before the day starts. */
   Schema.TaggedStruct("InvalidSchedule", { message: Schema.String }),
+  /** Time off that does not fit together, e.g. ending before it starts. */
+  Schema.TaggedStruct("InvalidTimeOff", { message: Schema.String }),
   /** The data was replaced by an import or reset; the app has to reload first. */
   Schema.TaggedStruct("StorageReplaced", {}),
 ]);

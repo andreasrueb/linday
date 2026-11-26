@@ -1,4 +1,4 @@
-import type { Label, Task, TaskDay, TaskStatus, TimeEntry, WorkSchedule } from "./model";
+import type { Label, Task, TaskDay, TaskStatus, TimeEntry, TimeOff, WorkSchedule } from "./model";
 
 /*
  * What a command writes, as data. `decide` returns them in the order they are
@@ -71,4 +71,7 @@ export type Change =
     }
   /** Inserts the version, or replaces `before`, which starts on the same day. */
   | { readonly _tag: "PutWorkSchedule"; readonly before: WorkSchedule | null; readonly after: WorkSchedule }
-  | { readonly _tag: "DeleteWorkSchedule"; readonly schedule: WorkSchedule };
+  | { readonly _tag: "DeleteWorkSchedule"; readonly schedule: WorkSchedule }
+  /** Inserts the entry, or replaces `before`, which has the same source and id. */
+  | { readonly _tag: "PutTimeOff"; readonly before: TimeOff | null; readonly after: TimeOff }
+  | { readonly _tag: "DeleteTimeOff"; readonly timeOff: TimeOff };

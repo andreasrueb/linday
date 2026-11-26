@@ -70,6 +70,14 @@ export const makeApply = (sql: SqlClient.SqlClient) =>
       }
       case "DeleteWorkSchedule":
         return yield* sql`DELETE FROM work_schedules WHERE effective_from = ${change.schedule.effectiveFrom}`;
+      case "PutTimeOff": {
+        const { source, sourceId, ...fields } = change.after;
+        return yield* sql`INSERT INTO time_off ${sql.insert(change.after)}
+                          ON CONFLICT (source, source_id) DO UPDATE SET ${sql.update(fields)}`;
+      }
+      case "DeleteTimeOff":
+        return yield* sql`DELETE FROM time_off
+                          WHERE source = ${change.timeOff.source} AND source_id = ${change.timeOff.sourceId}`;
     }
   });
 
@@ -103,6 +111,9 @@ const tablesOf = (change: Change): ReadonlyArray<TableName> => {
     case "PutWorkSchedule":
     case "DeleteWorkSchedule":
       return ["work_schedules"];
+    case "PutTimeOff":
+    case "DeleteTimeOff":
+      return ["time_off"];
   }
 };
 

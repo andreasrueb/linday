@@ -36,6 +36,7 @@ import {
   runEntries,
 } from "./plan";
 import { type EverhourStatus, mondayOf, timerOf, weekDays } from "./status";
+import { TIME_OFF_DAYS_AHEAD, TIME_OFF_DAYS_BACK } from "./timeOff";
 
 /*
  * The Everhour integration (desktop app only). Everhour is the source of
@@ -52,6 +53,9 @@ import { type EverhourStatus, mondayOf, timerOf, weekDays } from "./status";
  *   beyond linday's share (time added on the web, the phone, by a colleague)
  *   shows as one duration entry per task and day, named `everhour:<task>:<day>`.
  *   Time removed in Everhour is never put back.
+ * - Time off: the user's approved time off is read about once an hour and
+ *   replaces what linday has of it, so an entry moved or cancelled in
+ *   Everhour is moved or gone here. linday never writes time off.
  */
 
 const origin: Origin = { _tag: "Integration", integrationId: EVERHOUR };
@@ -267,6 +271,11 @@ const PULL_DAYS = 14;
 /** How many days back Settings lists Everhour time linday has no task for. */
 const ELSEWHERE_DAYS = 7;
 
+/** How long time off read from Everhour is good for; it rarely changes. */
+const TIME_OFF_EVERY_MS = 60 * 60_000;
+/** Every day, for removing all of Everhour's time off. */
+const ALL_DAYS = { from: "1970-01-01", to: "9999-12-31" };
+
 /** How long a sync waits for the next one when nothing asks for it earlier. */
 const POLL = "1 minute";
 
@@ -300,10 +309,12 @@ export class EverhourSync extends Context.Service<
     readonly connection: Effect.Effect<Option.Option<EverhourConnection>>;
     /** Checks the key with Everhour, stores it in the Keychain and counts existing time as booked. */
     connect(apiKey: string): Effect.Effect<void, EverhourError | SecretUnavailable | EverhourDesktopOnly>;
-    /** Stops Everhour's timer when linday runs it, then forgets the key; bookings and task choices stay, so a reconnect sends nothing twice. */
+    /** Stops Everhour's timer when linday runs it, then forgets the key and Everhour's time off; bookings and task choices stay, so a reconnect sends nothing twice. */
     readonly disconnect: Effect.Effect<void>;
-    /** Mirrors timers and sends corrections. Never fails: problems are stored as the last error. */
+    /** Mirrors timers, sends corrections and reads totals and time off. Never fails: problems are stored as the last error. */
     readonly sync: Effect.Effect<void>;
+    /** As `sync`, for when the user asks: also reads time off again, however lately it was read. */
+    readonly syncAll: Effect.Effect<void>;
     /** Starts the background sync (once): on every `requestSync`, and every minute. */
     readonly start: Effect.Effect<void>;
     /** Asks the background sync to run soon. */
@@ -337,6 +348,9 @@ export class EverhourSync extends Context.Service<
       // Whether the last sync of this session reached Everhour. Not stored: the
       // first sync after a launch says it again.
       const reached = yield* Ref.make(Option.none<boolean>());
+      // When time off was last asked for in this session, and what went wrong
+      // then: a problem stays among the notices until a later read works.
+      const timeOffAsked = yield* Ref.make<{ readonly atMs: number; readonly problem: string | null } | null>(null);
 
       const transactional = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         sql.withTransaction(effect).pipe(
@@ -971,6 +985,34 @@ export class EverhourSync extends Context.Service<
       });
 
       /**
+       * Reads the user's time off, at most once per `TIME_OFF_EVERY_MS`, and
+       * replaces what linday has of Everhour's in the days asked about. When
+       * the read fails nothing is written: what is saved stays, since a failed
+       * answer does not say that the time off is gone. It never fails the
+       * sync; the problem is returned as a notice until a read works again.
+       */
+      const pullTimeOff = Effect.fnUntraced(function* (session: Session) {
+        const now = yield* Clock.currentTimeMillis;
+        const asked = yield* Ref.get(timeOffAsked);
+        if (asked !== null && now - asked.atMs < TIME_OFF_EVERY_MS) return asked.problem;
+        const today = dayOf(now, zone);
+        const range = { from: addDays(today, -TIME_OFF_DAYS_BACK), to: addDays(today, TIME_OFF_DAYS_AHEAD) };
+        const problem = yield* api.timeOff(session.key, session.userId, range.from, range.to).pipe(
+          Effect.flatMap((entries) => commands.execute({ _tag: "ReplaceTimeOff", source: EVERHOUR, ...range, entries }, origin)),
+          Effect.as(null),
+          Effect.catch((error) =>
+            Effect.succeed(
+              `Time off could not be read from Everhour, so it may be out of date. (${
+                error._tag === "EverhourError" ? error.message : error.reason._tag
+              })`,
+            ),
+          ),
+        );
+        yield* Ref.set(timeOffAsked, { atMs: now, problem });
+        return problem;
+      });
+
+      /**
        * Reads Everhour's totals of recent days and shows what a record holds
        * beyond linday's share as an entry of Everhour's. Runs after the timers
        * and corrections, so linday's share is up to date; a running timer is
@@ -1196,7 +1238,8 @@ export class EverhourSync extends Context.Service<
           yield* followEverhourTimer(session);
           yield* sendCorrections(session);
           yield* pull(session);
-          return notices;
+          const timeOffProblem = yield* pullTimeOff(session);
+          return timeOffProblem === null ? notices : [...notices, timeOffProblem];
         }).pipe(
           Effect.matchEffect({
             onFailure: (error) =>
@@ -1216,6 +1259,10 @@ export class EverhourSync extends Context.Service<
       });
 
       const sync = oneAtATime.withPermits(1)(syncOnce).pipe(Effect.withSpan("EverhourSync.sync"));
+
+      const syncAll = oneAtATime
+        .withPermits(1)(Effect.andThen(Ref.set(timeOffAsked, null), syncOnce))
+        .pipe(Effect.withSpan("EverhourSync.syncAll"));
 
       /** Stops Everhour's timer when linday runs it (best effort), then forgets the key. */
       const disconnect = oneAtATime
@@ -1237,6 +1284,11 @@ export class EverhourSync extends Context.Service<
               yield* run(sql`DELETE FROM integration_connections WHERE integration_id = ${EVERHOUR}`);
               yield* invalidate([...CONNECTIONS, ...RUNS]);
             }).pipe(transactional);
+            // Without the connection nothing keeps Everhour's time off current.
+            yield* commands
+              .execute({ _tag: "ReplaceTimeOff", source: EVERHOUR, ...ALL_DAYS, entries: [] }, origin)
+              .pipe(Effect.ignore);
+            yield* Ref.set(timeOffAsked, null);
           }),
         )
         .pipe(Effect.withSpan("EverhourSync.disconnect"));
@@ -1252,6 +1304,7 @@ export class EverhourSync extends Context.Service<
         connect,
         disconnect,
         sync,
+        syncAll,
         start,
         requestSync,
         searchTasks,

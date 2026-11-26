@@ -56,8 +56,11 @@ const SNAPSHOT_TABLES = [
  * which point at the replaced tasks, and the next sync links tasks again.
  * Everhour's bookings are counted again from the imported time, as at
  * connect: what was tracked before is taken to be in Everhour already.
+ * Time off belongs to its source, which sends it again: a reset empties it,
+ * and an import leaves it, as it does not point at tasks.
  */
 const INTEGRATION_TABLES = [
+  "time_off",
   "integration_task_links",
   "everhour_task_links",
   "everhour_bookings",

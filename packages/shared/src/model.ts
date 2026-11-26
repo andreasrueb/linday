@@ -164,3 +164,36 @@ export const WorkSchedule = Schema.Struct({
   fullTimeMinutes: FullTimeMinutes,
 });
 export type WorkSchedule = typeof WorkSchedule.Type;
+
+/** How much of a day is off: all of it, half of its hours, or a number of minutes. */
+export const TimeOffPortion = Schema.Literals(["full", "half", "hours"]);
+export type TimeOffPortion = typeof TimeOffPortion.Type;
+
+/**
+ * Time off as its source describes it, without the source: every day from
+ * `startDay` to `endDay`, each by `portion`. `minutes` is set for `hours` only
+ * and counts per day. `weekends: "skip"` leaves Saturdays and Sundays in the
+ * range as they are. `kind` is the source's name for it ("Vacation"), `note`
+ * what was written on it ("Ascension").
+ */
+export const TimeOffEntry = Schema.Struct({
+  /** The source's id of the entry, which stays when the entry is edited there. */
+  sourceId: Schema.String,
+  startDay: Day,
+  endDay: Day,
+  portion: TimeOffPortion,
+  minutes: Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1440 }))),
+  weekends: Schema.Literals(["skip", "include"]),
+  kind: Schema.String,
+  note: Schema.NullOr(Schema.String),
+});
+export type TimeOffEntry = typeof TimeOffEntry.Type;
+
+/**
+ * Time off: days, or part of them, without hours to work. It has no time of
+ * day, so work tracked on such a day is never "during" it. linday does not
+ * enter time off itself: a `source` (an integration) keeps its own entries
+ * current, keyed by the source's id.
+ */
+export const TimeOff = Schema.Struct({ source: Schema.String, ...TimeOffEntry.fields });
+export type TimeOff = typeof TimeOff.Type;

@@ -42,7 +42,21 @@ const BROWSER_HEADERS = new Set(["user-agent", "referer", "origin", "accept-lang
 
 const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 
+/** Time off as the team's list has it; `user` defaults to the key's own user. */
+export interface FakeTimeOff {
+  readonly id: number;
+  readonly user?: number;
+  readonly startDate: string;
+  readonly endDate: string;
+  readonly kind: string;
+  readonly note?: string;
+  readonly period?: "full-day" | "half-of-day";
+  /** By the hour instead of by the day. */
+  readonly seconds?: number;
+}
+
 export function fakeEverhour(tasks: ReadonlyArray<{ id: string; name: string }>) {
+  let timeOff: ReadonlyArray<FakeTimeOff> = [];
   const records: Record_[] = [];
   const writes: EverhourWrite[] = [];
   let timer: { task: string; date: string; startedMs: number } | null = null;
@@ -113,6 +127,29 @@ export function fakeEverhour(tasks: ReadonlyArray<{ id: string; name: string }>)
       const to = url.searchParams.get("to") ?? "";
       return route.fulfill({ json: records.filter((r) => r.date >= from && r.date <= to).map(recordJson) });
     }
+    // The whole team's time off that touches the range, whatever user is asked for (checked 2026-11-26).
+    if (method === "GET" && path === "/resource-planner/assignments") {
+      const from = url.searchParams.get("from") ?? "";
+      const to = url.searchParams.get("to") ?? "";
+      return route.fulfill({
+        json: timeOff
+          .filter((entry) => entry.endDate >= from && entry.startDate <= to)
+          .map((entry) => ({
+            id: entry.id,
+            type: "time-off",
+            status: "approved",
+            user: { id: entry.user ?? ME, name: "Someone" },
+            startDate: entry.startDate,
+            endDate: entry.endDate,
+            includeWeekends: false,
+            timeOffType: { id: 1, name: entry.kind, paid: true },
+            note: entry.note ?? "",
+            ...(entry.seconds === undefined
+              ? { timeOffDurationType: "days", timeOffPeriod: entry.period ?? "full-day" }
+              : { timeOffDurationType: "hours", time: entry.seconds }),
+          })),
+      });
+    }
     if (method === "POST" && path === "/time") {
       const { task, date, time } = body();
       writes.push({ call: "add", task, seconds: time });
@@ -146,6 +183,10 @@ export function fakeEverhour(tasks: ReadonlyArray<{ id: string; name: string }>)
     /** The user's timesheet: seconds per task and day. */
     timesheet: () => records.map((r) => ({ task: r.task, date: r.date, seconds: r.time })),
     runningTask: () => timer?.task ?? null,
+    /** What Everhour holds as the team's approved time off from now on. */
+    setTimeOff: (entries: ReadonlyArray<FakeTimeOff>) => {
+      timeOff = entries;
+    },
     /** From now on the key is refused, as after it was revoked in Everhour. */
     revoke: () => {
       revoked = true;

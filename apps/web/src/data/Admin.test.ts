@@ -206,6 +206,24 @@ test("resetting deletes everything and stops commands until reload", async () =>
   const result = await runTest(
     Effect.gen(function* () {
       yield* seed;
+      yield* (yield* Commands).execute({
+        _tag: "ReplaceTimeOff",
+        source: "everhour",
+        from: "2026-11-01",
+        to: "2026-11-30",
+        entries: [
+          {
+            sourceId: "1",
+            startDay: "2026-11-27",
+            endDay: "2026-11-27",
+            portion: "full",
+            minutes: null,
+            weekends: "skip",
+            kind: "Vacation",
+            note: null,
+          },
+        ],
+      });
       const admin = yield* Admin;
       yield* admin.resetAllData;
       const snapshot = yield* admin.exportSnapshot;
@@ -218,10 +236,11 @@ test("resetting deletes everything and stops commands until reload", async () =>
           snapshot.timeEntries,
           snapshot.taskTransitions,
           snapshot.workSchedules,
+          yield* admin.listTable("time_off"),
         ],
         reason: error.reason._tag,
       };
     }),
   );
-  expect(result).toEqual({ rows: [[], [], [], [], [], []], reason: "StorageReplaced" });
+  expect(result).toEqual({ rows: [[], [], [], [], [], [], []], reason: "StorageReplaced" });
 });

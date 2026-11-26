@@ -8,6 +8,7 @@ import {
   TaskDay,
   type TaskSnapshot,
   TimeEntry,
+  TimeOff,
   WorkSchedule,
 } from "@linday/shared";
 import type * as DateTime from "effect/DateTime";
@@ -96,6 +97,11 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
     Result: WorkSchedule,
     execute: () => sql`SELECT * FROM work_schedules`,
   });
+  const allTimeOff = findAll({
+    Request: Schema.Void,
+    Result: TimeOff,
+    execute: () => sql`SELECT * FROM time_off`,
+  });
   const allLabels = findAll({ Request: Schema.Void, Result: Label, execute: () => sql`SELECT * FROM labels` });
   const allPositions = findAll({
     Request: Schema.Void,
@@ -147,6 +153,7 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
     let needsLabels = false;
     let needsPositions = false;
     let needsSchedules = false;
+    let needsTimeOff = false;
 
     const running = Option.getOrUndefined(yield* runningTask());
     if (running !== undefined) taskIds.add(running.id);
@@ -200,6 +207,9 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
       case "DeleteWorkSchedule":
         needsSchedules = true;
         break;
+      case "ReplaceTimeOff":
+        needsTimeOff = true;
+        break;
       default:
         taskIds.add(command.taskId);
     }
@@ -232,6 +242,7 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
       }),
       labels: needsLabels ? yield* allLabels() : [],
       workSchedules: needsSchedules ? yield* allSchedules() : [],
+      timeOff: needsTimeOff ? yield* allTimeOff() : [],
     };
   });
 };

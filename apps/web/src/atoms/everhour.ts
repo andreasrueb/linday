@@ -45,8 +45,9 @@ export const disconnectEverhourFn = runtime
   .fn(() => EverhourSync.use((everhour) => everhour.disconnect), concurrent)
   .pipe(Atom.withLabel("disconnectEverhour"));
 
+/** The user's "Sync now": everything, time off included. */
 export const syncEverhourFn = runtime
-  .fn(() => EverhourSync.use((everhour) => everhour.sync), concurrent)
+  .fn(() => EverhourSync.use((everhour) => everhour.syncAll), concurrent)
   .pipe(Atom.withLabel("syncEverhour"));
 
 export const searchEverhourTasksFn = runtime

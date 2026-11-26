@@ -1,9 +1,10 @@
 import { useMemo } from "react";
 import { useAtomValue } from "@effect/atom-react";
-import { scheduleOn, targetMinutesOn, workdayMinutesOf, type WorkSchedule } from "@linday/shared";
+import { scheduleOn, targetMinutesOn, type TimeOff, workdayMinutesOf, type WorkSchedule } from "@linday/shared";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type EstimateOption, estimateOptions } from "@/lib/estimates";
-import { workSchedulesAtom } from "./data";
+import { type DayOff, dayOffOn } from "@/lib/timeOff";
+import { timeOffAtom, workSchedulesAtom } from "./data";
 import { useToday } from "./today";
 
 const NO_VERSIONS: ReadonlyArray<WorkSchedule> = [];
@@ -13,9 +14,23 @@ export function useWorkSchedules(): ReadonlyArray<WorkSchedule> {
   return AsyncResult.getOrElse(useAtomValue(workSchedulesAtom), () => NO_VERSIONS);
 }
 
-/** The minutes to work on `day`; 0 on a day without hours. */
+const NO_TIME_OFF: ReadonlyArray<TimeOff> = [];
+
+/** The saved time off; empty while loading and when there is none. */
+export function useTimeOff(): ReadonlyArray<TimeOff> {
+  return AsyncResult.getOrElse(useAtomValue(timeOffAtom), () => NO_TIME_OFF);
+}
+
+/** The minutes to work on `day`, less its time off; 0 on a day without hours and on a day off. */
 export function useDayTarget(day: string): number {
-  return targetMinutesOn(useWorkSchedules(), day);
+  return targetMinutesOn(useWorkSchedules(), day, useTimeOff());
+}
+
+/** The time off on `day` as the screens say it, or `null`. */
+export function useDayOff(day: string): DayOff | null {
+  const schedules = useWorkSchedules();
+  const timeOff = useTimeOff();
+  return useMemo(() => dayOffOn(schedules, day, timeOff), [schedules, day, timeOff]);
 }
 
 /** The length of a working day today, which "1d" in an estimate stands for. */

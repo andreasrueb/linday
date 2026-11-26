@@ -128,6 +128,8 @@ export const eventsOf = (changes: ReadonlyArray<Change>): DomainEvent[] =>
       case "InsertLabel":
       case "PutWorkSchedule":
       case "DeleteWorkSchedule":
+      case "PutTimeOff":
+      case "DeleteTimeOff":
         return [];
     }
   });

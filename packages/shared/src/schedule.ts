@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import type { Weekday, WorkSchedule } from "./model";
+import type { TimeOff, TimeOffEntry, Weekday, WorkSchedule } from "./model";
 import { WEEKDAYS } from "./model";
 
 /*
@@ -62,9 +62,67 @@ export const scheduleOn = (versions: ReadonlyArray<WorkSchedule>, day: string): 
   return inForce ?? earliest ?? DEFAULT_WORK_SCHEDULE;
 };
 
-/** The minutes to work on `day`; 0 on a day that is not a working day. */
-export const targetMinutesOn = (versions: ReadonlyArray<WorkSchedule>, day: string): number =>
+/** The minutes of `day` by the schedule alone, before time off; 0 on a day that is not a working day. */
+export const scheduledMinutesOn = (versions: ReadonlyArray<WorkSchedule>, day: string): number =>
   minutesOn(scheduleOn(versions, day), weekdayOf(day));
+
+const isWeekend = (day: string): boolean => {
+  const weekday = weekdayOf(day);
+  return weekday === "sat" || weekday === "sun";
+};
+
+/** The time off that covers `day`. */
+export const timeOffOn = <A extends TimeOffEntry>(timeOff: ReadonlyArray<A>, day: string): A[] =>
+  timeOff.filter(
+    (entry) => entry.startDay <= day && day <= entry.endDay && (entry.weekends === "include" || !isWeekend(day)),
+  );
+
+/** The minutes one entry takes from a day of `scheduledMinutes`. */
+export const minutesOff = (entry: TimeOffEntry, scheduledMinutes: number): number =>
+  entry.portion === "full" ? scheduledMinutes : entry.portion === "half" ? Math.round(scheduledMinutes / 2) : (entry.minutes ?? 0);
+
+/**
+ * The minutes of `day` that are off: its entries added up, and never more than
+ * the day has by the schedule. A day without hours has nothing to take off.
+ */
+export const timeOffMinutesOn = (
+  versions: ReadonlyArray<WorkSchedule>,
+  day: string,
+  timeOff: ReadonlyArray<TimeOffEntry>,
+): number => {
+  const scheduled = scheduledMinutesOn(versions, day);
+  const off = timeOffOn(timeOff, day).reduce((sum, entry) => sum + minutesOff(entry, scheduled), 0);
+  return Math.min(scheduled, off);
+};
+
+/**
+ * The minutes to work on `day`: what the schedule says, less the time off. 0
+ * on a day that is not a working day and on a day off.
+ */
+export const targetMinutesOn = (
+  versions: ReadonlyArray<WorkSchedule>,
+  day: string,
+  timeOff: ReadonlyArray<TimeOffEntry>,
+): number => scheduledMinutesOn(versions, day) - timeOffMinutesOn(versions, day, timeOff);
+
+/** Why `entry` cannot be saved, or `null`. */
+export const timeOffProblem = (entry: TimeOffEntry): string | null => {
+  if (entry.endDay < entry.startDay) return `Time off ${entry.sourceId} ends before it starts.`;
+  if (entry.portion === "hours" && entry.minutes === null) return `Time off ${entry.sourceId} is by the hour but has no minutes.`;
+  if (entry.portion !== "hours" && entry.minutes !== null) return `Time off ${entry.sourceId} has minutes but is not by the hour.`;
+  return null;
+};
+
+export const sameTimeOff = (a: TimeOff, b: TimeOff): boolean =>
+  a.source === b.source &&
+  a.sourceId === b.sourceId &&
+  a.startDay === b.startDay &&
+  a.endDay === b.endDay &&
+  a.portion === b.portion &&
+  a.minutes === b.minutes &&
+  a.weekends === b.weekends &&
+  a.kind === b.kind &&
+  a.note === b.note;
 
 /** The weekdays with hours, Monday first. */
 export const workdaysOf = (schedule: WorkSchedule): Weekday[] =>
@@ -160,6 +218,8 @@ export interface WorkdayPlan {
  * (9:00 while none is set) for the day's hours, with the usual break between
  * if it has a start time. `null` on a day without hours. Without a start time
  * the break is not placed, so the day ends that much earlier on the clock.
+ * Time off is not part of it: it has no time of day, so the day stays where
+ * the schedule puts it, also on a day off.
  */
 export const workdayPlanOn = (versions: ReadonlyArray<WorkSchedule>, day: string): WorkdayPlan | null => {
   const schedule = scheduleOn(versions, day);

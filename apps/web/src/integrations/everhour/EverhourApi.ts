@@ -7,7 +7,9 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type { TimeOffEntry } from "@linday/shared";
 import type { EverhourTaskRef, HistoryEntry } from "./plan";
+import { ownTimeOff } from "./timeOff";
 
 /*
  * Everhour's REST API, the calls linday needs. Behaviour checked against
@@ -71,6 +73,16 @@ export class EverhourApi extends Context.Service<
       from: string,
       to: string,
     ): Effect.Effect<ReadonlyArray<TimeRecord>, EverhourError>;
+    /**
+     * The user's approved time off that touches the days `from` to `to`. Everhour
+     * answers with the whole team's; only the user's own rows are read.
+     */
+    timeOff(
+      key: EverhourKey,
+      userId: number,
+      from: string,
+      to: string,
+    ): Effect.Effect<ReadonlyArray<TimeOffEntry>, EverhourError>;
     /** Adds `seconds` to the user's record of that task and day, creating it if needed. */
     addTime(
       key: EverhourKey,
@@ -153,6 +165,20 @@ export class EverhourApi extends Context.Service<
             Schema.Array(RecordNode),
           );
           return records.map(normalizeRecord);
+        }),
+        timeOff: Effect.fn("EverhourApi.timeOff")(function* (key: EverhourKey, userId: number, from: string, to: string) {
+          const rows = yield* call(
+            key,
+            HttpClientRequest.get("/resource-planner/assignments").pipe(
+              HttpClientRequest.setUrlParams({ type: "time-off", from, to }),
+            ),
+            Schema.Array(Schema.Unknown),
+          );
+          return yield* Option.match(ownTimeOff(rows, userId), {
+            onNone: () =>
+              new EverhourError({ reason: "invalidResponse", message: "Everhour's time off could not be read." }),
+            onSome: (entries) => Effect.succeed(entries),
+          });
         }),
         addTime: Effect.fn("EverhourApi.addTime")(function* (key, entry) {
           const record = yield* call(

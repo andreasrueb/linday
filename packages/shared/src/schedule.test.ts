@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import * as DateTime from "effect/DateTime";
 import { at, minutes } from "./fixtures";
-import type { WorkSchedule } from "./model";
+import type { TimeOff, WorkSchedule } from "./model";
 import {
   DEFAULT_WORK_SCHEDULE,
   evenSchedule,
@@ -9,6 +9,8 @@ import {
   isEvenSchedule,
   scheduleProblem,
   targetMinutesOn,
+  timeOffMinutesOn,
+  timeOffProblem,
   weeklyMinutesOf,
   workdayMinutesOf,
   workdayPlanOn,
@@ -20,11 +22,12 @@ const even = (effectiveFrom: string, hours: number, workdays: ReadonlyArray<(typ
   evenSchedule({ effectiveFrom, weeklyMinutes: hours * 60, workdays, breakMinutes: 0 });
 
 /** The targets of the seven days starting at `monday`. */
-const week = (versions: ReadonlyArray<WorkSchedule>, monday: string) =>
+const week = (versions: ReadonlyArray<WorkSchedule>, monday: string, timeOff: ReadonlyArray<TimeOff> = []) =>
   [0, 1, 2, 3, 4, 5, 6].map((days) =>
     targetMinutesOn(
       versions,
       DateTime.formatIsoDate(DateTime.add(DateTime.makeUnsafe(`${monday}T00:00:00Z`), { days })),
+      timeOff,
     ),
   );
 
@@ -36,10 +39,10 @@ test("a change of hours applies from its day on and leaves earlier days as they 
   // Given out of order: the lookup must not depend on the order of the rows.
   const versions = [even("2027-01-04", 36), even("1970-01-01", 42)];
   expect([
-    targetMinutesOn(versions, "2026-12-31"),
-    targetMinutesOn(versions, "2027-01-01"),
-    targetMinutesOn(versions, "2027-01-04"),
-    targetMinutesOn(versions, "2027-01-05"),
+    targetMinutesOn(versions, "2026-12-31", []),
+    targetMinutesOn(versions, "2027-01-01", []),
+    targetMinutesOn(versions, "2027-01-04", []),
+    targetMinutesOn(versions, "2027-01-05", []),
   ]).toEqual([504, 504, 432, 432]);
 });
 
@@ -58,9 +61,9 @@ test("going to four days makes Friday a day without hours and the other days lon
 
 test("the earliest version covers the days before it, and without versions the default applies", () => {
   expect([
-    targetMinutesOn([even("2026-06-01", 42), even("2027-01-04", 36)], "2026-01-05"),
-    targetMinutesOn([], "2026-01-05"),
-    targetMinutesOn([], "2026-01-04"),
+    targetMinutesOn([even("2026-06-01", 42), even("2027-01-04", 36)], "2026-01-05", []),
+    targetMinutesOn([], "2026-01-05", []),
+    targetMinutesOn([], "2026-01-04", []),
   ]).toEqual([504, 480, 0]);
 });
 
@@ -195,4 +198,87 @@ test("before the usual start of a day not begun, the hours are counted from that
     // Not begun and past the start: from now.
     finishAtMs({ ...day, nowMs: at("2026-11-24T10:00"), trackedMs: 0, pausedMs: 0 }),
   ]).toEqual([at("2026-11-24T17:09"), at("2026-11-24T16:09"), at("2026-11-24T19:09")]);
+});
+
+/** Time off on `startDay` (to `endDay`), a full day unless said otherwise. */
+const off = (sourceId: string, startDay: string, parts: Partial<TimeOff> = {}): TimeOff => ({
+  source: "everhour",
+  sourceId,
+  startDay,
+  endDay: startDay,
+  portion: "full",
+  minutes: null,
+  weekends: "skip",
+  kind: "Vacation",
+  note: null,
+  ...parts,
+});
+
+test("a full day off has no hours, a half day half of them, and hours off are taken from the day", () => {
+  const versions = [even("1970-01-01", 42)];
+  // Monday 2026-11-23 to Friday: full, half, two hours, nothing, nothing.
+  const timeOff = [
+    off("a", "2026-11-23"),
+    off("b", "2026-11-24", { portion: "half" }),
+    off("c", "2026-11-25", { portion: "hours", minutes: 120 }),
+  ];
+  expect(week(versions, "2026-11-23", timeOff)).toEqual([0, 252, 384, 504, 504, 0, 0]);
+});
+
+test("several entries on a day add up, and a day never has less than no hours", () => {
+  const versions = [even("1970-01-01", 42)];
+  const day = "2026-11-24";
+  expect([
+    targetMinutesOn(versions, day, [off("a", day, { portion: "half" }), off("b", day, { portion: "hours", minutes: 120 })]),
+    targetMinutesOn(versions, day, [off("a", day, { portion: "half" }), off("b", day, { portion: "half" })]),
+    targetMinutesOn(versions, day, [off("a", day, { portion: "hours", minutes: 600 })]),
+    targetMinutesOn(versions, day, [off("a", day), off("b", day, { portion: "half" })]),
+    // What is off is never more than the day has.
+    timeOffMinutesOn(versions, day, [off("a", day, { portion: "hours", minutes: 600 })]),
+  ]).toEqual([132, 0, 0, 0, 504]);
+});
+
+test("time off covers its first and last day and no day outside them", () => {
+  const versions = [even("1970-01-01", 42)];
+  const timeOff = [off("a", "2026-11-24", { endDay: "2026-11-26" })];
+  expect(week(versions, "2026-11-23", timeOff)).toEqual([504, 0, 0, 0, 504, 0, 0]);
+});
+
+test("a range over a weekend leaves Saturday's hours unless it includes weekends", () => {
+  // Six days of 7 hours, Saturday among them. Friday 2026-11-27 to Monday 2026-11-30.
+  const versions = [
+    evenSchedule({
+      effectiveFrom: "1970-01-01",
+      weeklyMinutes: 42 * 60,
+      workdays: ["mon", "tue", "wed", "thu", "fri", "sat"],
+      breakMinutes: 0,
+    }),
+  ];
+  const range = { endDay: "2026-11-30" };
+  const days = ["2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"];
+  expect([
+    days.map((day) => targetMinutesOn(versions, day, [off("a", "2026-11-27", range)])),
+    days.map((day) => targetMinutesOn(versions, day, [off("a", "2026-11-27", { ...range, weekends: "include" })])),
+  ]).toEqual([
+    [0, 420, 0, 0],
+    [0, 0, 0, 0],
+  ]);
+});
+
+test("time off on a day without hours takes nothing", () => {
+  expect(timeOffMinutesOn([even("1970-01-01", 42)], "2026-11-28", [off("a", "2026-11-28")])).toBe(0);
+});
+
+test("time off that does not fit together is named", () => {
+  expect([
+    timeOffProblem(off("a", "2026-11-24", { endDay: "2026-11-23" })),
+    timeOffProblem(off("a", "2026-11-24", { portion: "hours" })),
+    timeOffProblem(off("a", "2026-11-24", { minutes: 120 })),
+    timeOffProblem(off("a", "2026-11-24", { portion: "hours", minutes: 120 })),
+  ]).toEqual([
+    "Time off a ends before it starts.",
+    "Time off a is by the hour but has no minutes.",
+    "Time off a has minutes but is not by the hour.",
+    null,
+  ]);
 });

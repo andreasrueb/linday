@@ -68,11 +68,25 @@ test("a week's hours are the sum of its days, also when the schedule changes on 
     breakMinutes: 0,
   });
   expect([
-    weekTargetMinutes([fortyTwo, thirtySix], "2026-11-23"),
+    weekTargetMinutes([fortyTwo, thirtySix], "2026-11-23", []),
     // Mon and Tue at 8h24, Wed and Thu at 9h, Friday off.
-    weekTargetMinutes([fortyTwo, thirtySix], "2026-11-30"),
-    weekTargetMinutes([fortyTwo, thirtySix], "2026-12-07"),
-  ]).toEqual([2520, 2 * 504 + 2 * 540, 2160]);
+    weekTargetMinutes([fortyTwo, thirtySix], "2026-11-30", []),
+    weekTargetMinutes([fortyTwo, thirtySix], "2026-12-07", []),
+    // A half day off on Friday 27 November.
+    weekTargetMinutes([fortyTwo, thirtySix], "2026-11-23", [
+      {
+        source: "everhour",
+        sourceId: "1",
+        startDay: "2026-11-27",
+        endDay: "2026-11-27",
+        portion: "half",
+        minutes: null,
+        weekends: "skip",
+        kind: "Vacation",
+        note: null,
+      },
+    ]),
+  ]).toEqual([2520, 2 * 504 + 2 * 540, 2160, 2520 - 252]);
 });
 
 test("working days read as a range only when they are consecutive", () => {
@@ -322,7 +336,7 @@ test("changing the version in force starts today and leaves the days before as t
   expect(result).toEqual([fromStart, sinceJuly, { ...edited, effectiveFrom: TODAY }]);
   expect(
     ["2026-06-30", "2026-07-01", "2026-11-23", TODAY, "2026-11-25"].map((day) =>
-      targetMinutesOn(result as WorkSchedule[], day),
+      targetMinutesOn(result as WorkSchedule[], day, []),
     ),
   ).toEqual([504, 480, 480, 384, 384]);
 });

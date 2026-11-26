@@ -105,6 +105,9 @@ export const workSchedulesAtom = runtime
   .atom(Reads.use((reads) => reads.workSchedules))
   .pipe(live("workSchedules", ["work_schedules"]));
 
+/** Every saved time off; empty while loading and without a source that has any. */
+export const timeOffAtom = runtime.atom(Reads.use((reads) => reads.timeOff)).pipe(live("timeOff", ["time_off"]));
+
 /** The task worked on last, to continue after a pause; `null` when it is done. */
 export const lastWorkedAtom = runtime
   .atom(Reads.use((reads) => reads.lastWorked))

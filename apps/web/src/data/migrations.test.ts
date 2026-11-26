@@ -9,6 +9,7 @@ import m0002 from "./migrations/0002_integrations";
 import m0003 from "./migrations/0003_everhour";
 import m0004 from "./migrations/0004_work_schedule";
 import m0005 from "./migrations/0005_schedule_times";
+import m0006 from "./migrations/0006_schedule_full_time";
 import { runUnmigrated } from "./testing";
 
 const MS = 1_793_000_000_000; // November 2026
@@ -58,7 +59,7 @@ test("the schedule table is added to data written before it, and that data is le
       };
     }),
   );
-  expect(result.applied).toEqual([4, 5, 6]);
+  expect(result.applied).toEqual([4, 5, 6, 7]);
   expect(result.unchanged[1]).toEqual(result.unchanged[0]!);
   expect(result.unchanged[1]!.entries).toHaveLength(1);
   expect(result.schedules).toEqual([]);
@@ -97,7 +98,7 @@ test("0005 gives a schedule saved before it no start and break time, and keeps i
     }),
   );
   expect(result).toEqual({
-    applied: [5, 6],
+    applied: [5, 6, 7],
     rows: [
       { ...saved, startMinutes: null, breakStartMinutes: null, fullTimeMinutes: null },
       { ...saved, effectiveFrom: "2027-01-04", startMinutes: 480, breakStartMinutes: 720, fullTimeMinutes: null },
@@ -141,10 +142,83 @@ test("0006 gives a schedule saved before it no full-time week, and keeps its hou
     }),
   );
   expect(result).toEqual({
-    applied: [6],
+    applied: [6, 7],
     rows: [
       { ...saved, fullTimeMinutes: null },
       { ...saved, effectiveFrom: "2027-01-04", fullTimeMinutes: 2520 },
     ],
+  });
+});
+
+test("0007 adds time off to data written before it, keeps the schedule, and refuses hours without minutes", async () => {
+  const schedule = {
+    effectiveFrom: "1970-01-01",
+    monMinutes: 504,
+    tueMinutes: 504,
+    wedMinutes: 504,
+    thuMinutes: 504,
+    friMinutes: 504,
+    satMinutes: 0,
+    sunMinutes: 0,
+    breakMinutes: 45,
+    startMinutes: 480,
+    breakStartMinutes: 720,
+    fullTimeMinutes: 2520,
+  };
+  const halfDay = {
+    source: "everhour",
+    sourceId: "2635501",
+    startDay: "2026-11-27",
+    endDay: "2026-11-27",
+    portion: "half",
+    minutes: null,
+    weekends: "skip",
+    kind: "Vacation",
+    note: null,
+  };
+  const result = await runUnmigrated(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* SqliteMigrator.run({
+        loader: Migrator.fromRecord({
+          "0001_schema": m0001,
+          "0002_integrations": m0002,
+          "0003_everhour": m0003,
+          "0004_work_schedule": m0004,
+          "0005_schedule_times": m0005,
+          "0006_schedule_full_time": m0006,
+        }),
+      });
+      yield* sql`INSERT INTO work_schedules ${sql.insert(schedule)}`;
+      const applied = yield* SqliteMigrator.run({ loader: migrations });
+      const empty = yield* sql`SELECT * FROM time_off`;
+      yield* sql`INSERT INTO time_off ${sql.insert(halfDay)}`;
+      const refuse = (row: Record<string, unknown>) =>
+        sql`INSERT INTO time_off ${sql.insert(row)}`.pipe(
+          Effect.as("accepted"),
+          Effect.catchTag("SqlError", () => Effect.succeed("refused")),
+        );
+      return {
+        applied: applied.map(([id]) => id),
+        schedules: yield* sql`SELECT * FROM work_schedules`,
+        empty,
+        refused: [
+          yield* refuse({ ...halfDay, sourceId: "a", portion: "hours" }),
+          yield* refuse({ ...halfDay, sourceId: "b", minutes: 120 }),
+          yield* refuse({ ...halfDay, sourceId: "c", endDay: "2026-11-26" }),
+          // The same id of the same source a second time.
+          yield* refuse(halfDay),
+          yield* refuse({ ...halfDay, source: "calendar" }),
+        ],
+        rows: yield* sql`SELECT * FROM time_off ORDER BY source`,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    applied: [7],
+    schedules: [schedule],
+    empty: [],
+    refused: ["refused", "refused", "refused", "refused", "accepted"],
+    rows: [{ ...halfDay, source: "calendar" }, halfDay],
   });
 });

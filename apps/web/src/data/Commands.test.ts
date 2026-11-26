@@ -9,6 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { Commands } from "./Commands";
 import { IntegrationHooks, type OwnershipScope } from "./integrations";
 import { findViolations } from "./invariants";
+import { Reads } from "./Reads";
 import { runTest, setLocalTime } from "./testing";
 
 const linear: Origin = { _tag: "Integration", integrationId: "linear" };
@@ -513,5 +514,85 @@ test("a schedule version is stored once per start day; saving that day again rep
       },
     ],
     rejected: "InvalidInput",
+  });
+});
+
+test("time off is saved under its source's id: a later answer moves, changes and removes entries", async () => {
+  const entry = (sourceId: string, startDay: string, parts: Record<string, unknown> = {}) => ({
+    sourceId,
+    startDay,
+    endDay: startDay,
+    portion: "full" as const,
+    minutes: null as number | null,
+    weekends: "skip" as const,
+    kind: "Vacation",
+    note: null as string | null,
+    ...parts,
+  });
+  const replace = (source: string, entries: ReadonlyArray<ReturnType<typeof entry>>): Command => ({
+    _tag: "ReplaceTimeOff",
+    source,
+    from: "2026-11-01",
+    to: "2026-12-31",
+    entries,
+  });
+  const result = await runTest(
+    Effect.gen(function* () {
+      yield* at("2026-11-03T09:00");
+      const refreshed: string[] = [];
+      const reactivity = yield* Reactivity.Reactivity;
+      reactivity.registerUnsafe(["time_off"], () => refreshed.push("time_off"));
+      yield* exec(replace("everhour", [entry("1", "2026-11-27", { portion: "half" }), entry("2", "2026-12-11")]), everhour);
+      yield* exec(replace("calendar", [entry("1", "2026-12-24")]));
+      const first = yield* (yield* Reads).timeOff;
+      const afterFirst = refreshed.length;
+      // Everhour now: the half day became two hours, 11 December moved to the 18th, and Christmas is new.
+      yield* exec(
+        replace("everhour", [
+          entry("1", "2026-11-27", { portion: "hours", minutes: 120 }),
+          entry("2", "2026-12-18"),
+          entry("3", "2026-12-25", { kind: "Holiday", note: "Christmas" }),
+        ]),
+        everhour,
+      );
+      const second = yield* (yield* Reads).timeOff;
+      // The same answer again writes nothing and refreshes nothing.
+      const refreshedBefore = refreshed.length;
+      const again = yield* exec(
+        replace("everhour", [
+          entry("1", "2026-11-27", { portion: "hours", minutes: 120 }),
+          entry("2", "2026-12-18"),
+          entry("3", "2026-12-25", { kind: "Holiday", note: "Christmas" }),
+        ]),
+        everhour,
+      );
+      const againRefreshed = refreshed.length - refreshedBefore;
+      // Everything cancelled there: the other source's entry stays.
+      yield* exec(replace("everhour", []), everhour);
+      return {
+        first,
+        afterFirst,
+        second,
+        again: [again.length, againRefreshed],
+        last: yield* (yield* Reads).timeOff,
+      };
+    }),
+  );
+  const calendar = { source: "calendar", ...entry("1", "2026-12-24") };
+  expect(result).toEqual({
+    first: [
+      { source: "everhour", ...entry("1", "2026-11-27", { portion: "half" }) },
+      { source: "everhour", ...entry("2", "2026-12-11") },
+      calendar,
+    ],
+    afterFirst: 2,
+    second: [
+      { source: "everhour", ...entry("1", "2026-11-27", { portion: "hours", minutes: 120 }) },
+      { source: "everhour", ...entry("2", "2026-12-18") },
+      calendar,
+      { source: "everhour", ...entry("3", "2026-12-25", { kind: "Holiday", note: "Christmas" }) },
+    ],
+    again: [0, 0],
+    last: [calendar],
   });
 });

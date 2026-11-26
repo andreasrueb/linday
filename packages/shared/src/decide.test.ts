@@ -11,6 +11,7 @@ import {
   snapshot,
   task,
 } from "./fixtures";
+import type { TimeOff, TimeOffEntry } from "./model";
 import { DEFAULT_WORK_SCHEDULE } from "./schedule";
 
 const TODAY = "2026-11-03";
@@ -535,5 +536,84 @@ describe("work schedule", () => {
       changes({ _tag: "DeleteWorkSchedule", effectiveFrom: "2027-01-04" }, ctx, env(NOW)),
       changes({ _tag: "DeleteWorkSchedule", effectiveFrom: "2027-01-05" }, ctx, env(NOW)),
     ]).toEqual([[{ _tag: "DeleteWorkSchedule", schedule: version("2027-01-04", 504) }], []]);
+  });
+});
+
+describe("time off", () => {
+  const entry = (sourceId: string, startDay: string, parts: Partial<TimeOffEntry> = {}): TimeOffEntry => ({
+    sourceId,
+    startDay,
+    endDay: startDay,
+    portion: "full",
+    minutes: null,
+    weekends: "skip",
+    kind: "Vacation",
+    note: null,
+    ...parts,
+  });
+  const saved = (source: string, e: TimeOffEntry): TimeOff => ({ source, ...e });
+  const replace = (entries: ReadonlyArray<TimeOffEntry>, from = "2026-11-01", to = "2026-11-30") =>
+    ({ _tag: "ReplaceTimeOff", source: "everhour", from, to, entries }) as const;
+
+  test("an entry is added, updated under its id when it changed, and left alone when it did not", () => {
+    const same = entry("1", "2026-11-10");
+    const moved = entry("2", "2026-11-12");
+    const ctx = context([], { timeOff: [saved("everhour", same), saved("everhour", moved)] });
+    expect(
+      changes(
+        replace([same, { ...moved, startDay: "2026-11-19", endDay: "2026-11-20" }, entry("3", "2026-11-27", { portion: "half" })]),
+        ctx,
+        env(NOW),
+      ),
+    ).toEqual([
+      {
+        _tag: "PutTimeOff",
+        before: saved("everhour", moved),
+        after: saved("everhour", { ...moved, startDay: "2026-11-19", endDay: "2026-11-20" }),
+      },
+      { _tag: "PutTimeOff", before: null, after: saved("everhour", entry("3", "2026-11-27", { portion: "half" })) },
+    ]);
+  });
+
+  test("an entry the source no longer has is removed, but only in the range asked about and only its own", () => {
+    const cancelled = saved("everhour", entry("1", "2026-11-10"));
+    const reachingIn = saved("everhour", entry("2", "2026-10-29", { endDay: "2026-11-02" }));
+    const before = saved("everhour", entry("3", "2026-10-30"));
+    const after = saved("everhour", entry("4", "2026-12-01"));
+    const others = saved("calendar", entry("1", "2026-11-10"));
+    const ctx = context([], { timeOff: [cancelled, reachingIn, before, after, others] });
+    expect(changes(replace([]), ctx, env(NOW))).toEqual([
+      { _tag: "DeleteTimeOff", timeOff: cancelled },
+      { _tag: "DeleteTimeOff", timeOff: reachingIn },
+    ]);
+  });
+
+  test("an entry saved outside the range that comes back inside it is moved, not added twice", () => {
+    const old = saved("everhour", entry("1", "2026-10-05"));
+    const ctx = context([], { timeOff: [old] });
+    expect(changes(replace([entry("1", "2026-11-05")]), ctx, env(NOW))).toEqual([
+      { _tag: "PutTimeOff", before: old, after: saved("everhour", entry("1", "2026-11-05")) },
+    ]);
+  });
+
+  test("an entry moved under a new id replaces the old one", () => {
+    const old = saved("everhour", entry("1", "2026-11-10"));
+    const ctx = context([], { timeOff: [old] });
+    expect(changes(replace([entry("9", "2026-11-17")]), ctx, env(NOW))).toEqual([
+      { _tag: "PutTimeOff", before: null, after: saved("everhour", entry("9", "2026-11-17")) },
+      { _tag: "DeleteTimeOff", timeOff: old },
+    ]);
+  });
+
+  test("entries that do not fit together, the same id twice and a reversed range are refused", () => {
+    expect([
+      rejection(replace([entry("1", "2026-11-10", { portion: "hours" })]), context([]), env(NOW)),
+      rejection(replace([entry("1", "2026-11-10"), entry("1", "2026-11-11")]), context([]), env(NOW)),
+      rejection(replace([], "2026-11-30", "2026-11-01"), context([]), env(NOW)),
+    ]).toEqual([
+      { _tag: "InvalidTimeOff", message: "Time off 1 is by the hour but has no minutes." },
+      { _tag: "InvalidTimeOff", message: "Time off 1 is listed twice." },
+      { _tag: "InvalidTimeOff", message: "The range ends before it starts." },
+    ]);
   });
 });

@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { Day, Millis, Minutes, Title, WorkSchedule } from "./model";
+import { Day, Millis, Minutes, TimeOffEntry, Title, WorkSchedule } from "./model";
 
 /** Who issued a command: the user, or an integration applying remote changes. */
 export const Origin = Schema.Union([
@@ -96,6 +96,19 @@ export const DayChange = Schema.TaggedStruct("DayChange", {});
 export const SetWorkSchedule = Schema.TaggedStruct("SetWorkSchedule", { schedule: WorkSchedule });
 export const DeleteWorkSchedule = Schema.TaggedStruct("DeleteWorkSchedule", { effectiveFrom: Day });
 
+/**
+ * What `source` holds for the days `from` to `to`, replacing what is saved of
+ * it there: entries are added or updated by their id, and a saved one that
+ * touches the range and is not among them is removed (it was cancelled or
+ * moved away). Entries of other sources and entries outside the range stay.
+ */
+export const ReplaceTimeOff = Schema.TaggedStruct("ReplaceTimeOff", {
+  source: Schema.String,
+  from: Day,
+  to: Day,
+  entries: Schema.Array(TimeOffEntry),
+});
+
 export const Command = Schema.Union([
   CreateTask,
   UpdateTask,
@@ -119,5 +132,6 @@ export const Command = Schema.Union([
   DayChange,
   SetWorkSchedule,
   DeleteWorkSchedule,
+  ReplaceTimeOff,
 ]);
 export type Command = typeof Command.Type;

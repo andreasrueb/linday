@@ -54,3 +54,10 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 }
+
+@layer utilities {
+  /* Time off: hours of a day that are not there to work. One pattern everywhere it shows. */
+  .time-off-hatch {
+    background-image: repeating-linear-gradient(135deg, rgb(27 27 27 / 0.14) 0 1px, transparent 1px 5px);
+  }
+}
