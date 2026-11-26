@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useBalance } from "@/atoms/balance";
+import { useBalance, useWorkedToday } from "@/atoms/balance";
+import type { BalanceData } from "@/data/Reads";
 import { formatBalance } from "@/lib/balance";
 
 /**
@@ -9,11 +10,15 @@ import { formatBalance } from "@/lib/balance";
  * work stops now or once today's hours are done. Nothing shows while the
  * balance has no start.
  */
-export function BalanceChip({ trackedMs, targetMinutes }: { trackedMs: number; targetMinutes: number }) {
+export function BalanceChip({ targetMinutes }: { targetMinutes: number }) {
   const state = useBalance();
   if (state._tag !== "Ready") return null;
-  const balance = state.balance.minutes;
-  const today = Math.floor(trackedMs / 60_000) - targetMinutes;
+  return <Chip data={state.data} balance={state.balance.minutes} targetMinutes={targetMinutes} />;
+}
+
+function Chip({ data, balance, targetMinutes }: { data: BalanceData; balance: number; targetMinutes: number }) {
+  // Today's time as the balance will count it: Everhour's total while connected.
+  const today = useWorkedToday(data) - targetMinutes;
   return (
     <Popover>
       <PopoverTrigger

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { evenSchedule } from "@linday/shared";
 import type { BalanceData } from "@/data/Reads";
-import { balanceBefore, balanceOf, firstKnownDay, formatBalance, parseBalance, periodsOf, typedDay, workedByDay } from "./balance";
+import { balanceBefore, balanceOf, firstKnownDay, formatBalance, parseBalance, periodsOf, typedDay, workedByDay, workedTodayMinutes } from "./balance";
 
 const hours42 = evenSchedule({
   effectiveFrom: "1970-01-01",
@@ -116,4 +116,15 @@ test("a date field counts only once it holds a full date from 2000 up to the lat
     "2026-11-26",
     "2000-01-01",
   ]);
+});
+
+test("today's time counts as the balance will count it: Everhour's total while connected, plus the running timer", () => {
+  // linday has 4h of its own today; Everhour has 8h24, time on tasks linday has no task for included.
+  const worked = [day("2026-11-26", 240, 504)];
+  const running = 25 * 60_000 + 59_000;
+  expect([
+    workedTodayMinutes(data({ worked, everhour: true }), "2026-11-26", running),
+    workedTodayMinutes(data({ worked, everhour: false }), "2026-11-26", running),
+    workedTodayMinutes(data({ worked, everhour: true }), "2026-11-27", 0),
+  ]).toEqual([504 + 25, 240 + 25, 0]);
 });

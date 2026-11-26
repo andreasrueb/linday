@@ -38,6 +38,22 @@ export const workedByDay = (data: BalanceData): Map<string, number> =>
   );
 
 /**
+ * Minutes worked today so far, by the rule of `workedByDay` (Everhour's total
+ * when it was read for today), plus the timer running now, which no total
+ * holds until it stops.
+ */
+export const workedTodayMinutes = (data: BalanceData, today: string, runningMs: number): number => {
+  const row = data.worked.find((worked) => worked.day === today);
+  const closed =
+    row === undefined
+      ? 0
+      : data.everhour && row.everhourSeconds !== null
+        ? Math.round(row.everhourSeconds / 60)
+        : Math.round(row.trackedMs / 60_000);
+  return closed + Math.floor(runningMs / 60_000);
+};
+
+/**
  * The first day linday knows the time of: its first tracked time, or the
  * first day Everhour's total was read for. A day before it would count as
  * not worked at all, so the balance should not start earlier. `null` while

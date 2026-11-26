@@ -193,7 +193,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
             <ChevronRight className="h-4 w-4" />
           </button>
           {dayOff !== null && <TimeOffChip off={dayOff} className="ml-1.5" />}
-          {currentDate === today && <BalanceChip trackedMs={trackedMs} targetMinutes={targetMinutes} />}
+          {currentDate === today && <BalanceChip targetMinutes={targetMinutes} />}
         </div>
 
         <div className="flex items-center gap-4 text-[11px] text-muted-foreground">

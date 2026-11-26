@@ -1,14 +1,11 @@
 import { useState } from "react";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomSet } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import { runningMsOn, targetMinutesOn } from "@linday/shared";
-import * as DateTime from "effect/DateTime";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { targetMinutesOn } from "@linday/shared";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useBalance } from "@/atoms/balance";
-import { useNow } from "@/atoms/clock";
-import { commandFn, runningTimerAtom } from "@/atoms/data";
+import { useBalance, useWorkedToday } from "@/atoms/balance";
+import { commandFn } from "@/atoms/data";
 import { useTimeOff, useWorkSchedules } from "@/atoms/schedule";
 import { useToday } from "@/atoms/today";
 import type { BalanceData } from "@/data/Reads";
@@ -21,8 +18,6 @@ import { BalanceChart } from "./BalanceChart";
 import { BalanceLedger } from "./BalanceLedger";
 import { BalanceStartForm } from "./BalanceStartForm";
 import { ReadHistoryButton } from "./ReadHistoryButton";
-
-const localZone = DateTime.zoneMakeLocal();
 
 /** A row of choices of which one is on. */
 export function Segmented<T extends string>({
@@ -57,6 +52,31 @@ export function Segmented<T extends string>({
 }
 
 type Range = "start" | "year" | "weeks";
+
+/** Today against its hours, and what it does to the balance once it is counted after midnight. */
+function TodayLine({ worked, target, balance }: { worked: number; target: number; balance: number }) {
+  const hours = (
+    <>
+      Today: <b className="tabular-nums text-foreground">{formatHours(worked)}</b> of {formatHours(target)}
+    </>
+  );
+  if (worked < target) {
+    return (
+      <span>
+        {hours} so far. Today counts after midnight: stopping now would make the balance{" "}
+        <b className="tabular-nums text-foreground">{formatBalance(balance + worked - target)}</b>, finishing today's hours keeps it at{" "}
+        {formatBalance(balance)}.
+      </span>
+    );
+  }
+  return (
+    <span>
+      {hours}
+      {worked > target ? `, ${formatHours(worked - target)} over` : ", done"}. After midnight the balance becomes{" "}
+      <b className="tabular-nums text-foreground">{formatBalance(balance + worked - target)}</b>.
+    </span>
+  );
+}
 
 /**
  * The overtime balance in Review: the number through yesterday, today on its
@@ -94,8 +114,6 @@ function Ready({ data, balance }: { data: BalanceData; balance: Balance }) {
   const versions = useWorkSchedules();
   const timeOff = useTimeOff();
   const runCommand = useAtomSet(commandFn);
-  const running = AsyncResult.getOrElse(useAtomValue(runningTimerAtom), () => null);
-  const now = useNow(running !== null);
   const [range, setRange] = useState<Range>("start");
   const [grouping, setGrouping] = useState<Grouping>("week");
   const years = yearsOf(balance.days);
@@ -103,10 +121,7 @@ function Ready({ data, balance }: { data: BalanceData; balance: Balance }) {
   const [editingStart, setEditingStart] = useState(false);
 
   const todayTarget = targetMinutesOn(versions, today, timeOff);
-  const todayTrackedMs =
-    (data.worked.find((row) => row.day === today)?.trackedMs ?? 0) +
-    runningMsOn(running?.runningSinceMs ?? null, today, now, localZone);
-  const todayWorked = Math.floor(todayTrackedMs / 60_000);
+  const todayWorked = useWorkedToday(data);
   const counted = balance.days.filter((day) => day.scheduledMinutes > 0);
   const total = (pick: (day: (typeof balance.days)[number]) => number) => balance.days.reduce((sum, day) => sum + pick(day), 0);
 
@@ -143,14 +158,8 @@ function Ready({ data, balance }: { data: BalanceData; balance: Balance }) {
 
       {todayTarget > 0 || todayWorked > 0 ? (
         <p className="-mt-1 flex items-center gap-2 text-[11.5px] text-muted-foreground">
-          <span className="size-1.5 rounded-full bg-primary" />
-          <span>
-            Today: <b className="tabular-nums text-foreground">{formatHours(todayWorked)}</b> of {formatHours(todayTarget)}. It
-            joins the balance tonight
-            {todayWorked >= todayTarget
-              ? `, adding ${formatBalance(todayWorked - todayTarget)} so far.`
-              : `; finishing today's hours keeps it at ${formatBalance(balance.minutes)}.`}
-          </span>
+          <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+          <TodayLine worked={todayWorked} target={todayTarget} balance={balance.minutes} />
         </p>
       ) : null}
 
