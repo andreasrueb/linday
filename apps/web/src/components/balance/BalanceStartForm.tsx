@@ -7,7 +7,7 @@ import { commandFn } from "@/atoms/data";
 import { useTimeOff, useWorkSchedules } from "@/atoms/schedule";
 import { useToday } from "@/atoms/today";
 import type { BalanceData } from "@/data/Reads";
-import { firstKnownDay, formatBalance, parseBalance } from "@/lib/balance";
+import { EARLIEST_DAY, firstKnownDay, formatBalance, parseBalance, typedDay } from "@/lib/balance";
 import { formatDate } from "@/lib/format";
 import { addDays } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -57,15 +57,29 @@ export function BalanceStartForm({
   const [form, setForm] = useState(() => initialOf(data.start, today, knownFrom));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // A change answers the last problem; saving checks again.
+  const update = (next: typeof form) => {
+    setError(null);
+    setForm(next);
+  };
 
-  const firstDay = form.mode === "firstDay" ? form.firstDay : form.mode === "known" ? addDays(form.knownDay, 1) : today;
   const yesterday = addDays(today, -1);
+  // While a date is typed the field is empty or half done: nothing is computed from it until it is a full date.
+  const knownDay = typedDay(form.knownDay, yesterday);
+  const firstDay =
+    form.mode === "firstDay"
+      ? typedDay(form.firstDay, today)
+      : form.mode === "known"
+        ? knownDay === null
+          ? null
+          : addDays(knownDay, 1)
+        : today;
 
   // Working days from the start up to the first known one (or yesterday), which would count as not worked.
   const unknownEnd = knownFrom === null ? today : knownFrom < today ? knownFrom : today;
   let unknownDays = 0;
   let unknownMinutes = 0;
-  for (let day = firstDay; day < unknownEnd; day = addDays(day, 1)) {
+  for (let day = firstDay ?? unknownEnd; day < unknownEnd; day = addDays(day, 1)) {
     const target = targetMinutesOn(versions, day, timeOff);
     if (target > 0) {
       unknownDays++;
@@ -75,6 +89,11 @@ export function BalanceStartForm({
 
   const save = async () => {
     setError(null);
+    if (firstDay === null) {
+      return setError(
+        form.mode === "known" ? "Enter the day of the balance as a full date." : "Enter the first day as a full date.",
+      );
+    }
     let start: BalanceStart;
     if (form.mode === "known") {
       const minutes = parseBalance(form.balanceText);
@@ -83,7 +102,6 @@ export function BalanceStartForm({
     } else {
       start = { firstDay, openingMinutes: 0, note: null };
     }
-    if (firstDay > today) return setError("The balance cannot start after today.");
     setSaving(true);
     try {
       await runCommand({ _tag: "SetBalanceStart", start });
@@ -102,7 +120,7 @@ export function BalanceStartForm({
           type="radio"
           name="balance-start"
           checked={form.mode === mode}
-          onChange={() => setForm({ ...form, mode })}
+          onChange={() => update({ ...form, mode })}
           className="mt-0.5 accent-primary"
         />
         <span>
@@ -127,8 +145,9 @@ export function BalanceStartForm({
               type="date"
               aria-label="First day"
               value={form.firstDay}
+              min={EARLIEST_DAY}
               max={today}
-              onChange={(event) => setForm({ ...form, firstDay: event.target.value })}
+              onChange={(event) => update({ ...form, firstDay: event.target.value })}
               className={FIELD}
             />
           </span>,
@@ -143,8 +162,9 @@ export function BalanceStartForm({
               type="date"
               aria-label="Day of the known balance"
               value={form.knownDay}
+              min={EARLIEST_DAY}
               max={yesterday}
-              onChange={(event) => setForm({ ...form, knownDay: event.target.value })}
+              onChange={(event) => update({ ...form, knownDay: event.target.value })}
               className={FIELD}
             />
             <span className="text-muted-foreground">it was</span>
@@ -152,14 +172,14 @@ export function BalanceStartForm({
               aria-label="Known balance"
               placeholder="+18h 30m"
               value={form.balanceText}
-              onChange={(event) => setForm({ ...form, balanceText: event.target.value })}
+              onChange={(event) => update({ ...form, balanceText: event.target.value })}
               className={cn(FIELD, "w-24")}
             />
             <input
               aria-label="Where the balance comes from"
               placeholder="From (optional), e.g. HR statement"
               value={form.note}
-              onChange={(event) => setForm({ ...form, note: event.target.value })}
+              onChange={(event) => update({ ...form, note: event.target.value })}
               className={cn(FIELD, "min-w-48 flex-1")}
             />
           </span>,
@@ -183,12 +203,12 @@ export function BalanceStartForm({
               <b className="tabular-nums">{formatBalance(-unknownMinutes)} short</b>.
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              {data.everhour && firstDay <= yesterday && <ReadHistoryButton from={firstDay} to={yesterday} />}
+              {data.everhour && firstDay !== null && firstDay <= yesterday && <ReadHistoryButton from={firstDay} to={yesterday} />}
               {knownFrom !== null && (
                 <button
                   type="button"
                   className="text-[12px] text-primary hover:underline"
-                  onClick={() => setForm({ ...form, mode: "known", knownDay: addDays(knownFrom, -1) })}
+                  onClick={() => update({ ...form, mode: "known", knownDay: addDays(knownFrom, -1) })}
                 >
                   Enter your balance on {formatDate(addDays(knownFrom, -1))} instead
                 </button>

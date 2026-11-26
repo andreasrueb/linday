@@ -7,7 +7,7 @@ import { useBalance } from "@/atoms/balance";
 import { commandFn, saveCorrectionFn } from "@/atoms/data";
 import { useToday } from "@/atoms/today";
 import type { BalanceData } from "@/data/Reads";
-import { formatBalance, parseBalance } from "@/lib/balance";
+import { EARLIEST_DAY, formatBalance, parseBalance, typedDay } from "@/lib/balance";
 import { formatDate } from "@/lib/format";
 import { addDays } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -147,11 +147,13 @@ function CorrectionForm({ correction, onDone }: { correction: BalanceCorrection 
   const [error, setError] = useState<string | null>(null);
 
   const submit = async () => {
+    const correctionDay = typedDay(day, "9999-12-31");
+    if (correctionDay === null) return setError("Enter the day as a full date.");
     const minutes = parseBalance(hours);
     if (minutes === null || minutes === 0) return setError("Enter the hours to add or take off, e.g. -20h or +1h 30m.");
     if (note.trim() === "") return setError("Say why, e.g. \"Paid out with the March salary\".");
     try {
-      await save({ id: correction?.id, day, minutes, note: note.trim() });
+      await save({ id: correction?.id, day: correctionDay, minutes, note: note.trim() });
       onDone();
     } catch {
       setError("The correction could not be saved.");
@@ -167,7 +169,7 @@ function CorrectionForm({ correction, onDone }: { correction: BalanceCorrection 
       }}
     >
       <div className="flex flex-wrap items-center gap-2 text-[12px]">
-        <input type="date" aria-label="Day of the correction" value={day} onChange={(event) => setDay(event.target.value)} className={FIELD} />
+        <input type="date" aria-label="Day of the correction" min={EARLIEST_DAY} value={day} onChange={(event) => setDay(event.target.value)} className={FIELD} />
         <input
           aria-label="Hours"
           placeholder="-20h"

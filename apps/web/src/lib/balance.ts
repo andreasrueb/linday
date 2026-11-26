@@ -1,4 +1,5 @@
 import {
+  Day,
   type BalanceCorrection,
   type BalanceDay,
   balanceDays,
@@ -9,6 +10,7 @@ import {
   type WorkSchedule,
 } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import type { BalanceData } from "@/data/Reads";
 import { mondayOf } from "@/integrations/everhour/status";
 import { formatHours, parseHours } from "@/lib/schedule";
@@ -62,6 +64,18 @@ export const parseBalance = (text: string): number | null => {
   if (minutes === null) return null;
   return negative ? -minutes : minutes;
 };
+
+const isDay = Schema.is(Day);
+
+/** The earliest day a date field takes; a year typed digit by digit passes through 0002 first. */
+export const EARLIEST_DAY = "2000-01-01";
+
+/**
+ * A date field's value as a day, or `null` while it is not a full date
+ * between 2000 and `latest`: empty, half typed, or a year still being typed.
+ */
+export const typedDay = (text: string, latest: string): string | null =>
+  isDay(text) && text >= EARLIEST_DAY && text <= latest ? text : null;
 
 export type Unknown = {
   /** The first day linday knows the time of. */

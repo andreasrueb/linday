@@ -7,8 +7,16 @@ test("the balance starts on a chosen day, counts a day once it is over, and move
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { name: "Start your balance" })).toBeVisible();
 
+  // Typing a date leaves the field empty or half done on the way: nothing breaks, and nothing is saved.
+  const firstDay = main.getByLabel("First day", { exact: true });
+  await firstDay.fill("");
+  await main.getByRole("button", { name: "Start balance" }).click();
+  await expect(main.getByRole("alert")).toHaveText("Enter the first day as a full date.");
+  await firstDay.click();
+  await page.keyboard.type("0002");
+
   // A first day before linday knows any time: those days would count as missed.
-  await main.getByLabel("First day", { exact: true }).fill("2026-10-26");
+  await firstDay.fill("2026-10-26");
   await expect(main.getByRole("alert")).toContainText("The 5 working days before would count as −40h short.");
 
   await main.getByText("Start fresh today").click();

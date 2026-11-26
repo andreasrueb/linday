@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { evenSchedule } from "@linday/shared";
 import type { BalanceData } from "@/data/Reads";
-import { balanceBefore, balanceOf, firstKnownDay, formatBalance, parseBalance, periodsOf, workedByDay } from "./balance";
+import { balanceBefore, balanceOf, firstKnownDay, formatBalance, parseBalance, periodsOf, typedDay, workedByDay } from "./balance";
 
 const hours42 = evenSchedule({
   effectiveFrom: "1970-01-01",
@@ -103,4 +103,17 @@ test("weeks and months add up their days, carry the balance at their end and hol
     ],
   ]);
   expect([balanceBefore(balance, "2026-10-30"), balanceBefore(balance, "2026-11-03")]).toEqual([100, 40]);
+});
+
+test("a date field counts only once it holds a full date from 2000 up to the latest day", () => {
+  // Empty, a year typed digit by digit, a day that does not exist, after the latest, and two that count.
+  expect(["", "0002-10-26", "0202-10-26", "2026-02-30", "2026-11-27", "2026-11-26", "2000-01-01"].map((text) => typedDay(text, "2026-11-26"))).toEqual([
+    null,
+    null,
+    null,
+    null,
+    null,
+    "2026-11-26",
+    "2000-01-01",
+  ]);
 });
