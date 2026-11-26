@@ -197,3 +197,33 @@ export type TimeOffEntry = typeof TimeOffEntry.Type;
  */
 export const TimeOff = Schema.Struct({ source: Schema.String, ...TimeOffEntry.fields });
 export type TimeOff = typeof TimeOff.Type;
+
+/** A balance or a change to it in minutes: over when positive, short when negative; at most 10,000 hours either way. */
+export const BalanceMinutes = Schema.Int.check(Schema.isBetween({ minimum: -600_000, maximum: 600_000 }));
+
+/**
+ * Where the overtime balance starts. `firstDay` is the first day counted and
+ * `openingMinutes` the balance before it: 0 on a first working day, or a
+ * balance known from a statement at the end of the day before. `note` says
+ * where that number came from. The balance is every counted day's worked time
+ * less its target (the schedule's hours less time off), plus the corrections.
+ */
+export const BalanceStart = Schema.Struct({
+  firstDay: Day,
+  openingMinutes: BalanceMinutes,
+  note: Schema.NullOr(Schema.String),
+});
+export type BalanceStart = typeof BalanceStart.Type;
+
+/**
+ * A change to the balance on `day` that is not tracked time: hours paid out,
+ * dropped at a cap, or corrected by HR. `note` says why, so the balance never
+ * moves without a reason on screen.
+ */
+export const BalanceCorrection = Schema.Struct({
+  id: Schema.String,
+  day: Day,
+  minutes: BalanceMinutes,
+  note: Title,
+});
+export type BalanceCorrection = typeof BalanceCorrection.Type;

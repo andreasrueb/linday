@@ -67,6 +67,12 @@ export const touches = (change: Change): ReadonlyArray<Target> => {
     case "DeleteWorkSchedule":
     case "PutTimeOff":
     case "DeleteTimeOff":
+    case "PutBalanceStart":
+    case "DeleteBalanceStart":
+    case "PutBalanceCorrection":
+    case "DeleteBalanceCorrection":
+    case "InsertCheckedDay":
+    case "DeleteCheckedDay":
       return [];
   }
 };

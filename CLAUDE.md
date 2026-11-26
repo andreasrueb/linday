@@ -83,6 +83,13 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   drop at once with `moveOnBoardFn`, which projects the commands with the same `decide`
   (`lib/boardProjection.ts`) until the saved board replaces it.
 
+- The overtime balance: `balance.ts` in `@linday/shared` counts each day from the start
+  (`BalanceStart`: a first day and the balance before it) up to yesterday as worked less target,
+  plus dated `BalanceCorrection`s (payouts, caps); today joins at midnight. With Everhour connected,
+  its day total (`everhour_days`, written by the pull and by `readHistory` for older months) counts
+  over linday's own time. `lib/balance.ts` groups the days and finds the days before linday knows
+  the time; screens: Review (Balance | Days), the chip on Today, the line above Week, Settings.
+
 - Time off on screen: `lib/timeOff.ts` says a day's time off in words (`dayOffOn`), shown with
   `TimeOffChip` / `TimeOffBadge` (grey on purpose: neither done nor a problem) and the
   `time-off-hatch` pattern. The Everhour sync reads it about hourly, and at once on "Sync now"

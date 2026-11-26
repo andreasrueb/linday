@@ -36,6 +36,8 @@ export const RejectionReason = Schema.Union([
   Schema.TaggedStruct("InvalidSchedule", { message: Schema.String }),
   /** Time off that does not fit together, e.g. ending before it starts. */
   Schema.TaggedStruct("InvalidTimeOff", { message: Schema.String }),
+  /** A balance start or correction that cannot be saved, e.g. a correction of no hours. */
+  Schema.TaggedStruct("InvalidBalance", { message: Schema.String }),
   /** The data was replaced by an import or reset; the app has to reload first. */
   Schema.TaggedStruct("StorageReplaced", {}),
 ]);

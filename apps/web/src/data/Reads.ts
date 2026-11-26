@@ -1,4 +1,16 @@
-import { Day, DayKind, Label, Minutes, TaskDay, TaskStatus, TimeEntry, TimeOff, WorkSchedule } from "@linday/shared";
+import {
+  BalanceCorrection,
+  BalanceStart,
+  Day,
+  DayKind,
+  Label,
+  Minutes,
+  TaskDay,
+  TaskStatus,
+  TimeEntry,
+  TimeOff,
+  WorkSchedule,
+} from "@linday/shared";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -102,6 +114,25 @@ export const ChartEntry = Schema.Struct({
 });
 export type ChartEntry = typeof ChartEntry.Type;
 
+/** A day's tracked time: linday's own, and Everhour's total when it was read for the day. */
+export const WorkedDay = Schema.Struct({
+  day: Day,
+  trackedMs: Schema.Int,
+  everhourSeconds: Schema.NullOr(Schema.Int),
+});
+export type WorkedDay = typeof WorkedDay.Type;
+
+/** What the balance is computed from; the schedule and time off come from their own reads. */
+export interface BalanceData {
+  readonly start: BalanceStart | null;
+  readonly corrections: ReadonlyArray<BalanceCorrection>;
+  readonly checkedDays: ReadonlyArray<string>;
+  /** Every day with tracked time or an Everhour total, earliest first. */
+  readonly worked: ReadonlyArray<WorkedDay>;
+  /** Whether Everhour is connected, so its totals count. */
+  readonly everhour: boolean;
+}
+
 export interface DayRange {
   readonly from?: string | undefined;
   readonly to?: string | undefined;
@@ -182,6 +213,8 @@ export class Reads extends Context.Service<
      * `null` when that task is done or nothing was tracked yet.
      */
     lastWorked: Effect.Effect<LastWorked | null>;
+    /** The balance's start, corrections and checked days, and the time tracked on each day. */
+    balance: Effect.Effect<BalanceData>;
   }
 >()("linday/data/Reads") {
   static readonly layer = Layer.effect(
@@ -338,6 +371,40 @@ export class Reads extends Context.Service<
           ORDER BY e.ended_at_ms DESC, e.id LIMIT 1`,
       });
 
+      const balanceStart = findOne({
+        Request: Schema.Void,
+        Result: BalanceStart,
+        execute: () => sql`SELECT first_day, opening_minutes, note FROM balance_start`,
+      });
+      const allCorrections = findAll({
+        Request: Schema.Void,
+        Result: BalanceCorrection,
+        execute: () => sql`SELECT * FROM balance_corrections ORDER BY day, id`,
+      });
+      const checkedDays = findAll({
+        Request: Schema.Void,
+        Result: Schema.Struct({ day: Schema.String }),
+        execute: () => sql`SELECT day FROM balance_checked_days ORDER BY day`,
+      });
+      const workedDays = findAll({
+        Request: Schema.Void,
+        Result: WorkedDay,
+        execute: () => sql`
+          WITH
+            tracked AS (SELECT day, SUM(duration_ms) AS ms FROM time_entries GROUP BY day),
+            days AS (SELECT day FROM tracked UNION SELECT day FROM everhour_days)
+          SELECT days.day, COALESCE(tracked.ms, 0) AS tracked_ms, everhour_days.seconds AS everhour_seconds
+          FROM days
+          LEFT JOIN tracked ON tracked.day = days.day
+          LEFT JOIN everhour_days ON everhour_days.day = days.day
+          ORDER BY days.day`,
+      });
+      const everhourConnected = findAll({
+        Request: Schema.Void,
+        Result: Schema.Struct({ one: Schema.Int }),
+        execute: () => sql`SELECT 1 AS one FROM integration_connections WHERE integration_id = 'everhour'`,
+      });
+
       /** Several statements that must see one snapshot. */
       const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         sql.withTransaction(effect).pipe(Effect.catchTag("SqlError", Effect.die));
@@ -397,6 +464,15 @@ export class Reads extends Context.Service<
             ? { taskId: row.value.taskId, title: row.value.title, endedAtMs: row.value.endedAtMs }
             : null,
         ),
+        balance: Effect.gen(function* () {
+          return {
+            start: Option.getOrNull(yield* balanceStart()),
+            corrections: yield* allCorrections(),
+            checkedDays: (yield* checkedDays()).map((row) => row.day),
+            worked: yield* workedDays(),
+            everhour: (yield* everhourConnected()).length > 0,
+          };
+        }).pipe(snapshot, Effect.withSpan("Reads.balance")),
       });
     }),
   );

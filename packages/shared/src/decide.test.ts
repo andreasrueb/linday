@@ -617,3 +617,68 @@ describe("time off", () => {
     ]);
   });
 });
+
+describe("balance", () => {
+  const start = { firstDay: "2026-05-04", openingMinutes: 0, note: null };
+  const correction = { id: "c1", day: "2026-12-31", minutes: -1200, note: "Paid out" };
+
+  test("setting the start saves it, a different one replaces it, the same one writes nothing", () => {
+    const known = { firstDay: "2026-11-01", openingMinutes: 1110, note: "HR statement" };
+    expect([
+      changes({ _tag: "SetBalanceStart", start }, context([]), env(NOW)),
+      changes({ _tag: "SetBalanceStart", start: known }, context([], { balanceStart: start }), env(NOW)),
+      changes({ _tag: "SetBalanceStart", start: { ...start } }, context([], { balanceStart: start }), env(NOW)),
+    ]).toEqual([
+      [{ _tag: "PutBalanceStart", before: null, after: start }],
+      [{ _tag: "PutBalanceStart", before: start, after: known }],
+      [],
+    ]);
+  });
+
+  test("clearing the start deletes it, and does nothing when none is saved", () => {
+    expect([
+      changes({ _tag: "SetBalanceStart", start: null }, context([], { balanceStart: start }), env(NOW)),
+      changes({ _tag: "SetBalanceStart", start: null }, context([]), env(NOW)),
+    ]).toEqual([[{ _tag: "DeleteBalanceStart", start }], []]);
+  });
+
+  test("a correction is saved under its id, replaced when it changed and left alone when it did not", () => {
+    const ctx = context([], { balanceCorrections: [correction] });
+    const edited = { ...correction, minutes: -600 };
+    expect([
+      changes({ _tag: "SaveBalanceCorrection", correction: { ...correction, id: "c2" } }, ctx, env(NOW)),
+      changes({ _tag: "SaveBalanceCorrection", correction: edited }, ctx, env(NOW)),
+      changes({ _tag: "SaveBalanceCorrection", correction: { ...correction } }, ctx, env(NOW)),
+    ]).toEqual([
+      [{ _tag: "PutBalanceCorrection", before: null, after: { ...correction, id: "c2" } }],
+      [{ _tag: "PutBalanceCorrection", before: correction, after: edited }],
+      [],
+    ]);
+  });
+
+  test("a correction of no hours is refused", () => {
+    expect(rejection({ _tag: "SaveBalanceCorrection", correction: { ...correction, minutes: 0 } }, context([]), env(NOW))).toEqual({
+      _tag: "InvalidBalance",
+      message: "A correction needs hours to add or take off.",
+    });
+  });
+
+  test("deleting a correction removes that one only", () => {
+    const other = { ...correction, id: "c2" };
+    const ctx = context([], { balanceCorrections: [correction, other] });
+    expect([
+      changes({ _tag: "DeleteBalanceCorrection", id: "c2" }, ctx, env(NOW)),
+      changes({ _tag: "DeleteBalanceCorrection", id: "c3" }, ctx, env(NOW)),
+    ]).toEqual([[{ _tag: "DeleteBalanceCorrection", correction: other }], []]);
+  });
+
+  test("a day said to be right is saved once, and taking it back removes it", () => {
+    const ctx = context([], { checkedDays: ["2026-11-06"] });
+    expect([
+      changes({ _tag: "SetDayChecked", day: "2026-11-05", checked: true }, ctx, env(NOW)),
+      changes({ _tag: "SetDayChecked", day: "2026-11-06", checked: true }, ctx, env(NOW)),
+      changes({ _tag: "SetDayChecked", day: "2026-11-06", checked: false }, ctx, env(NOW)),
+      changes({ _tag: "SetDayChecked", day: "2026-11-05", checked: false }, ctx, env(NOW)),
+    ]).toEqual([[{ _tag: "InsertCheckedDay", day: "2026-11-05" }], [], [{ _tag: "DeleteCheckedDay", day: "2026-11-06" }], []]);
+  });
+});

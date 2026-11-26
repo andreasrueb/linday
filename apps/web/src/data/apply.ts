@@ -78,6 +78,22 @@ export const makeApply = (sql: SqlClient.SqlClient) =>
       case "DeleteTimeOff":
         return yield* sql`DELETE FROM time_off
                           WHERE source = ${change.timeOff.source} AND source_id = ${change.timeOff.sourceId}`;
+      case "PutBalanceStart":
+        return yield* sql`INSERT INTO balance_start ${sql.insert({ id: 1, ...change.after })}
+                          ON CONFLICT (id) DO UPDATE SET ${sql.update(change.after)}`;
+      case "DeleteBalanceStart":
+        return yield* sql`DELETE FROM balance_start`;
+      case "PutBalanceCorrection": {
+        const { id, ...fields } = change.after;
+        return yield* sql`INSERT INTO balance_corrections ${sql.insert(change.after)}
+                          ON CONFLICT (id) DO UPDATE SET ${sql.update(fields)}`;
+      }
+      case "DeleteBalanceCorrection":
+        return yield* sql`DELETE FROM balance_corrections WHERE id = ${change.correction.id}`;
+      case "InsertCheckedDay":
+        return yield* sql`INSERT INTO balance_checked_days (day) VALUES (${change.day})`;
+      case "DeleteCheckedDay":
+        return yield* sql`DELETE FROM balance_checked_days WHERE day = ${change.day}`;
     }
   });
 
@@ -114,6 +130,15 @@ const tablesOf = (change: Change): ReadonlyArray<TableName> => {
     case "PutTimeOff":
     case "DeleteTimeOff":
       return ["time_off"];
+    case "PutBalanceStart":
+    case "DeleteBalanceStart":
+      return ["balance_start"];
+    case "PutBalanceCorrection":
+    case "DeleteBalanceCorrection":
+      return ["balance_corrections"];
+    case "InsertCheckedDay":
+    case "DeleteCheckedDay":
+      return ["balance_checked_days"];
   }
 };
 

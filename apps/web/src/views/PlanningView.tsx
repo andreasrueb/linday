@@ -6,6 +6,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type Command, targetMinutesOn } from "@linday/shared";
 import { BACKLOG_DROPPABLE, useDropHandler } from "@/components/layout/BoardDnd";
 import { TimeOffBadge } from "@/components/day/TimeOffChip";
+import { WeekBalance } from "@/components/balance/WeekBalance";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { commandsFn, PLANNING_DAYS, planningAtom } from "@/atoms/data";
 import { useNow } from "@/atoms/clock";
@@ -105,8 +106,9 @@ export function PlanningView() {
   }
 
   return (
-    <div className="h-full overflow-x-auto">
-      <div className="flex h-full">
+    <div className="flex h-full flex-col overflow-x-auto">
+      <WeekBalance />
+      <div className="flex min-h-0 flex-1">
         {days.map((day) => {
           const cards = cardsByDay.get(day) ?? [];
           const isToday = day === today;

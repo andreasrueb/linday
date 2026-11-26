@@ -8,6 +8,9 @@ export const TABLES = [
   "task_labels",
   "work_schedules",
   "time_off",
+  "balance_start",
+  "balance_corrections",
+  "balance_checked_days",
   // Integration tables. `integration_secrets` is left out on purpose: no listing may show it.
   "integration_connections",
   "integration_task_links",
@@ -15,5 +18,6 @@ export const TABLES = [
   "everhour_bookings",
   "everhour_timer_runs",
   "everhour_records",
+  "everhour_days",
 ] as const;
 export type TableName = (typeof TABLES)[number];

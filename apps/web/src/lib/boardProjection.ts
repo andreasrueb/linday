@@ -151,6 +151,12 @@ const applyChange = (items: ReadonlyArray<BoardItem>, change: Change, day: strin
     case "DeleteWorkSchedule":
     case "PutTimeOff":
     case "DeleteTimeOff":
+    case "PutBalanceStart":
+    case "DeleteBalanceStart":
+    case "PutBalanceCorrection":
+    case "DeleteBalanceCorrection":
+    case "InsertCheckedDay":
+    case "DeleteCheckedDay":
       return [...items];
   }
 };

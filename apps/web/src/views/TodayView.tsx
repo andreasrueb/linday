@@ -9,13 +9,14 @@ import { type BoardColumn, type Command, isInterval } from "@linday/shared";
 import { BACKLOG_DROPPABLE, useDropHandler } from "@/components/layout/BoardDnd";
 import { DayHours } from "@/components/day/DayHours";
 import { TimeOffChip } from "@/components/day/TimeOffChip";
+import { BalanceChip } from "@/components/balance/BalanceChip";
 import { TodoCard } from "@/components/todo/TodoCard";
 import { type BadgeStatus, StatusBadge } from "@/components/todo/StatusBadge";
 import { type Card, toCard } from "@/lib/cards";
 import { boardAtom, moveOnBoardFn } from "@/atoms/data";
 import { useNow } from "@/atoms/clock";
 import { linearKeysAtom } from "@/atoms/linear";
-import { useDayOff } from "@/atoms/schedule";
+import { useDayOff, useDayTarget } from "@/atoms/schedule";
 import { useToday } from "@/atoms/today";
 import type { BoardItem } from "@/data/Reads";
 import { addDays, dayPhase } from "@/lib/time";
@@ -67,6 +68,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
 
   const board = useAtomValue(boardAtom(currentDate));
   const dayOff = useDayOff(currentDate);
+  const targetMinutes = useDayTarget(currentDate);
   const moveOnBoard = useAtomSet(moveOnBoardFn(currentDate));
   const runCommands = useCallback(
     (commands: ReadonlyArray<Command>) =>
@@ -191,6 +193,7 @@ export function TodayView({ initialDate }: TodayViewProps) {
             <ChevronRight className="h-4 w-4" />
           </button>
           {dayOff !== null && <TimeOffChip off={dayOff} className="ml-1.5" />}
+          {currentDate === today && <BalanceChip trackedMs={trackedMs} targetMinutes={targetMinutes} />}
         </div>
 
         <div className="flex items-center gap-4 text-[11px] text-muted-foreground">

@@ -3,6 +3,7 @@ import type { Command, Origin } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import { Commands } from "./Commands";
 import { Reads } from "./Reads";
 import { countStatements, runTest, setLocalTime } from "./testing";
@@ -392,4 +393,43 @@ test("the schedule versions read back as saved", async () => {
     }),
   );
   expect(schedules).toEqual([version("1970-01-01", 504), version("2027-01-04", 432)]);
+});
+
+test("the balance reads its start, corrections and checked days, and each day's time from linday and Everhour", async () => {
+  const result = await runTest(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* setLocalTime("2026-11-03T12:00");
+      yield* run([
+        { _tag: "CreateTask", id: "a", title: "Write" },
+        { _tag: "AddTimeEntry", id: "e1", taskId: "a", time: { _tag: "Interval", startedAtMs: ms("2026-11-02T09:00"), endedAtMs: ms("2026-11-02T10:00") } },
+        { _tag: "AddTimeEntry", id: "e2", taskId: "a", time: { _tag: "Interval", startedAtMs: ms("2026-11-02T11:00"), endedAtMs: ms("2026-11-02T11:30") } },
+        { _tag: "SetBalanceStart", start: { firstDay: "2026-11-01", openingMinutes: 90, note: null } },
+        { _tag: "SaveBalanceCorrection", correction: { id: "c1", day: "2026-11-02", minutes: -60, note: "Paid out" } },
+        { _tag: "SetDayChecked", day: "2026-11-01", checked: true },
+      ]);
+      // Everhour has the 2nd with more time (booked elsewhere too) and the 1st with none.
+      yield* sql`INSERT INTO everhour_days ${sql.insert([
+        { day: "2026-11-01", seconds: 0 },
+        { day: "2026-11-02", seconds: 7200 },
+      ])}`;
+      const unconnected = yield* (yield* Reads).balance;
+      yield* sql`INSERT INTO integration_connections (integration_id, settings) VALUES ('everhour', '{}')`;
+      const connected = yield* (yield* Reads).balance;
+      return { unconnected, connected: connected.everhour };
+    }),
+  );
+  expect(result).toEqual({
+    unconnected: {
+      start: { firstDay: "2026-11-01", openingMinutes: 90, note: null },
+      corrections: [{ id: "c1", day: "2026-11-02", minutes: -60, note: "Paid out" }],
+      checkedDays: ["2026-11-01"],
+      worked: [
+        { day: "2026-11-01", trackedMs: 0, everhourSeconds: 0 },
+        { day: "2026-11-02", trackedMs: minutes(90), everhourSeconds: 7200 },
+      ],
+      everhour: false,
+    },
+    connected: true,
+  });
 });

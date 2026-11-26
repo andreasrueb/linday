@@ -110,6 +110,7 @@ test("a pause is a break: it shortens what is left of the usual break, and the t
   await expect(timer).toBeVisible();
   await expect(main.getByText("40m of 8h 24m · 15m break · done by 17:09")).toBeVisible();
   await page.getByRole("link", { name: "Review", exact: true }).click();
+  await page.getByRole("button", { name: "Days", exact: true }).click();
   await expect(
     main.getByRole("img", { name: "Tracked time against 8h 24m, 08:00 to 17:09, break 12:00 to 12:45" }),
   ).toBeVisible();

@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { Day, Millis, Minutes, TimeOffEntry, Title, WorkSchedule } from "./model";
+import { BalanceCorrection, BalanceStart, Day, Millis, Minutes, TimeOffEntry, Title, WorkSchedule } from "./model";
 
 /** Who issued a command: the user, or an integration applying remote changes. */
 export const Origin = Schema.Union([
@@ -109,6 +109,18 @@ export const ReplaceTimeOff = Schema.TaggedStruct("ReplaceTimeOff", {
   entries: Schema.Array(TimeOffEntry),
 });
 
+/** Sets where the balance starts, or with `null` stops counting it. */
+export const SetBalanceStart = Schema.TaggedStruct("SetBalanceStart", { start: Schema.NullOr(BalanceStart) });
+/** Saves a correction under its id, replacing one with that id. */
+export const SaveBalanceCorrection = Schema.TaggedStruct("SaveBalanceCorrection", { correction: BalanceCorrection });
+export const DeleteBalanceCorrection = Schema.TaggedStruct("DeleteBalanceCorrection", { id: Schema.String });
+/**
+ * Says that a working day without time and without time off is right as it
+ * is (`checked`), so it is no longer pointed out, or takes that back. The day
+ * counts the same either way.
+ */
+export const SetDayChecked = Schema.TaggedStruct("SetDayChecked", { day: Day, checked: Schema.Boolean });
+
 export const Command = Schema.Union([
   CreateTask,
   UpdateTask,
@@ -133,5 +145,9 @@ export const Command = Schema.Union([
   SetWorkSchedule,
   DeleteWorkSchedule,
   ReplaceTimeOff,
+  SetBalanceStart,
+  SaveBalanceCorrection,
+  DeleteBalanceCorrection,
+  SetDayChecked,
 ]);
 export type Command = typeof Command.Type;

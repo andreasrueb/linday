@@ -1,4 +1,6 @@
 import {
+  BalanceCorrection,
+  BalanceStart,
   type Command,
   type Context,
   dayOf,
@@ -102,6 +104,21 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
     Result: TimeOff,
     execute: () => sql`SELECT * FROM time_off`,
   });
+  const balanceStart = findOne({
+    Request: Schema.Void,
+    Result: BalanceStart,
+    execute: () => sql`SELECT first_day, opening_minutes, note FROM balance_start`,
+  });
+  const allCorrections = findAll({
+    Request: Schema.Void,
+    Result: BalanceCorrection,
+    execute: () => sql`SELECT * FROM balance_corrections`,
+  });
+  const checkedDay = findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({ day: Schema.String }),
+    execute: (day) => sql`SELECT day FROM balance_checked_days WHERE day = ${day}`,
+  });
   const allLabels = findAll({ Request: Schema.Void, Result: Label, execute: () => sql`SELECT * FROM labels` });
   const allPositions = findAll({
     Request: Schema.Void,
@@ -154,6 +171,9 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
     let needsPositions = false;
     let needsSchedules = false;
     let needsTimeOff = false;
+    let needsBalanceStart = false;
+    let needsCorrections = false;
+    let checkedDays: ReadonlyArray<string> = [];
 
     const running = Option.getOrUndefined(yield* runningTask());
     if (running !== undefined) taskIds.add(running.id);
@@ -210,6 +230,16 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
       case "ReplaceTimeOff":
         needsTimeOff = true;
         break;
+      case "SetBalanceStart":
+        needsBalanceStart = true;
+        break;
+      case "SaveBalanceCorrection":
+      case "DeleteBalanceCorrection":
+        needsCorrections = true;
+        break;
+      case "SetDayChecked":
+        checkedDays = (yield* checkedDay(command.day)).map((row) => row.day);
+        break;
       default:
         taskIds.add(command.taskId);
     }
@@ -243,6 +273,9 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
       labels: needsLabels ? yield* allLabels() : [],
       workSchedules: needsSchedules ? yield* allSchedules() : [],
       timeOff: needsTimeOff ? yield* allTimeOff() : [],
+      balanceStart: needsBalanceStart ? Option.getOrNull(yield* balanceStart()) : null,
+      balanceCorrections: needsCorrections ? yield* allCorrections() : [],
+      checkedDays,
     };
   });
 };

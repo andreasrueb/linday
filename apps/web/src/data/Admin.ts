@@ -1,4 +1,4 @@
-import { Label, Task, TaskDay, TaskTransition, TimeEntry, WorkSchedule } from "@linday/shared";
+import { BalanceCorrection, BalanceStart, Day, Label, Task, TaskDay, TaskTransition, TimeEntry, WorkSchedule } from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -17,11 +17,18 @@ import { TABLES, type TableName } from "./schema";
 import { StorageGuard } from "./StorageGuard";
 
 const TaskLabelRow = Schema.Struct({ taskId: Schema.String, labelId: Schema.String });
+/** The one row of `balance_start`, with its fixed id. */
+const BalanceStartRow = Schema.Struct({ id: Schema.Literal(1), ...BalanceStart.fields });
+const CheckedDayRow = Schema.Struct({ day: Day });
+/** A key a backup from before it lacks; it imports as empty. */
+const since = <S extends Schema.Top>(schema: S) =>
+  Schema.Array(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 
 /**
  * A full backup of the database, as exported to and imported from JSON. A
  * backup from before work schedules has none; it imports with none, so the
- * default schedule applies.
+ * default schedule applies. One from before the balance imports without a
+ * start, so no balance is counted.
  */
 export const Snapshot = Schema.Struct({
   version: Schema.Literal(1),
@@ -32,7 +39,10 @@ export const Snapshot = Schema.Struct({
   taskDays: Schema.Array(TaskDay),
   timeEntries: Schema.Array(TimeEntry),
   taskTransitions: Schema.Array(TaskTransition),
-  workSchedules: Schema.Array(WorkSchedule).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  workSchedules: since(WorkSchedule),
+  balanceStart: since(BalanceStartRow),
+  balanceCorrections: since(BalanceCorrection),
+  balanceCheckedDays: since(CheckedDayRow),
 });
 export type Snapshot = typeof Snapshot.Type;
 
@@ -48,6 +58,9 @@ const SNAPSHOT_TABLES = [
   ["timeEntries", "time_entries"],
   ["taskTransitions", "task_transitions"],
   ["workSchedules", "work_schedules"],
+  ["balanceStart", "balance_start"],
+  ["balanceCorrections", "balance_corrections"],
+  ["balanceCheckedDays", "balance_checked_days"],
 ] as const satisfies ReadonlyArray<readonly [Exclude<keyof Snapshot, "version" | "exportedAtMs">, TableName]>;
 
 /**
@@ -57,7 +70,8 @@ const SNAPSHOT_TABLES = [
  * Everhour's bookings are counted again from the imported time, as at
  * connect: what was tracked before is taken to be in Everhour already.
  * Time off belongs to its source, which sends it again: a reset empties it,
- * and an import leaves it, as it does not point at tasks.
+ * and an import leaves it, as it does not point at tasks. So do Everhour's
+ * day totals.
  */
 const INTEGRATION_TABLES = [
   "time_off",
@@ -66,6 +80,7 @@ const INTEGRATION_TABLES = [
   "everhour_bookings",
   "everhour_timer_runs",
   "everhour_records",
+  "everhour_days",
   "integration_secrets",
   "integration_connections",
 ] as const;
@@ -154,6 +169,21 @@ export class Admin extends Context.Service<
           Result: WorkSchedule,
           execute: () => sql`SELECT * FROM work_schedules ORDER BY effective_from`,
         }),
+        balanceStart: findAll({
+          Request: Schema.Void,
+          Result: BalanceStartRow,
+          execute: () => sql`SELECT * FROM balance_start`,
+        }),
+        balanceCorrections: findAll({
+          Request: Schema.Void,
+          Result: BalanceCorrection,
+          execute: () => sql`SELECT * FROM balance_corrections ORDER BY day, id`,
+        }),
+        balanceCheckedDays: findAll({
+          Request: Schema.Void,
+          Result: CheckedDayRow,
+          execute: () => sql`SELECT * FROM balance_checked_days ORDER BY day`,
+        }),
       };
 
       const count = (table: TableName) =>
@@ -179,6 +209,9 @@ export class Admin extends Context.Service<
           timeEntries: yield* tableRows.timeEntries(),
           taskTransitions: yield* tableRows.taskTransitions(),
           workSchedules: yield* tableRows.workSchedules(),
+          balanceStart: yield* tableRows.balanceStart(),
+          balanceCorrections: yield* tableRows.balanceCorrections(),
+          balanceCheckedDays: yield* tableRows.balanceCheckedDays(),
         };
       }).pipe(transactional, Effect.withSpan("Admin.exportSnapshot"));
 

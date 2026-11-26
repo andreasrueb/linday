@@ -3,7 +3,18 @@ import * as Result from "effect/Result";
 import { dayOf, nextMidnight, splitAtMidnights, startOfDay } from "./calendar";
 import type { Change, TaskContent } from "./changes";
 import type { Command, Origin, Placement } from "./commands";
-import type { DayKind, Label, Task, TaskDay, TaskStatus, TimeEntry, TimeOff, WorkSchedule } from "./model";
+import type {
+  BalanceCorrection,
+  BalanceStart,
+  DayKind,
+  Label,
+  Task,
+  TaskDay,
+  TaskStatus,
+  TimeEntry,
+  TimeOff,
+  WorkSchedule,
+} from "./model";
 import { dayKindRank, isInterval, isPlanKind, labelNameKey } from "./model";
 import { nothingOwned, type Ownership, ownershipViolation } from "./ownership";
 import { CommandRejected, type RejectionReason } from "./rejection";
@@ -43,6 +54,11 @@ export interface Context {
   readonly workSchedules: ReadonlyArray<WorkSchedule>;
   /** Every saved time off, of any source, for the command that replaces it. */
   readonly timeOff: ReadonlyArray<TimeOff>;
+  /** Where the balance starts, for the commands about the balance. */
+  readonly balanceStart: BalanceStart | null;
+  readonly balanceCorrections: ReadonlyArray<BalanceCorrection>;
+  /** Days without time said to be right, for `SetDayChecked`. */
+  readonly checkedDays: ReadonlyArray<string>;
   readonly ownership: Ownership;
 }
 
@@ -57,6 +73,9 @@ export const emptyContext: Context = {
   labels: [],
   workSchedules: [],
   timeOff: [],
+  balanceStart: null,
+  balanceCorrections: [],
+  checkedDays: [],
   ownership: nothingOwned,
 };
 
@@ -674,8 +693,44 @@ const run = (command: Command, draft: Draft): void => {
       }
       return;
     }
+    case "SetBalanceStart": {
+      const before = ctx.balanceStart;
+      const after = command.start;
+      if (after === null) {
+        if (before !== null) draft.emit({ _tag: "DeleteBalanceStart", start: before });
+        return;
+      }
+      if (before !== null && sameBalanceStart(before, after)) return;
+      draft.emit({ _tag: "PutBalanceStart", before, after });
+      return;
+    }
+    case "SaveBalanceCorrection": {
+      const after = command.correction;
+      if (after.minutes === 0) reject({ _tag: "InvalidBalance", message: "A correction needs hours to add or take off." });
+      const before = ctx.balanceCorrections.find((correction) => correction.id === after.id) ?? null;
+      if (before !== null && sameCorrection(before, after)) return;
+      draft.emit({ _tag: "PutBalanceCorrection", before, after });
+      return;
+    }
+    case "DeleteBalanceCorrection": {
+      const correction = ctx.balanceCorrections.find((saved) => saved.id === command.id);
+      if (correction !== undefined) draft.emit({ _tag: "DeleteBalanceCorrection", correction });
+      return;
+    }
+    case "SetDayChecked": {
+      const saved = ctx.checkedDays.includes(command.day);
+      if (command.checked && !saved) draft.emit({ _tag: "InsertCheckedDay", day: command.day });
+      if (!command.checked && saved) draft.emit({ _tag: "DeleteCheckedDay", day: command.day });
+      return;
+    }
   }
 };
+
+const sameBalanceStart = (a: BalanceStart, b: BalanceStart): boolean =>
+  a.firstDay === b.firstDay && a.openingMinutes === b.openingMinutes && a.note === b.note;
+
+const sameCorrection = (a: BalanceCorrection, b: BalanceCorrection): boolean =>
+  a.day === b.day && a.minutes === b.minutes && a.note === b.note;
 
 const plan = (
   draft: Draft,

@@ -35,6 +35,9 @@ const seed = Effect.gen(function* () {
     { _tag: "SetLabels", taskId: "a", labelIds: ["l1"] },
     { _tag: "Plan", taskId: "b", day: "2026-11-04" },
     { _tag: "SetWorkSchedule", schedule },
+    { _tag: "SetBalanceStart", start: { firstDay: "2026-11-01", openingMinutes: 1110, note: "HR statement" } },
+    { _tag: "SaveBalanceCorrection", correction: { id: "c1", day: "2026-11-02", minutes: -600, note: "Paid out" } },
+    { _tag: "SetDayChecked", day: "2026-11-02", checked: true },
     { _tag: "Start", taskId: "a" },
   ]);
   yield* setLocalTime("2026-11-03T09:30");
@@ -67,8 +70,16 @@ test("an exported backup imports into an empty database unchanged", async () => 
     time_entries: 1,
     task_transitions: 2,
     work_schedules: 1,
+    balance_start: 1,
+    balance_corrections: 1,
+    balance_checked_days: 1,
   });
   expect(result.again.workSchedules).toEqual([schedule]);
+  expect([result.again.balanceStart, result.again.balanceCorrections, result.again.balanceCheckedDays]).toEqual([
+    [{ id: 1, firstDay: "2026-11-01", openingMinutes: 1110, note: "HR statement" }],
+    [{ id: "c1", day: "2026-11-02", minutes: -600, note: "Paid out" }],
+    [{ day: "2026-11-02" }],
+  ]);
   expect({ ...result.again, exportedAtMs: 0 }).toEqual({ ...result.snapshot, exportedAtMs: 0 });
 });
 
@@ -110,6 +121,9 @@ test("a dry run reports the counts and changes nothing", async () => {
         time_entries: 0,
         task_transitions: 0,
         work_schedules: 0,
+        balance_start: 0,
+        balance_corrections: 0,
+        balance_checked_days: 0,
       },
       insertedCounts: {
         labels: 1,
@@ -119,6 +133,9 @@ test("a dry run reports the counts and changes nothing", async () => {
         time_entries: 1,
         task_transitions: 2,
         work_schedules: 1,
+        balance_start: 1,
+        balance_corrections: 1,
+        balance_checked_days: 1,
       },
     },
     titles: [{ title: "Kept" }],
@@ -165,6 +182,31 @@ test("a backup from before work schedules imports, and replaces the schedule wit
     }),
   );
   expect(result).toEqual({ tasks: 2, schedules: [] });
+});
+
+test("a backup from before the balance imports, and leaves no balance counting", async () => {
+  const json = await exportedJson();
+  const result = await runTest(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // What an earlier release exported: the same file without the balance keys.
+      // @effect-diagnostics-next-line preferSchemaOverJson:off - the test edits the raw file
+      const { balanceStart: _start, balanceCorrections: _corrections, balanceCheckedDays: _checked, ...old } = JSON.parse(json);
+      yield* setLocalTime("2026-11-03T12:00");
+      yield* run([
+        { _tag: "SetBalanceStart", start: { firstDay: "2026-10-01", openingMinutes: 0, note: null } },
+        { _tag: "SaveBalanceCorrection", correction: { id: "x", day: "2026-10-31", minutes: 60, note: "Before" } },
+      ]);
+      const admin = yield* Admin;
+      // @effect-diagnostics-next-line preferSchemaOverJson:off - the test edits the raw file
+      yield* admin.importSnapshot(yield* admin.parseSnapshot(JSON.stringify(old)), { dryRun: false });
+      return {
+        start: yield* sql`SELECT * FROM balance_start`,
+        corrections: yield* sql`SELECT * FROM balance_corrections`,
+      };
+    }),
+  );
+  expect(result).toEqual({ start: [], corrections: [] });
 });
 
 test("a schedule in a backup from before start and break times and the full-time week imports without them", async () => {

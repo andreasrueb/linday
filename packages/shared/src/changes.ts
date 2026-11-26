@@ -1,4 +1,14 @@
-import type { Label, Task, TaskDay, TaskStatus, TimeEntry, TimeOff, WorkSchedule } from "./model";
+import type {
+  BalanceCorrection,
+  BalanceStart,
+  Label,
+  Task,
+  TaskDay,
+  TaskStatus,
+  TimeEntry,
+  TimeOff,
+  WorkSchedule,
+} from "./model";
 
 /*
  * What a command writes, as data. `decide` returns them in the order they are
@@ -74,4 +84,12 @@ export type Change =
   | { readonly _tag: "DeleteWorkSchedule"; readonly schedule: WorkSchedule }
   /** Inserts the entry, or replaces `before`, which has the same source and id. */
   | { readonly _tag: "PutTimeOff"; readonly before: TimeOff | null; readonly after: TimeOff }
-  | { readonly _tag: "DeleteTimeOff"; readonly timeOff: TimeOff };
+  | { readonly _tag: "DeleteTimeOff"; readonly timeOff: TimeOff }
+  /** Sets the one start of the balance, replacing `before`. */
+  | { readonly _tag: "PutBalanceStart"; readonly before: BalanceStart | null; readonly after: BalanceStart }
+  | { readonly _tag: "DeleteBalanceStart"; readonly start: BalanceStart }
+  /** Inserts the correction, or replaces `before`, which has the same id. */
+  | { readonly _tag: "PutBalanceCorrection"; readonly before: BalanceCorrection | null; readonly after: BalanceCorrection }
+  | { readonly _tag: "DeleteBalanceCorrection"; readonly correction: BalanceCorrection }
+  | { readonly _tag: "InsertCheckedDay"; readonly day: string }
+  | { readonly _tag: "DeleteCheckedDay"; readonly day: string };

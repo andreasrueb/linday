@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { CycleRow } from "@/components/cycles/CycleRow";
+import { BalanceView, Segmented } from "@/components/balance/BalanceView";
+import { reviewModeAtom } from "@/atoms/ui";
 import * as DateTime from "effect/DateTime";
 import { runningMsOn } from "@linday/shared";
 import { statsAtom } from "@/atoms/data";
@@ -11,7 +13,30 @@ import { dayPhase } from "@/lib/time";
 
 const localZone = DateTime.zoneMakeLocal();
 
+/** Review: the overtime balance, or the timeline of days. */
 export function CyclesView() {
+  const [mode, setMode] = useAtom(reviewModeAtom);
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center gap-3 border-b px-6 py-2">
+        <h1 className="text-[13px] font-semibold">Review</h1>
+        <Segmented
+          label="Review"
+          value={mode}
+          onChange={setMode}
+          options={[
+            ["balance", "Balance"],
+            ["days", "Days"],
+          ]}
+        />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">{mode === "balance" ? <BalanceView /> : <DaysTimeline />}</div>
+    </div>
+  );
+}
+
+/** Every day with plans, time or completions, the newest first, today's opened. */
+function DaysTimeline() {
   const today = useToday();
   const result = useAtomValue(statsAtom);
   const loading = AsyncResult.isInitial(result);
@@ -72,12 +97,7 @@ export function CyclesView() {
   }
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="border-b px-6 py-2.5">
-        <h1 className="text-[13px] font-semibold">Review</h1>
-      </div>
-      <div className="flex-1 overflow-y-auto">
-        <div className="px-6 pt-6 pb-8">
+    <div className="px-6 pt-6 pb-8">
           {sorted.map((stat, i) => {
             const isCurrent = dayPhase(stat.day, today) === "today";
             return (
@@ -99,8 +119,6 @@ export function CyclesView() {
               </div>
             );
           })}
-        </div>
-      </div>
     </div>
   );
 }

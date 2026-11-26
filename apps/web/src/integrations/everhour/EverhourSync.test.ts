@@ -15,7 +15,7 @@ import { SecretVault } from "@/data/secrets";
 import { installedIntegrations } from "@/data/services";
 import { setLocalTime, type TestServices, testLayer } from "@/data/testing";
 import { EverhourApi, EverhourError, type EverhourKey, type TimeRecord } from "./EverhourApi";
-import { EverhourSync } from "./EverhourSync";
+import { EverhourSync, monthsOf } from "./EverhourSync";
 import { type EverhourTaskRef, everhourStamp } from "./plan";
 
 const KEY = "everhour_test_key";
@@ -1408,4 +1408,109 @@ test("disconnecting removes Everhour's time off and leaves another source's; rec
     disconnected: ["calendar:1 2026-11-20 full"],
     reconnected: ["calendar:1 2026-11-20 full", "everhour:1 2026-11-27 full"],
   });
+});
+
+const dayTotals = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql<{ day: string; seconds: number }>`SELECT day, seconds FROM everhour_days ORDER BY day`;
+});
+
+test("the pull keeps Everhour's total of each day it read, time on tasks linday has none for included, and 0 on a day without time", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      addInEverhour(ev, "ev:241", "2026-11-10", 3 * 3600, ms("2026-11-10T18:00"));
+      addInEverhour(ev, "ev:elsewhere", "2026-11-10", 3600, ms("2026-11-10T18:00"));
+      // Outside the 14 days the pull reads.
+      addInEverhour(ev, "ev:241", "2026-10-29", 3600, ms("2026-10-29T18:00"));
+      const sync = yield* connect;
+      yield* sync.sync;
+      return yield* dayTotals;
+    }),
+  );
+  expect(result.length).toBe(14);
+  expect([result[0], result.find((row) => row.day === "2026-11-10"), result.find((row) => row.day === "2026-11-11")]).toEqual([
+    { day: "2026-10-30", seconds: 0 },
+    { day: "2026-11-10", seconds: 4 * 3600 },
+    { day: "2026-11-11", seconds: 0 },
+  ]);
+});
+
+test("reading history fills Everhour's day totals and time off a month at a time, and only the user's own days", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      addInEverhour(ev, "ev:241", "2026-05-04", 2 * 3600, ms("2026-05-04T18:00"));
+      addInEverhour(ev, "ev:ops7", "2026-06-30", 3600, ms("2026-06-30T18:00"));
+      addInEverhour(ev, "ev:ops7", "2026-07-01", 1800, ms("2026-07-01T18:00"));
+      ev.timeOff = [off("summer", "2026-06-29", { endDay: "2026-07-03" })];
+      const sync = yield* connect;
+      ev.timeOffAsked = [];
+      const read = yield* sync.readHistory("2026-05-04", "2026-07-02");
+      const totals = yield* dayTotals;
+      return { read, totals, timeOff: yield* savedTimeOff };
+    }),
+  );
+  const history = result.totals.filter((row) => row.day < "2026-07-03");
+  expect({
+    read: result.read,
+    days: history.length,
+    nonZero: history.filter((row) => row.seconds > 0),
+    asked: ev.timeOffAsked.slice(0, 3),
+    timeOff: result.timeOff,
+  }).toEqual({
+    read: { days: 60 },
+    days: 60,
+    nonZero: [
+      { day: "2026-05-04", seconds: 7200 },
+      { day: "2026-06-30", seconds: 3600 },
+      { day: "2026-07-01", seconds: 1800 },
+    ],
+    asked: [
+      { from: "2026-05-04", to: "2026-05-31" },
+      { from: "2026-06-01", to: "2026-06-30" },
+      { from: "2026-07-01", to: "2026-07-02" },
+    ],
+    // The entry crossing a month's end is the same one in both months.
+    timeOff: ["everhour:summer 2026-06-29 full"],
+  });
+});
+
+test("a history read that fails writes nothing of that month, and one without a connection asks for none", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      const sync = yield* EverhourSync;
+      const unconnected = yield* Effect.flip(sync.readHistory("2026-05-01", "2026-05-31"));
+      yield* sync.connect(KEY);
+      addInEverhour(ev, "ev:241", "2026-05-04", 3600, ms("2026-05-04T18:00"));
+      ev.timeOffFails = "unauthorized";
+      const failed = yield* Effect.flip(sync.readHistory("2026-05-01", "2026-05-31"));
+      const totals = yield* dayTotals;
+      return {
+        unconnected: unconnected.message,
+        failed: failed._tag,
+        may: totals.filter((row) => row.day.startsWith("2026-05")),
+      };
+    }),
+  );
+  expect(result).toEqual({ unconnected: "Everhour is not connected.", failed: "EverhourError", may: [] });
+});
+
+test("a range is cut at the end of each month", () => {
+  expect([monthsOf("2026-01-30", "2026-03-01"), monthsOf("2026-05-04", "2026-05-04"), monthsOf("2026-05-05", "2026-05-04")]).toEqual([
+    [
+      { from: "2026-01-30", to: "2026-01-31" },
+      { from: "2026-02-01", to: "2026-02-28" },
+      { from: "2026-03-01", to: "2026-03-01" },
+    ],
+    [{ from: "2026-05-04", to: "2026-05-04" }],
+    [],
+  ]);
 });

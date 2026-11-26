@@ -1,3 +1,4 @@
+export * from "./balance";
 export * from "./calendar";
 export * from "./changes";
 export * from "./commands";

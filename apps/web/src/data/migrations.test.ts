@@ -10,6 +10,7 @@ import m0003 from "./migrations/0003_everhour";
 import m0004 from "./migrations/0004_work_schedule";
 import m0005 from "./migrations/0005_schedule_times";
 import m0006 from "./migrations/0006_schedule_full_time";
+import m0007 from "./migrations/0007_time_off";
 import { runUnmigrated } from "./testing";
 
 const MS = 1_793_000_000_000; // November 2026
@@ -59,7 +60,7 @@ test("the schedule table is added to data written before it, and that data is le
       };
     }),
   );
-  expect(result.applied).toEqual([4, 5, 6, 7]);
+  expect(result.applied).toEqual([4, 5, 6, 7, 8]);
   expect(result.unchanged[1]).toEqual(result.unchanged[0]!);
   expect(result.unchanged[1]!.entries).toHaveLength(1);
   expect(result.schedules).toEqual([]);
@@ -98,7 +99,7 @@ test("0005 gives a schedule saved before it no start and break time, and keeps i
     }),
   );
   expect(result).toEqual({
-    applied: [5, 6, 7],
+    applied: [5, 6, 7, 8],
     rows: [
       { ...saved, startMinutes: null, breakStartMinutes: null, fullTimeMinutes: null },
       { ...saved, effectiveFrom: "2027-01-04", startMinutes: 480, breakStartMinutes: 720, fullTimeMinutes: null },
@@ -142,7 +143,7 @@ test("0006 gives a schedule saved before it no full-time week, and keeps its hou
     }),
   );
   expect(result).toEqual({
-    applied: [6, 7],
+    applied: [6, 7, 8],
     rows: [
       { ...saved, fullTimeMinutes: null },
       { ...saved, effectiveFrom: "2027-01-04", fullTimeMinutes: 2520 },
@@ -215,10 +216,78 @@ test("0007 adds time off to data written before it, keeps the schedule, and refu
     }),
   );
   expect(result).toEqual({
-    applied: [7],
+    applied: [7, 8],
     schedules: [schedule],
     empty: [],
     refused: ["refused", "refused", "refused", "refused", "accepted"],
     rows: [{ ...halfDay, source: "calendar" }, halfDay],
   });
+});
+
+test("0008 fills Everhour's day totals from the records pulled before it, 0 on a pulled day without any, and starts no balance", async () => {
+  const record = (everhourTaskId: string, day: string, seconds: number) => ({
+    everhourTaskId,
+    everhourTaskName: `Task ${everhourTaskId}`,
+    day,
+    seconds,
+  });
+  const result = await runUnmigrated(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* SqliteMigrator.run({
+        loader: Migrator.fromRecord({
+          "0001_schema": m0001,
+          "0002_integrations": m0002,
+          "0003_everhour": m0003,
+          "0004_work_schedule": m0004,
+          "0005_schedule_times": m0005,
+          "0006_schedule_full_time": m0006,
+          "0007_time_off": m0007,
+        }),
+      });
+      // Two tasks on the 2nd, nothing on the 3rd (it was pulled, with no time), one on the 4th.
+      yield* sql`INSERT INTO everhour_records ${sql.insert([
+        record("t1", "2026-11-02", 3600),
+        record("t2", "2026-11-02", 1800),
+        record("t1", "2026-11-04", 600),
+      ])}`;
+      const applied = yield* SqliteMigrator.run({ loader: migrations });
+      const refuse = (statement: Effect.Effect<unknown, unknown>) =>
+        statement.pipe(
+          Effect.as("accepted"),
+          Effect.catch(() => Effect.succeed("refused")),
+        );
+      return {
+        applied: applied.map(([id]) => id),
+        days: yield* sql`SELECT * FROM everhour_days ORDER BY day`,
+        start: yield* sql`SELECT * FROM balance_start`,
+        refused: [
+          yield* refuse(sql`INSERT INTO balance_start (id, first_day, opening_minutes) VALUES (2, '2026-11-01', 0)`),
+          yield* refuse(sql`INSERT INTO balance_corrections (id, day, minutes, note) VALUES ('c', '2026-11-01', 0, 'None')`),
+          yield* refuse(sql`INSERT INTO balance_start (id, first_day, opening_minutes) VALUES (1, '2026-11-01', 0)`),
+        ],
+      };
+    }),
+  );
+  expect(result).toEqual({
+    applied: [8],
+    days: [
+      { day: "2026-11-02", seconds: 5400 },
+      { day: "2026-11-03", seconds: 0 },
+      { day: "2026-11-04", seconds: 600 },
+    ],
+    start: [],
+    refused: ["refused", "refused", "accepted"],
+  });
+});
+
+test("0008 on data never connected to Everhour fills no day totals", async () => {
+  const result = await runUnmigrated(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* SqliteMigrator.run({ loader: migrations });
+      return yield* sql`SELECT * FROM everhour_days`;
+    }),
+  );
+  expect(result).toEqual([]);
 });

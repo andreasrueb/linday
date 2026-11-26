@@ -109,6 +109,20 @@ export const workSchedulesAtom = runtime
 export const timeOffAtom = runtime.atom(Reads.use((reads) => reads.timeOff)).pipe(live("timeOff", ["time_off"]));
 
 /** The task worked on last, to continue after a pause; `null` when it is done. */
+/** What the balance is computed from, besides the schedule and time off. */
+export const balanceAtom = runtime
+  .atom(Reads.use((reads) => reads.balance))
+  .pipe(
+    live("balance", [
+      "balance_start",
+      "balance_corrections",
+      "balance_checked_days",
+      "time_entries",
+      "everhour_days",
+      "integration_connections",
+    ]),
+  );
+
 export const lastWorkedAtom = runtime
   .atom(Reads.use((reads) => reads.lastWorked))
   .pipe(live("lastWorked", ["time_entries", "tasks"]));
@@ -157,6 +171,22 @@ export const commandsFn = runtime
 const newId = Effect.gen(function* () {
   return yield* (yield* SecureRandom.SecureRandom).uuidV4();
 });
+
+/** Saves a balance correction; a new one (without `id`) gets its id here. */
+export const saveCorrectionFn = runtime
+  .fn(
+    (input: { readonly id?: string | undefined; readonly day: string; readonly minutes: number; readonly note: string }) =>
+      Effect.gen(function* () {
+        const commands = yield* Commands;
+        const id = input.id ?? (yield* newId);
+        yield* commands.execute({
+          _tag: "SaveBalanceCorrection",
+          correction: { id, day: input.day, minutes: input.minutes, note: input.note },
+        });
+      }),
+    concurrent,
+  )
+  .pipe(Atom.withLabel("saveCorrection"));
 
 /** Creates a task at the end of the backlog, optionally labelled, planned and started; succeeds with its id. */
 export const createTaskFn = runtime

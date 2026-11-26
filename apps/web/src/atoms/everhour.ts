@@ -45,6 +45,15 @@ export const disconnectEverhourFn = runtime
   .fn(() => EverhourSync.use((everhour) => everhour.disconnect), concurrent)
   .pipe(Atom.withLabel("disconnectEverhour"));
 
+/** Reads Everhour's day totals and time off of older days, for the balance. */
+export const readEverhourHistoryFn = runtime
+  .fn(
+    (range: { readonly from: string; readonly to: string }) =>
+      EverhourSync.use((everhour) => everhour.readHistory(range.from, range.to)),
+    concurrent,
+  )
+  .pipe(Atom.withLabel("readEverhourHistory"));
+
 /** The user's "Sync now": everything, time off included. */
 export const syncEverhourFn = runtime
   .fn(() => EverhourSync.use((everhour) => everhour.syncAll), concurrent)

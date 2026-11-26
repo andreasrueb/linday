@@ -1,4 +1,4 @@
-import { type Command, type DomainEvent, dayOf, type Origin, TaskStatus } from "@linday/shared";
+import { type Command, type DomainEvent, dayOf, nextDay, type Origin, TaskStatus } from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -252,7 +252,8 @@ const CONNECTIONS: ReadonlyArray<TableName> = ["integration_connections"];
 const BOOKINGS: ReadonlyArray<TableName> = ["everhour_bookings"];
 const RUNS: ReadonlyArray<TableName> = ["everhour_timer_runs"];
 const LINKS: ReadonlyArray<TableName> = ["everhour_task_links"];
-const RECORDS: ReadonlyArray<TableName> = ["everhour_records"];
+const RECORDS: ReadonlyArray<TableName> = ["everhour_records", "everhour_days"];
+const DAYS: ReadonlyArray<TableName> = ["everhour_days"];
 
 /** The ids of the entries a pull writes: `everhour:<task>:<day>`. */
 const PULLED_PREFIX = `${EVERHOUR}:`;
@@ -303,6 +304,19 @@ const runShares = (runs: ReadonlyArray<RunRow>) => {
   return { busy, early };
 };
 
+/** The days `from` to `to` cut at the end of each calendar month, earliest first. */
+export const monthsOf = (from: string, to: string): Array<{ readonly from: string; readonly to: string }> => {
+  const months: Array<{ from: string; to: string }> = [];
+  let start = from;
+  while (start <= to) {
+    let end = start;
+    while (end < to && nextDay(end).slice(0, 7) === start.slice(0, 7)) end = nextDay(end);
+    months.push({ from: start, to: end });
+    start = nextDay(end);
+  }
+  return months;
+};
+
 export class EverhourSync extends Context.Service<
   EverhourSync,
   {
@@ -330,6 +344,12 @@ export class EverhourSync extends Context.Service<
     readonly status: Effect.Effect<EverhourStatus>;
     /** For a refused day. `accept`: leave Everhour as it is. `retry`: send the change again. */
     resolve(taskId: string, day: string, how: "accept" | "retry"): Effect.Effect<void>;
+    /**
+     * Reads Everhour's day totals and time off of the days `from` to `to`, a
+     * month at a time, for a balance that starts before the regular reads go
+     * back. Months already read stay when a later one fails.
+     */
+    readHistory(from: string, to: string): Effect.Effect<{ readonly days: number }, EverhourError | SecretUnavailable>;
   }
 >()("linday/integrations/EverhourSync") {
   static readonly layer = Layer.effect(
@@ -1012,6 +1032,47 @@ export class EverhourSync extends Context.Service<
         return problem;
       });
 
+      /** Everhour's total of every day in `range`, 0 for a day without records: the day was read. */
+      const putDayTotals = Effect.fnUntraced(function* (
+        range: { readonly from: string; readonly to: string },
+        records: ReadonlyArray<{ readonly day: string; readonly seconds: number }>,
+      ) {
+        const totals = new Map<string, number>();
+        for (const record of records) totals.set(record.day, (totals.get(record.day) ?? 0) + record.seconds);
+        for (let day = range.from; day <= range.to; day = nextDay(day)) {
+          const seconds = totals.get(day) ?? 0;
+          yield* run(sql`
+            INSERT INTO everhour_days (day, seconds) VALUES (${day}, ${seconds})
+            ON CONFLICT (day) DO UPDATE SET seconds = excluded.seconds`);
+        }
+      });
+
+      const readHistory = Effect.fn("EverhourSync.readHistory")(function* (from: string, to: string) {
+        const creds = yield* credentials;
+        if (Option.isNone(creds)) {
+          return yield* new EverhourError({ reason: "rejected", message: "Everhour is not connected." });
+        }
+        const { key, userId } = creds.value;
+        let days = 0;
+        for (const month of monthsOf(from, to)) {
+          const records = yield* api.records(key, userId, month.from, month.to);
+          const timeOff = yield* api.timeOff(key, userId, month.from, month.to);
+          yield* Effect.gen(function* () {
+            yield* putDayTotals(month, records);
+            yield* invalidate(DAYS);
+          }).pipe(transactional);
+          yield* commands.execute({ _tag: "ReplaceTimeOff", source: EVERHOUR, ...month, entries: timeOff }, origin).pipe(
+            Effect.catchTag("CommandRejected", (error) =>
+              Effect.fail(
+                new EverhourError({ reason: "invalidResponse", message: `Everhour's time off could not be saved (${error.reason._tag}).` }),
+              ),
+            ),
+          );
+          for (let day = month.from; day <= month.to; day = nextDay(day)) days++;
+        }
+        return { days };
+      }, (effect) => oneAtATime.withPermits(1)(effect));
+
       /**
        * Reads Everhour's totals of recent days and shows what a record holds
        * beyond linday's share as an entry of Everhour's. Runs after the timers
@@ -1032,6 +1093,7 @@ export class EverhourSync extends Context.Service<
               VALUES (${record.taskId}, ${record.taskName ?? record.taskId}, ${record.day}, ${record.seconds})
               ON CONFLICT (everhour_task_id, day) DO UPDATE SET seconds = excluded.seconds`);
           }
+          yield* putDayTotals(range, records);
           yield* invalidate(RECORDS);
         }).pipe(transactional);
 
@@ -1314,6 +1376,7 @@ export class EverhourSync extends Context.Service<
         attention,
         status,
         resolve,
+        readHistory,
       });
     }),
   );

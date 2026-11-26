@@ -16,3 +16,6 @@ export const backlogViewAtom = Atom.make<BacklogView>(DEFAULT_VIEW).pipe(Atom.ke
 
 /** The text the backlog is searched for; cleared when the list or drawer showing it closes. */
 export const backlogSearchAtom = Atom.make("").pipe(Atom.keepAlive, Atom.withLabel("backlogSearch"));
+
+/** What Review shows: the balance, or the timeline of days; kept while the app runs. */
+export const reviewModeAtom = Atom.make<"balance" | "days">("balance").pipe(Atom.keepAlive, Atom.withLabel("reviewMode"));
