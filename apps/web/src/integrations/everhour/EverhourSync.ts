@@ -62,6 +62,10 @@ import { TIME_OFF_DAYS_AHEAD, TIME_OFF_DAYS_BACK } from "./timeOff";
 
 const origin: Origin = { _tag: "Integration", integrationId: EVERHOUR };
 
+/** Everhour refused the request itself; sending it again as it is changes nothing for now. */
+const isRefusal = (error: EverhourError) =>
+  error.reason === "dateLocked" || error.reason === "locked" || error.reason === "rejected";
+
 const isEverhourOrigin = (o: Origin) => o._tag === "Integration" && o.integrationId === EVERHOUR;
 
 /**
@@ -190,6 +194,7 @@ const BookingRow = Schema.Struct({
   version: Schema.Int,
   pendingDeltaS: Schema.NullOr(Schema.Int),
   pendingSince: Schema.NullOr(Schema.String),
+  refusals: Schema.Int,
 });
 type BookingRow = typeof BookingRow.Type;
 
@@ -201,6 +206,8 @@ const AttentionRow = Schema.Struct({
   state: Schema.Literal("refused"),
   note: Schema.NullOr(Schema.String),
   localMs: Schema.Int,
+  /** When linday sends it again by itself; `null`: Everhour closed the day for good, only the user retries. */
+  retryAtMs: Schema.NullOr(Schema.Int),
 });
 
 /** A day whose change Everhour refused (a locked day, a completed task). */
@@ -284,6 +291,13 @@ const ELSEWHERE_DAYS = 7;
 
 /** How long time off read from Everhour is good for; it rarely changes. */
 const TIME_OFF_EVERY_MS = 60 * 60_000;
+/**
+ * How long a day Everhour refused waits before it is sent again: a completed
+ * task may be reopened or a lock lifted, which Everhour does not tell linday.
+ * The wait doubles with each refusal in a row, up to the longest.
+ */
+const RETRY_FIRST_MS = 60 * 60_000;
+const RETRY_LONGEST_MS = 24 * 60 * 60_000;
 /** Every day, for removing all of Everhour's time off. */
 const ALL_DAYS = { from: "1970-01-01", to: "9999-12-31" };
 
@@ -335,9 +349,9 @@ export class EverhourSync extends Context.Service<
     connect(apiKey: string): Effect.Effect<void, EverhourError | SecretUnavailable | EverhourDesktopOnly>;
     /** Stops Everhour's timer when linday runs it, then forgets the key and Everhour's time off; bookings and task choices stay, so a reconnect sends nothing twice. */
     readonly disconnect: Effect.Effect<void>;
-    /** Mirrors timers, sends corrections and reads totals and time off. Never fails: problems are stored as the last error. */
+    /** Mirrors timers, sends corrections (refused days again once an hour) and reads totals and time off. Never fails: problems are stored as the last error. */
     readonly sync: Effect.Effect<void>;
-    /** As `sync`, for when the user asks: also reads time off again, however lately it was read. */
+    /** As `sync`, for when the user asks: also reads time off and sends refused days again, however lately that was done. */
     readonly syncAll: Effect.Effect<void>;
     /** Starts the background sync (once): on every `requestSync`, and every minute. */
     readonly start: Effect.Effect<void>;
@@ -388,6 +402,8 @@ export class EverhourSync extends Context.Service<
       // When time off was last asked for in this session, and what went wrong
       // then: a problem stays among the notices until a later read works.
       const timeOffAsked = yield* Ref.make<{ readonly atMs: number; readonly problem: string | null } | null>(null);
+      // Whether the next sync sends every refused day again that may lift, however recently it was tried.
+      const retryAllRefused = yield* Ref.make(false);
 
       const write = writeTransaction(sql, reactivity);
       /** One transaction, refused after an import or reset; inside it, invalidations wait for the commit. */
@@ -439,8 +455,18 @@ export class EverhourSync extends Context.Service<
         Request: Schema.Void,
         Result: BookingRow,
         execute: () => sql`
-          SELECT task_id, day, booked_s, version, pending_delta_s, pending_since
+          SELECT task_id, day, booked_s, version, pending_delta_s, pending_since, refusals
           FROM everhour_bookings WHERE state = 'dirty' ORDER BY day, task_id`,
+      });
+      const loadRetries = findAll({
+        // `dueBy` null: every refused day that may lift, however recently it was tried.
+        Request: Schema.Struct({ dueBy: Schema.NullOr(Schema.Number) }),
+        Result: BookingRow,
+        execute: ({ dueBy }) => sql`
+          SELECT task_id, day, booked_s, version, pending_delta_s, pending_since, refusals
+          FROM everhour_bookings
+          WHERE state = 'refused' AND retry_at_ms IS NOT NULL AND (${dueBy} IS NULL OR retry_at_ms <= ${dueBy})
+          ORDER BY day, task_id`,
       });
       const loadRunning = findOne({
         Request: Schema.Void,
@@ -504,7 +530,7 @@ export class EverhourSync extends Context.Service<
         Request: Schema.Void,
         Result: AttentionRow,
         execute: () => sql`
-          SELECT b.task_id, t.title, b.day, b.booked_s, b.state, b.note,
+          SELECT b.task_id, t.title, b.day, b.booked_s, b.state, b.note, b.retry_at_ms,
                  (SELECT COALESCE(SUM(e.duration_ms), 0) FROM time_entries e
                   WHERE e.task_id = b.task_id AND e.day = b.day AND e.source != 'integration') AS local_ms
           FROM everhour_bookings b LEFT JOIN tasks t ON t.id = b.task_id
@@ -801,7 +827,8 @@ export class EverhourSync extends Context.Service<
             const localS = Option.match(yield* loadLocalS({ taskId, day }), { onNone: () => 0, onSome: (row) => row.total });
             yield* run(sql`
               UPDATE everhour_bookings
-              SET booked_s = ${localS}, state = 'synced', note = NULL, pending_delta_s = NULL, pending_since = NULL
+              SET booked_s = ${localS}, state = 'synced', note = NULL, pending_delta_s = NULL, pending_since = NULL,
+                  refusals = 0, retry_at_ms = NULL
               WHERE task_id = ${taskId} AND day = ${day}`);
           } else {
             yield* run(sql`
@@ -993,7 +1020,7 @@ export class EverhourSync extends Context.Service<
                   ),
               ),
               Effect.catchIf(
-                (error) => error.reason === "locked" || error.reason === "rejected",
+                isRefusal,
                 (error) =>
                   Effect.gen(function* () {
                     notices.push(`Everhour did not start the timer: ${error.message}`);
@@ -1249,29 +1276,47 @@ export class EverhourSync extends Context.Service<
         }
       });
 
-      /** Ends a correction: the booked amount moves, and the day is settled unless it changed meanwhile. */
-      const settle = Effect.fnUntraced(function* (
-        row: BookingRow,
-        outcome: { readonly bookedDelta: number; readonly state: "synced" | "refused"; readonly note: string | null },
-      ) {
+      type Outcome =
+        | { readonly bookedDelta: number; readonly state: "synced" }
+        | { readonly state: "refused"; readonly error: EverhourError };
+
+      const SYNCED = { bookedDelta: 0, state: "synced" } as const;
+
+      /**
+       * Ends a correction: the booked amount moves, and the day is settled
+       * unless it changed meanwhile. A refused day waits longer with each
+       * refusal in a row before it is sent again; one Everhour closed for good
+       * is not sent again by itself.
+       */
+      const settle = Effect.fnUntraced(function* (row: BookingRow, outcome: Outcome) {
+        const now = yield* Clock.currentTimeMillis;
+        const refused = outcome.state === "refused";
+        const refusals = refused ? row.refusals + 1 : 0;
+        const retryAtMs =
+          !refused || outcome.error.reason === "dateLocked"
+            ? null
+            : now + Math.min(RETRY_LONGEST_MS, RETRY_FIRST_MS * 2 ** Math.min(refusals - 1, 16));
+        const note = refused ? noteOf(outcome.error) : null;
+        const bookedDelta = refused ? 0 : outcome.bookedDelta;
         yield* Effect.gen(function* () {
           yield* run(sql`
             UPDATE everhour_bookings
-            SET booked_s = booked_s + ${outcome.bookedDelta},
+            SET booked_s = booked_s + ${bookedDelta},
                 pending_delta_s = NULL, pending_since = NULL,
                 state = CASE WHEN version = ${row.version} THEN ${outcome.state} ELSE 'dirty' END,
-                note = CASE WHEN version = ${row.version} THEN ${outcome.note} ELSE NULL END
+                note = CASE WHEN version = ${row.version} THEN ${note} ELSE NULL END,
+                refusals = ${refusals}, retry_at_ms = ${retryAtMs}
             WHERE task_id = ${row.taskId} AND day = ${row.day}`);
           yield* invalidate(BOOKINGS);
         }).pipe(transactional);
       });
 
-      const failedOutcome = (error: EverhourError) =>
-        ({
-          bookedDelta: 0,
-          state: "refused",
-          note: error.reason === "locked" ? "Everhour has locked this day." : `Everhour refused the change: ${error.message}`,
-        }) as const;
+      const noteOf = (error: EverhourError) =>
+        error.reason === "dateLocked"
+          ? `Everhour no longer takes changes on this day: ${error.message}`
+          : error.reason === "locked"
+            ? `Everhour has locked this day: ${error.message}`
+            : `Everhour refused the change: ${error.message}`;
 
       /** linday's share of a day: its closed entries, and `earlyS` of a timer still running. */
       const localOf = Effect.fnUntraced(function* (row: BookingRow, earlyS: number) {
@@ -1301,7 +1346,7 @@ export class EverhourSync extends Context.Service<
         }
         const delta = correctionFor(yield* localOf(row, earlyS), booked);
         const settled = { ...row, bookedS: booked };
-        if (delta === 0) return yield* settle(settled, { bookedDelta: 0, state: "synced", note: null });
+        if (delta === 0) return yield* settle(settled, SYNCED);
 
         const markPending = Effect.flatMap(Clock.currentTimeMillis, (now) =>
           run(sql`
@@ -1315,16 +1360,13 @@ export class EverhourSync extends Context.Service<
             .addTime(session.key, { userId: session.userId, taskId: everhourTaskId, day: row.day, seconds: delta })
             .pipe(
               Effect.as(Option.none<EverhourError>()),
-              Effect.catchIf(
-                (error) => error.reason === "locked" || error.reason === "rejected",
-                (error) => Effect.succeed(Option.some(error)),
-              ),
+              Effect.catchIf(isRefusal, (error) => Effect.succeed(Option.some(error))),
             );
           return yield* settle(
             settled,
             Option.match(sent, {
-              onNone: () => ({ bookedDelta: delta, state: "synced", note: null }) as const,
-              onSome: failedOutcome,
+              onNone: (): Outcome => ({ bookedDelta: delta, state: "synced" }),
+              onSome: (error): Outcome => ({ state: "refused", error }),
             }),
           );
         }
@@ -1334,41 +1376,54 @@ export class EverhourSync extends Context.Service<
         // added there meanwhile (seen in the history) is put back on top.
         const record = yield* recordFor(session, everhourTaskId, row.day);
         if (Option.isNone(record) || record.value.seconds === 0) {
-          return yield* settle(settled, { bookedDelta: delta, state: "synced", note: null });
+          return yield* settle(settled, { bookedDelta: delta, state: "synced" });
         }
         if (record.value.locked) {
-          return yield* settle(settled, failedOutcome(new EverhourError({ reason: "locked", message: "locked" })));
+          const reasons = record.value.lockReasons;
+          const error = new EverhourError({
+            reason: reasons.includes("date") ? "dateLocked" : "locked",
+            message: reasons.length > 0 ? `locked (${reasons.join(", ")})` : "locked",
+          });
+          return yield* settle(settled, { state: "refused", error });
         }
         const target = Math.max(0, record.value.seconds + delta);
         yield* markPending;
         const updated = yield* api.setTime(session.key, record.value.id, target).pipe(
           Effect.map((result): TimeRecord | EverhourError => result),
-          Effect.catchIf(
-            (error) => error.reason === "locked" || error.reason === "rejected",
-            (error) => Effect.succeed(error),
-          ),
+          Effect.catchIf(isRefusal, (error) => Effect.succeed(error)),
         );
-        if (updated instanceof EverhourError) return yield* settle(settled, failedOutcome(updated));
+        if (updated instanceof EverhourError) return yield* settle(settled, { state: "refused", error: updated });
         const last = updated.history[updated.history.length - 1];
         const addedMeanwhile = last?.previousTime == null ? 0 : last.previousTime - record.value.seconds;
         if (addedMeanwhile > 0) yield* api.setTime(session.key, record.value.id, target + addedMeanwhile);
-        return yield* settle(settled, { bookedDelta: delta, state: "synced", note: null });
+        return yield* settle(settled, { bookedDelta: delta, state: "synced" });
       });
 
       /**
-       * Sends the corrections of every changed day. A task whose Everhour timer
-       * runs is compared with the part of linday's timer before it (Everhour's
-       * timer books the rest when it stops); one whose run is being started or
-       * stopped waits until it is settled.
+       * The refused days due to be sent again, or after "Sync now" all that may
+       * lift: they stay refused, and so in front of the user, until Everhour
+       * takes the change.
+       */
+      const refusedToTry = Effect.gen(function* () {
+        const all = yield* Ref.getAndSet(retryAllRefused, false);
+        return yield* loadRetries({ dueBy: all ? null : yield* Clock.currentTimeMillis });
+      });
+
+      /**
+       * Sends the corrections of every changed day, and of the refused days
+       * when they are due again. A task whose Everhour timer runs is compared
+       * with the part of linday's timer before it (Everhour's timer books the
+       * rest when it stops); one whose run is being started or stopped waits
+       * until it is settled.
        */
       const sendCorrections = Effect.fnUntraced(function* (session: Session) {
         const { busy, early } = runShares(yield* loadRuns());
-        for (const row of yield* loadDirty()) {
+        for (const row of [...(yield* loadDirty()), ...(yield* refusedToTry)]) {
           if (busy.has(row.taskId)) continue;
           const earlyS = early.get(`${row.taskId}|${row.day}`) ?? 0;
           // A day that matches needs no Everhour task, and no request.
           if (row.pendingDeltaS === null && correctionFor(yield* localOf(row, earlyS), row.bookedS) === 0) {
-            yield* settle(row, { bookedDelta: 0, state: "synced", note: null });
+            yield* settle(row, SYNCED);
             continue;
           }
           const link = yield* linkFor(session, row.taskId);
@@ -1428,7 +1483,7 @@ export class EverhourSync extends Context.Service<
       const sync = oneAtATime.withPermits(1)(syncOnce).pipe(Effect.withSpan("EverhourSync.sync"));
 
       const syncAll = oneAtATime
-        .withPermits(1)(Effect.andThen(Ref.set(timeOffAsked, null), syncOnce))
+        .withPermits(1)(Effect.andThen(Effect.andThen(Ref.set(timeOffAsked, null), Ref.set(retryAllRefused, true)), syncOnce))
         .pipe(Effect.withSpan("EverhourSync.syncAll"));
 
       /** Stops Everhour's timer when linday runs it (best effort), then forgets the key. */

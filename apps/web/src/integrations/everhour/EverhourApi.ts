@@ -16,7 +16,10 @@ import { ownTimeOff } from "./timeOff";
  * api.everhour.com on 2026-11-12: `POST /time` adds to the record of that
  * task and day (it does not replace it, whatever the docs say), `PUT
  * /time/{id}` sets it, a locked record answers 400 "This time is locked", and
- * a wrong key answers 403. Results come back normalized.
+ * a wrong key answers 403. Results come back normalized. Checked on
+ * 2026-11-29: adding to a day the team's policy has closed answers 400
+ * "Bad Request" with the reason in `errors.date` ("too old for editing"), and
+ * a record says why it is locked in `lockReasons` (`date`, `completed_task`).
  */
 
 const EVERHOUR_API_URL = "https://api.everhour.com";
@@ -35,6 +38,8 @@ export interface TimeRecord {
   readonly day: string;
   readonly seconds: number;
   readonly locked: boolean;
+  /** Why it is locked, as Everhour names it: `date` (the team's policy closed the day), `completed_task`, ... */
+  readonly lockReasons: ReadonlyArray<string>;
   readonly history: ReadonlyArray<HistoryEntry & { readonly previousTime: number | null }>;
 }
 
@@ -47,14 +52,16 @@ export interface RunningTimer {
 }
 
 /**
- * `unauthorized`: the key is wrong or revoked. `locked`: the time is locked
- * (a closed month, an approved timesheet or a completed task). `rejected`:
+ * `unauthorized`: the key is wrong or revoked. `dateLocked`: the team's
+ * policy closed the day for changes; days only get older, so it stays so.
+ * `locked`: the time is locked for another reason (a completed task, an
+ * approved timesheet), or one not told. `rejected`:
  * Everhour refused the request for another reason. `unavailable`: network,
  * rate limit or server trouble, worth retrying later; a write may or may not
  * have happened. `invalidResponse`: an answer this client does not understand.
  */
 export class EverhourError extends Schema.TaggedError<EverhourError>()("EverhourError", {
-  reason: Schema.Literals(["unauthorized", "locked", "rejected", "unavailable", "invalidResponse"]),
+  reason: Schema.Literals(["unauthorized", "dateLocked", "locked", "rejected", "unavailable", "invalidResponse"]),
   message: Schema.String,
 }) {}
 
@@ -130,11 +137,7 @@ export class EverhourApi extends Context.Service<
           return yield* new EverhourError({ reason: "unavailable", message: `Everhour is not available (${response.status}).` });
         }
         if (response.status >= 400) {
-          const message = Option.getOrElse(
-            Option.map(Schema.decodeUnknownOption(ErrorBody)(json), (body) => body.message),
-            () => `HTTP ${response.status}`,
-          );
-          return yield* new EverhourError({ reason: /locked/i.test(message) ? "locked" : "rejected", message });
+          return yield* errorOf(response.status, json);
         }
         return yield* Schema.decodeUnknownEffect(result)(json).pipe(
           Effect.mapError((error) => new EverhourError({ reason: "invalidResponse", message: error.message })),
@@ -226,7 +229,24 @@ export class EverhourApi extends Context.Service<
   static readonly live = EverhourApi.layer.pipe(Layer.provide(FetchHttpClient.layer));
 }
 
-const ErrorBody = Schema.Struct({ message: Schema.String });
+const ErrorBody = Schema.Struct({
+  message: Schema.String,
+  /** Per field, for a request Everhour finds invalid; its `message` is then only "Bad Request". */
+  errors: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+});
+
+/** The error of a refused request (4xx other than 401 and 403), with Everhour's own words. */
+export const errorOf = (status: number, json: unknown): EverhourError => {
+  const body = Schema.decodeUnknownOption(ErrorBody)(json);
+  if (Option.isNone(body)) return new EverhourError({ reason: "rejected", message: `HTTP ${status}` });
+  const fields = Object.entries(body.value.errors ?? {}).flatMap(([field, text]) =>
+    typeof text === "string" ? [{ field, text }] : [],
+  );
+  const onDate = fields.find((entry) => entry.field === "date");
+  if (onDate !== undefined) return new EverhourError({ reason: "dateLocked", message: onDate.text });
+  const message = fields.length > 0 ? fields.map((entry) => entry.text).join(" ") : body.value.message;
+  return new EverhourError({ reason: /locked/i.test(message) ? "locked" : "rejected", message });
+};
 
 const UserNode = Schema.Struct({
   id: Schema.Number,
@@ -256,6 +276,7 @@ const RecordNode = Schema.Struct({
   time: Schema.Number,
   date: Schema.String,
   isLocked: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  lockReasons: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   task: Schema.optional(Schema.NullOr(TaskRefNode)),
   history: Schema.optional(Schema.NullOr(Schema.Array(HistoryNode))),
 });
@@ -267,6 +288,7 @@ const normalizeRecord = (record: typeof RecordNode.Type): TimeRecord => ({
   day: record.date,
   seconds: record.time,
   locked: record.isLocked === true,
+  lockReasons: record.lockReasons ?? [],
   history: (record.history ?? []).map((entry) => ({
     id: entry.id,
     action: entry.action,

@@ -41,7 +41,10 @@ type Call =
 interface Everhour {
   records: Array<TimeRecord & { taskId: string }>;
   timer: { taskId: string; day: string; startedMs: number } | null;
+  /** Days locked for a reason that can lift (a completed task, an approved timesheet). */
   lockedDays: string[];
+  /** Days before this one the team's policy has closed for changes; `null`: none. */
+  closedBefore: string | null;
   /** Every call fails as if Everhour were down. */
   down: boolean;
   /** Every call is refused as if the key were revoked. */
@@ -62,12 +65,15 @@ interface Everhour {
   timeOffAsked: Array<{ from: string; to: string }>;
   /** The writes Everhour accepted, in order. */
   calls: Call[];
+  /** The writes Everhour refused (a locked day), in order. */
+  refused: Call[];
 }
 
 const everhour = (): Everhour => ({
   records: [],
   timer: null,
   lockedDays: [],
+  closedBefore: null,
   down: false,
   revoked: false,
   loseAnswer: [],
@@ -78,6 +84,7 @@ const everhour = (): Everhour => ({
   timeOffFails: null,
   timeOffAsked: [],
   calls: [],
+  refused: [],
 });
 
 let nextId = 1;
@@ -94,7 +101,8 @@ const book = (ev: Everhour, taskId: string, day: string, seconds: number, action
       taskName: nameOf(taskId),
       day,
       seconds: 0,
-      locked: ev.lockedDays.includes(day),
+      locked: false,
+      lockReasons: [],
       history: [],
     };
     ev.records.push(record);
@@ -109,6 +117,18 @@ const book = (ev: Everhour, taskId: string, day: string, seconds: number, action
   };
   ev.records = ev.records.map((r) => (r.id === record.id ? updated : r));
   return updated;
+};
+
+/** Why Everhour locks a day now, as a record's `lockReasons` says. */
+const lockReasonsOf = (ev: Everhour, day: string): string[] => [
+  ...(ev.closedBefore !== null && day < ev.closedBefore ? ["date"] : []),
+  ...(ev.lockedDays.includes(day) ? ["completed_task"] : []),
+];
+
+/** A record as Everhour answers it: locked or not as of now. */
+const withLock = (ev: Everhour, record: TimeRecord & { taskId: string }) => {
+  const lockReasons = lockReasonsOf(ev, record.day);
+  return { ...record, locked: lockReasons.length > 0, lockReasons };
 };
 
 /** Time added in Everhour itself (the web, the phone): not a call linday made. */
@@ -143,6 +163,10 @@ const fakeEverhour = (ev: Everhour) => {
     return Effect.fail(new EverhourError({ reason: "unavailable", message: "The answer was lost." }));
   };
   const locked = new EverhourError({ reason: "locked", message: "This time is locked, check team permissions." });
+  const tooOld = new EverhourError({
+    reason: "dateLocked",
+    message: "This time entry is too old for editing according to your team policy",
+  });
   return Layer.succeed(
     EverhourApi,
     EverhourApi.of({
@@ -156,7 +180,7 @@ const fakeEverhour = (ev: Everhour) => {
       }),
       records: Effect.fn("fake.records")(function* (key: EverhourKey, _userId: number, from: string, to: string) {
         yield* reach(key);
-        return ev.records.filter((r) => r.day >= from && r.day <= to);
+        return ev.records.filter((r) => r.day >= from && r.day <= to).map((r) => withLock(ev, r));
       }),
       timeOff: Effect.fn("fake.timeOff")(function* (key: EverhourKey, _userId: number, from: string, to: string) {
         yield* reach(key);
@@ -168,7 +192,11 @@ const fakeEverhour = (ev: Everhour) => {
       }),
       addTime: Effect.fn("fake.addTime")(function* (key, entry) {
         yield* reach(key);
-        if (ev.lockedDays.includes(entry.day)) return yield* locked;
+        const reasons = lockReasonsOf(ev, entry.day);
+        if (reasons.length > 0) {
+          ev.refused.push({ call: "add", task: entry.taskId, day: entry.day, seconds: entry.seconds });
+          return yield* reasons.includes("date") ? tooOld : locked;
+        }
         const now = yield* Clock.currentTimeMillis;
         const record = book(ev, entry.taskId, entry.day, entry.seconds, "ADD", now);
         ev.calls.push({ call: "add", task: entry.taskId, day: entry.day, seconds: entry.seconds });
@@ -182,7 +210,10 @@ const fakeEverhour = (ev: Everhour) => {
         ev.beforeSet?.();
         ev.beforeSet = null;
         const record = ev.records.find((r) => r.id === recordId)!;
-        if (record.locked) return yield* locked;
+        if (withLock(ev, record).locked) {
+          ev.refused.push({ call: "set", task: record.taskId, day: record.day, seconds });
+          return yield* locked;
+        }
         const now = yield* Clock.currentTimeMillis;
         const updated = book(ev, record.taskId, record.day, seconds - record.seconds, "EDIT", now);
         ev.calls.push({ call: "set", task: record.taskId, day: record.day, seconds });
@@ -751,10 +782,65 @@ test("switching tasks in Everhour switches linday's timer at the same time", asy
   expect(ev.calls).toEqual([{ call: "start", task: "ev:241", day: DAY }]);
 });
 
-test("a locked day is marked once and not retried until it changes again", async () => {
+test("a day locked for a reason that can lift is sent again after 1, 2, 4 ... hours and at once on Sync now, until Everhour takes it", async () => {
   const ev = everhour();
-  ev.lockedDays = ["2026-10-30"];
-  const result = await run(
+  ev.lockedDays = ["2026-11-10"];
+  const add = { call: "add", task: "ev:241", day: "2026-11-10", seconds: 1800 } as const;
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", "2026-11-10T10:00", "2026-11-10T10:30");
+      const triesAt = Effect.fnUntraced(function* (local: string) {
+        yield* at(local);
+        yield* sync.sync;
+        return ev.refused.length;
+      });
+      expect(yield* triesAt(`${DAY}T09:00`)).toBe(1);
+      expect((yield* sync.attention).refused).toEqual([
+        {
+          taskId: "a",
+          title: "Issue WEB-241",
+          day: "2026-11-10",
+          bookedS: 0,
+          state: "refused",
+          note: "Everhour has locked this day: This time is locked, check team permissions.",
+          localMs: 1_800_000,
+          retryAtMs: ms(`${DAY}T10:00`),
+        },
+      ]);
+      expect([
+        yield* triesAt(`${DAY}T09:59`),
+        yield* triesAt(`${DAY}T10:00`),
+        yield* triesAt(`${DAY}T11:59`),
+        yield* triesAt(`${DAY}T12:00`),
+        yield* triesAt(`${DAY}T15:59`),
+        yield* triesAt(`${DAY}T16:00`),
+      ]).toEqual([1, 2, 2, 3, 3, 4]);
+      yield* at(`${DAY}T16:30`);
+      yield* sync.syncAll;
+      expect(ev.refused).toEqual([add, add, add, add, add]);
+
+      // Unlocked in Everhour: sent when its wait (16 hours after the fifth refusal) is over.
+      ev.lockedDays = [];
+      expect(yield* triesAt(`${DAY}T17:00`)).toBe(5);
+      expect(ev.calls).toEqual([]);
+      yield* triesAt("2026-11-13T08:30");
+      expect([ev.calls, yield* bookings, (yield* sync.attention).refused]).toEqual([
+        [add],
+        [{ taskId: "a", day: "2026-11-10", bookedS: 1800, state: "synced" }],
+        [],
+      ]);
+    }),
+  );
+});
+
+test("a day the team's policy has closed is refused once and not sent again by itself, also not on Sync now; Try again sends it", async () => {
+  const ev = everhour();
+  ev.closedBefore = "2026-11-01";
+  await run(
     ev,
     Effect.gen(function* () {
       yield* at(`${DAY}T09:00`);
@@ -762,14 +848,67 @@ test("a locked day is marked once and not retried until it changes again", async
       const sync = yield* connect;
       yield* entry("e1", "a", "2026-10-30T10:00", "2026-10-30T10:30");
       yield* sync.sync;
+      yield* at("2026-11-14T09:00");
       yield* sync.sync;
-      return yield* bookings;
+      yield* sync.syncAll;
+      expect([ev.refused.length, (yield* sync.attention).refused]).toEqual([
+        1,
+        [
+          {
+            taskId: "a",
+            title: "Issue WEB-241",
+            day: "2026-10-30",
+            bookedS: 0,
+            state: "refused",
+            note: "Everhour no longer takes changes on this day: This time entry is too old for editing according to your team policy",
+            localMs: 1_800_000,
+            retryAtMs: null,
+          },
+        ],
+      ]);
+      yield* sync.resolve("a", "2026-10-30", "retry");
+      yield* sync.sync;
+      expect([ev.refused.length, ev.calls, yield* bookings]).toEqual([
+        2,
+        [],
+        [{ taskId: "a", day: "2026-10-30", bookedS: 0, state: "refused" }],
+      ]);
     }),
   );
-  expect(ev.calls).toEqual([]);
-  expect(result).toEqual([{ taskId: "a", day: "2026-10-30", bookedS: 0, state: "refused" }]);
 });
 
+test("time taken back from a record the team's policy has closed is not asked for and not tried again", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at("2026-10-30T11:00");
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", "2026-10-30T10:00", "2026-10-30T10:30");
+      yield* sync.sync;
+      // November: October is closed now.
+      yield* at(`${DAY}T09:00`);
+      ev.closedBefore = "2026-11-01";
+      yield* exec({
+        _tag: "EditTimeEntry",
+        entryId: "e1",
+        time: { _tag: "Interval", startedAtMs: ms("2026-10-30T10:00"), endedAtMs: ms("2026-10-30T10:10") },
+      });
+      yield* sync.sync;
+      yield* at("2026-11-14T09:00");
+      yield* sync.sync;
+      expect([ev.calls, ev.refused, yield* bookings]).toEqual([
+        [{ call: "add", task: "ev:241", day: "2026-10-30", seconds: 1800 }],
+        [],
+        [{ taskId: "a", day: "2026-10-30", bookedS: 1800, state: "refused" }],
+      ]);
+      expect((yield* sync.attention).refused.map((day) => [day.note, day.retryAtMs])).toEqual([
+        ["Everhour no longer takes changes on this day: locked (date)", null],
+      ]);
+    }),
+  );
+});
 test("a timer stopped in Everhour stops linday's at the same time, and nothing more is sent", async () => {
   const ev = everhour();
   const result = await run(

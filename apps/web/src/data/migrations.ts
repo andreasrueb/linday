@@ -7,6 +7,7 @@ import m0005 from "./migrations/0005_schedule_times";
 import m0006 from "./migrations/0006_schedule_full_time";
 import m0007 from "./migrations/0007_time_off";
 import m0008 from "./migrations/0008_balance";
+import m0009 from "./migrations/0009_everhour_retry";
 
 /**
  * Every schema change, in order. Users keep their data across releases, so a
@@ -21,4 +22,5 @@ export const migrations = Migrator.fromRecord({
   "0006_schedule_full_time": m0006,
   "0007_time_off": m0007,
   "0008_balance": m0008,
+  "0009_everhour_retry": m0009,
 });

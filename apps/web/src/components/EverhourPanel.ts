@@ -334,7 +334,11 @@ const needsYouBlock = (h: H, attention: Attention, keys: ReadonlyMap<string, str
             ),
             h.p
               .class("text-[11.5px] text-muted-foreground")
-              .children(`linday ${formatMs(day.localMs)}, sent ${formatDuration(day.bookedS)}. ${day.note ?? ""}`),
+              .children(
+                `linday ${formatMs(day.localMs)}, sent ${formatDuration(day.bookedS)}. ${day.note ?? ""}${
+                  day.retryAtMs === null ? "" : " linday tries again later by itself."
+                }`,
+              ),
             h.div.class("flex gap-1.5").children(
               Button(h, { variant: "outline", size: "sm", className: "h-7 text-[12px]" })
                 .on("click", EverhourPanelMessage.ClickedResolve({ taskId: day.taskId, day: day.day, how: "accept" }))

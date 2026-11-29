@@ -11,6 +11,7 @@ import m0004 from "./migrations/0004_work_schedule";
 import m0005 from "./migrations/0005_schedule_times";
 import m0006 from "./migrations/0006_schedule_full_time";
 import m0007 from "./migrations/0007_time_off";
+import m0008 from "./migrations/0008_balance";
 import { runUnmigrated } from "./testing";
 
 const MS = 1_793_000_000_000; // November 2026
@@ -60,7 +61,7 @@ test("the schedule table is added to data written before it, and that data is le
       };
     }),
   );
-  expect(result.applied).toEqual([4, 5, 6, 7, 8]);
+  expect(result.applied).toEqual([4, 5, 6, 7, 8, 9]);
   expect(result.unchanged[1]).toEqual(result.unchanged[0]!);
   expect(result.unchanged[1]!.entries).toHaveLength(1);
   expect(result.schedules).toEqual([]);
@@ -99,7 +100,7 @@ test("0005 gives a schedule saved before it no start and break time, and keeps i
     }),
   );
   expect(result).toEqual({
-    applied: [5, 6, 7, 8],
+    applied: [5, 6, 7, 8, 9],
     rows: [
       { ...saved, startMinutes: null, breakStartMinutes: null, fullTimeMinutes: null },
       { ...saved, effectiveFrom: "2027-01-04", startMinutes: 480, breakStartMinutes: 720, fullTimeMinutes: null },
@@ -143,7 +144,7 @@ test("0006 gives a schedule saved before it no full-time week, and keeps its hou
     }),
   );
   expect(result).toEqual({
-    applied: [6, 7, 8],
+    applied: [6, 7, 8, 9],
     rows: [
       { ...saved, fullTimeMinutes: null },
       { ...saved, effectiveFrom: "2027-01-04", fullTimeMinutes: 2520 },
@@ -216,7 +217,7 @@ test("0007 adds time off to data written before it, keeps the schedule, and refu
     }),
   );
   expect(result).toEqual({
-    applied: [7, 8],
+    applied: [7, 8, 9],
     schedules: [schedule],
     empty: [],
     refused: ["refused", "refused", "refused", "refused", "accepted"],
@@ -270,7 +271,7 @@ test("0008 fills Everhour's day totals from the records pulled before it, 0 on a
     }),
   );
   expect(result).toEqual({
-    applied: [8],
+    applied: [8, 9],
     days: [
       { day: "2026-11-02", seconds: 5400 },
       { day: "2026-11-03", seconds: 0 },
@@ -290,4 +291,59 @@ test("0008 on data never connected to Everhour fills no day totals", async () =>
     }),
   );
   expect(result).toEqual([]);
+});
+
+test("0009 sends the days Everhour refused before it again at the next sync, and leaves the others", async () => {
+  const booking = (taskId: string, state: string, note: string | null) => ({
+    taskId,
+    day: "2026-10-30",
+    bookedS: 600,
+    state,
+    note,
+    version: 2,
+  });
+  const result = await runUnmigrated(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* SqliteMigrator.run({
+        loader: Migrator.fromRecord({
+          "0001_schema": m0001,
+          "0002_integrations": m0002,
+          "0003_everhour": m0003,
+          "0004_work_schedule": m0004,
+          "0005_schedule_times": m0005,
+          "0006_schedule_full_time": m0006,
+          "0007_time_off": m0007,
+          "0008_balance": m0008,
+        }),
+      });
+      yield* sql`INSERT INTO everhour_bookings ${sql.insert([
+        booking("refused", "refused", "Everhour refused the change: Bad Request"),
+        booking("dirty", "dirty", null),
+        booking("synced", "synced", null),
+      ])}`;
+      const applied = yield* SqliteMigrator.run({ loader: migrations });
+      return {
+        applied: applied.map(([id]) => id),
+        bookings: yield* sql`SELECT task_id, booked_s, state, note, version, refusals, retry_at_ms
+                             FROM everhour_bookings ORDER BY task_id`,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    applied: [9],
+    bookings: [
+      { taskId: "dirty", bookedS: 600, state: "dirty", note: null, version: 2, refusals: 0, retryAtMs: null },
+      {
+        taskId: "refused",
+        bookedS: 600,
+        state: "refused",
+        note: "Everhour refused the change: Bad Request",
+        version: 2,
+        refusals: 1,
+        retryAtMs: 0,
+      },
+      { taskId: "synced", bookedS: 600, state: "synced", note: null, version: 2, refusals: 0, retryAtMs: null },
+    ],
+  });
 });
