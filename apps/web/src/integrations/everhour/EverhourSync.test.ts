@@ -959,7 +959,7 @@ test("a skipped task sends only what changes after it gets an Everhour task, als
   ]);
 });
 
-test("a timer running on a skipped task when it gets an Everhour task sends only the time after", async () => {
+test("a timer running on a skipped task when it gets an Everhour task starts Everhour's timer for the time after only", async () => {
   const ev = everhour();
   await run(
     ev,
@@ -976,9 +976,118 @@ test("a timer running on a skipped task when it gets an Everhour task sends only
       yield* at(`${DAY}T10:00`);
       yield* exec({ _tag: "Pause", taskId: "m" });
       yield* sync.sync;
+      yield* sync.sync;
     }),
   );
-  expect(ev.calls).toEqual([{ call: "add", task: "ev:ops7", day: DAY, seconds: 1_800 }]);
+  expect(ev.calls).toEqual([{ call: "start", task: "ev:ops7", day: DAY }, { call: "stop" }]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:ops7", day: DAY, seconds: 1_800 }]);
+});
+
+test("choosing another Everhour task while the timer runs stops Everhour's timer on the old one and starts it on the new one", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* exec({ _tag: "CreateTask", id: "a", title: "Layouts" });
+      const sync = yield* connect;
+      yield* sync.chooseTask("a", TASKS[0]!);
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      yield* sync.chooseTask("a", TASKS[2]!);
+      const statusAfterChoice = (yield* sync.status).timer;
+      yield* sync.sync;
+      const timerAfterSwitch = ev.timer;
+      yield* at(`${DAY}T10:00`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.sync;
+      const callsAtPause = [...ev.calls];
+      yield* at(`${DAY}T10:05`);
+      yield* sync.sync;
+      yield* sync.sync;
+      return { statusAfterChoice, timerAfterSwitch, callsAtPause, bookings: yield* bookings };
+    }),
+  );
+  expect(result).toEqual({
+    statusAfterChoice: { _tag: "Starting", taskId: "a", title: "Layouts" },
+    timerAfterSwitch: { taskId: "ev:ops7", day: DAY, startedMs: ms(`${DAY}T09:30`) },
+    callsAtPause: [
+      { call: "start", task: "ev:241", day: DAY },
+      { call: "stop" },
+      { call: "start", task: "ev:ops7", day: DAY },
+      { call: "stop" },
+    ],
+    bookings: [{ taskId: "a", day: DAY, bookedS: 3_600, state: "synced" }],
+  });
+  expect(ev.calls).toEqual(result.callsAtPause);
+  expect(timesheet(ev)).toEqual([
+    { task: "ev:241", day: DAY, seconds: 1_800 },
+    { task: "ev:ops7", day: DAY, seconds: 1_800 },
+  ]);
+});
+
+test("forgetting the choice while the timer runs moves Everhour's timer to the task the key finds", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* sync.chooseTask("a", TASKS[2]!);
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      yield* sync.clearTask("a");
+      yield* sync.sync;
+      yield* at(`${DAY}T10:00`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.sync;
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:ops7", day: DAY },
+    { call: "stop" },
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "stop" },
+  ]);
+  expect(timesheet(ev)).toEqual([
+    { task: "ev:ops7", day: DAY, seconds: 1_800 },
+    { task: "ev:241", day: DAY, seconds: 1_800 },
+  ]);
+});
+
+test("a running task set to not be booked stops Everhour's timer, and the rest of the run is never sent", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* exec({ _tag: "CreateTask", id: "a", title: "Layouts" });
+      const sync = yield* connect;
+      yield* sync.chooseTask("a", TASKS[0]!);
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      yield* sync.chooseTask("a", null);
+      yield* sync.sync;
+      const timerAfterSkip = ev.timer;
+      yield* at(`${DAY}T10:00`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.sync;
+      yield* sync.sync;
+      return { timerAfterSkip, status: (yield* sync.status).timer, bookings: yield* bookings };
+    }),
+  );
+  expect(result).toEqual({
+    timerAfterSkip: null,
+    status: { _tag: "Idle" },
+    bookings: [{ taskId: "a", day: DAY, bookedS: 1_800, state: "dirty" }],
+  });
+  expect(ev.calls).toEqual([{ call: "start", task: "ev:241", day: DAY }, { call: "stop" }]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 1_800 }]);
 });
 
 test("deleting a task takes its time back from Everhour", async () => {

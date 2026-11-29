@@ -348,7 +348,9 @@ export class EverhourSync extends Context.Service<
     /**
      * Books the task to `task`, or never (`null`). Time waiting for a task is
      * sent to it; time recorded while the task was not booked never is: for a
-     * task that was skipped, only changes from now on go to Everhour.
+     * task that was skipped, only changes from now on go to Everhour. While
+     * the task's timer runs, Everhour's timer moves to the new task for the
+     * rest of the run (or stops, for never); what it booked stays.
      */
     chooseTask(taskId: string, task: EverhourTaskRef | null): Effect.Effect<void>;
     /** Forgets the choice; a task from Linear is matched by its key again. Time recorded while skipped stays out. */
@@ -691,24 +693,73 @@ export class EverhourSync extends Context.Service<
         yield* invalidate(BOOKINGS);
       });
 
+      /**
+       * A new choice for a task whose timer runs, before the link changes.
+       * Everhour's timer stops on the task it runs on, which books what ran
+       * there so far, and starts on the new one for the rest of the run (the
+       * time before counts as linday's share, `earlySeconds`, which that
+       * booking covers). Nothing booked moves. `next`: the Everhour task
+       * chosen, `null` for never, `undefined` when the task is matched by its
+       * key at the next sync. Returns whether a timer has to start or stop.
+       */
+      const followChoice = Effect.fnUntraced(function* (taskId: string, next: string | null | undefined) {
+        const running = yield* loadRunning();
+        if (Option.isNone(running) || running.value.id !== taskId) return false;
+        const sinceMs = running.value.runningSinceMs;
+        const current = (yield* loadRuns()).find(
+          (runRow) =>
+            runRow.taskId === taskId &&
+            runRow.startedAtMs === sinceMs &&
+            (runRow.phase === "wanted" || runRow.phase === "running"),
+        );
+        // Where Everhour's timer goes now: a start on its way goes to the task
+        // linked when it is sent, or to the one its key finds.
+        const before = Option.getOrNull(yield* loadLink(taskId));
+        const goesTo =
+          current === undefined
+            ? null
+            : current.phase === "running"
+              ? current.everhourTaskId
+              : (before?.everhourTaskId ?? undefined);
+        if (next !== undefined && goesTo === next) return false;
+        if (current !== undefined) {
+          // A start on its way is stopped as soon as it is answered.
+          yield* run(sql`
+            UPDATE everhour_timer_runs SET phase = CASE phase WHEN 'running' THEN 'stopping' ELSE 'cancelled' END
+            WHERE id = ${current.id}`);
+        }
+        if (next !== null) {
+          yield* run(sql`
+            INSERT INTO everhour_timer_runs (task_id, started_at_ms, phase) VALUES (${taskId}, ${sinceMs}, 'wanted')`);
+        }
+        yield* invalidate(RUNS);
+        return true;
+      });
+
       const chooseTask = Effect.fn("EverhourSync.chooseTask")(function* (taskId: string, task: EverhourTaskRef | null) {
-        yield* Effect.gen(function* () {
+        const followed = yield* Effect.gen(function* () {
           if (task !== null) yield* settleSkipped(taskId);
+          const followed = yield* followChoice(taskId, task?.id ?? null);
           yield* run(sql`
             INSERT INTO everhour_task_links (task_id, everhour_task_id, everhour_task_name, matched_by)
             VALUES (${taskId}, ${task?.id ?? null}, ${task?.name ?? null}, ${task === null ? "skipped" : "picked"})
             ON CONFLICT (task_id) DO UPDATE SET everhour_task_id = excluded.everhour_task_id,
               everhour_task_name = excluded.everhour_task_name, matched_by = excluded.matched_by`);
           yield* invalidate(LINKS);
+          return followed;
         }).pipe(transactional);
+        if (followed) yield* requestSync;
       });
 
       const clearTask = Effect.fn("EverhourSync.clearTask")(function* (taskId: string) {
-        yield* Effect.gen(function* () {
+        const followed = yield* Effect.gen(function* () {
           yield* settleSkipped(taskId);
+          const followed = yield* followChoice(taskId, undefined);
           yield* run(sql`DELETE FROM everhour_task_links WHERE task_id = ${taskId}`);
           yield* invalidate(LINKS);
+          return followed;
         }).pipe(transactional);
+        if (followed) yield* requestSync;
       });
 
       const attention = Effect.gen(function* () {
@@ -923,18 +974,22 @@ export class EverhourSync extends Context.Service<
               continue;
             }
             const everhourTaskId = link.everhourTaskId;
-            const timer = yield* api.startTimer(session.key, everhourTaskId, day).pipe(
+            const ours = (current: Option.Option<RunningTimer>): current is Option.Some<RunningTimer> =>
+              Option.isSome(current) &&
+              current.value.taskId === everhourTaskId &&
+              (parseEverhourStamp(current.value.startedAt) ?? 0) >= runRow.startedAtMs - PENDING_SLACK_MS;
+            // Already running on that task since the run began (started in
+            // Everhour after the task was chosen): adopt it, so the run it books
+            // counts as linday's and is not cut short.
+            const before = yield* api.currentTimer(session.key);
+            const timer = yield* (ours(before) ? Effect.succeed(before.value) : api.startTimer(session.key, everhourTaskId, day)).pipe(
               // The answer was lost: the timer may run anyway. Adopt it when it is
               // ours, so its time is not counted twice.
               Effect.catchIf(
                 (error) => error.reason === "unavailable" || error.reason === "invalidResponse",
                 (error) =>
                   Effect.flatMap(api.currentTimer(session.key), (current) =>
-                    Option.isSome(current) &&
-                    current.value.taskId === everhourTaskId &&
-                    (parseEverhourStamp(current.value.startedAt) ?? 0) >= runRow.startedAtMs - PENDING_SLACK_MS
-                      ? Effect.succeed(current.value)
-                      : Effect.fail(error),
+                    ours(current) ? Effect.succeed(current.value) : Effect.fail(error),
                   ),
               ),
               Effect.catchIf(

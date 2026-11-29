@@ -46,7 +46,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedBacklogView: { view: BacklogView },
   RequestedReviewMode: { mode: ReviewMode },
   FailedOpenData: { reason: Schema.String },
+  FailedStartDay: { reason: Schema.String },
   ClickedRetry: {},
+  ClickedRetryStartDay: {},
 });
 export type AppMessage = typeof AppMessage.Type;
 
@@ -84,6 +86,8 @@ const AppDef = Html.component({
     reviewMode: ReviewMode,
     /** Why the data could not be opened (the first line of the cause). */
     failure: Schema.NullOr(Schema.String),
+    /** Why a later day change (at midnight, or a new date seen on focus) failed; the app stays. */
+    dayFailure: Schema.NullOr(Schema.String),
   }),
   message: AppMessage,
 });
@@ -118,7 +122,7 @@ const page = (h: Html.H<AppMessage>, route: AppRoute, today: string, view: Backl
   });
 };
 
-const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, reviewMode, failure }) => {
+const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, reviewMode, failure, dayFailure }) => {
   if (failure !== null) {
     return h.div.class("flex h-screen flex-col items-center justify-center gap-3 text-[13px]").children(
       h.p.class("font-medium").children("Your data could not be loaded."),
@@ -138,6 +142,16 @@ const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, review
       props: { route, today, backlogOpen },
       onEmit: { RequestedToggleBacklog: () => AppMessage.RequestedToggleBacklog() },
     }),
+    dayFailure !== null &&
+      h.div
+        .attr("role", "alert")
+        .class("flex items-center gap-3 border-b bg-destructive/10 px-4 py-1.5 text-[12px] text-destructive")
+        .children(
+          h.span(`The new day could not be started. (${dayFailure})`),
+          Button(h, { variant: "outline", size: "sm", className: "ml-auto h-7 text-[12px]" })
+            .on("click", AppMessage.ClickedRetryStartDay())
+            .children("Retry"),
+        ),
     RunningTimerBanner(h, {}),
     CommandPalette(h, {
       key: today,
@@ -158,11 +172,14 @@ const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, review
   );
 });
 
-/** Starts the day; the app shows it once that is done, or the error screen when that failed. */
+/**
+ * Starts the day; the app shows it once that is done. A failure at launch
+ * shows the error screen; a later one keeps the app with a notice.
+ */
 const startDay = StartDay.make().pipe(
   Command.match({
     onSuccess: (today) => AppMessage.SucceededStartDay({ today }),
-    onFailure: ({ reason }) => AppMessage.FailedOpenData({ reason }),
+    onFailure: ({ reason }) => AppMessage.FailedStartDay({ reason }),
   }),
 );
 
@@ -178,12 +195,13 @@ export const AppNoDeps = AppDef.make({
       backlogView: DEFAULT_VIEW,
       reviewMode: "balance",
       failure: null,
+      dayFailure: null,
     }).run(startDay);
     return $.props.route._tag === "Index" ? started.run(toToday) : started;
   },
   update: {
     ChangedRoute: ($, { route }) => (route._tag === "Index" ? $.evolve({ route }).run(toToday) : $.evolve({ route })),
-    SucceededStartDay: ($, { today }) => $.evolve({ today }),
+    SucceededStartDay: ($, { today }) => $.evolve({ today, dayFailure: null }),
     // Timers fire late in a background window and during sleep: a new date seen on focus starts the day.
     CompletedReadToday: ($, { today }) => (today === $.model.today ? $.model : $.run(startDay)),
     PassedMidnight: ($) => $.run(startDay),
@@ -192,7 +210,10 @@ export const AppNoDeps = AppDef.make({
     RequestedBacklogView: ($, { view }) => $.evolve({ backlogView: view }),
     RequestedReviewMode: ($, { mode }) => $.evolve({ reviewMode: mode }),
     FailedOpenData: ($, { reason }) => $.evolve({ failure: reason }),
+    FailedStartDay: ($, { reason }) =>
+      $.model.today === null ? $.evolve({ failure: reason }) : $.evolve({ dayFailure: reason }),
     ClickedRetry: ($) => $.run(ReloadPage.make()),
+    ClickedRetryStartDay: ($) => $.run(startDay),
   },
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),

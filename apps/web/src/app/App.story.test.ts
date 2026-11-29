@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import { AppMessage, AppNoDeps, ReadToday } from "./App";
 import { SyncLinear } from "../io/linear";
-import { StartDay } from "../io/tasks";
+import { StartDay, StartDayFailed } from "../io/tasks";
 import { AppRoute } from "./routes";
 
 /** Runs a scoped test body: a Story's end check runs when its scope closes. */
@@ -69,5 +69,40 @@ test("story: nothing waits for midnight or syncs before the data is open and the
       expect(s.subscriptions.filter((key) => key !== "@effect/ui/Router")).toEqual([]);
       s.resolve(StartDay, MONDAY);
       expect(s.subscriptions).toContain("linearAutoSync");
+    }),
+  ));
+
+test("story: a day change that fails after launch keeps the app with a notice; Retry starts the day, and the notice goes", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* started;
+      s.subscription(midnight(MONDAY), AppMessage.PassedMidnight())
+        .expectExact(StartDay)
+        .fail(StartDay, new StartDayFailed({ reason: "SqlError: disk I/O error" }));
+      expect({ today: s.model.today, failure: s.model.failure, dayFailure: s.model.dayFailure }).toEqual({
+        today: MONDAY,
+        failure: null,
+        dayFailure: "SqlError: disk I/O error",
+      });
+
+      s.send(AppMessage.ClickedRetryStartDay()).expectExact(StartDay).resolve(StartDay, TUESDAY);
+      expect({ today: s.model.today, failure: s.model.failure, dayFailure: s.model.dayFailure }).toEqual({
+        today: TUESDAY,
+        failure: null,
+        dayFailure: null,
+      });
+    }),
+  ));
+
+test("story: a day that cannot be started at launch shows the error screen", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* Story.make(AppNoDeps, { route: AppRoute.Today() });
+      s.expectExact(StartDay).fail(StartDay, new StartDayFailed({ reason: "SqlError: disk I/O error" }));
+      expect({ today: s.model.today, failure: s.model.failure, dayFailure: s.model.dayFailure }).toEqual({
+        today: null,
+        failure: "SqlError: disk I/O error",
+        dayFailure: null,
+      });
     }),
   ));

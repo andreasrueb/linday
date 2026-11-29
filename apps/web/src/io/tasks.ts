@@ -217,7 +217,7 @@ export class StartDayFailed extends Schema.TaggedError<StartDayFailed>()("StartD
  * running at midnight and carries unfinished tasks to today; succeeds with the
  * day. A refused day change (e.g. the clock is behind recorded time) is
  * skipped, not a reason to keep the app from opening; any other failure,
- * a defect too, is a `StartDayFailed` for the error screen.
+ * a defect too, is a `StartDayFailed`: the error screen at launch, a notice later.
  */
 export class StartDay extends Command.Service<StartDay>()("data/StartDay", {
   success: Schema.String,

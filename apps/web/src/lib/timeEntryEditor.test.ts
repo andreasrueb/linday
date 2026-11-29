@@ -79,6 +79,17 @@ test("a refused save keeps the editor and what was typed, with the reason or a g
   expect(error(undefined)).toBe("This could not be saved.");
 });
 
+test("a refused start correction says the timer has stopped, maybe at midnight; elsewhere a stopped timer reads as usual", () => {
+  const error = (events: ReadonlyArray<TimeEntryEditorEvent>) => {
+    const { editor } = after([...events, { _tag: "Saving" }, { _tag: "Failed", editorId: 1, reason: "NotRunning" }]);
+    return editor._tag === "Idle" ? null : editor.error;
+  };
+  expect([
+    error([{ _tag: "EditRunning", start: "23:10" }]),
+    error([{ _tag: "EditEntry", entryId: "e1", start: "9:00", end: "10:00" }]),
+  ]).toEqual(["The timer has stopped, maybe at midnight.", "This task's timer is not running."]);
+});
+
 test("a refusal belongs to its editor: a save that goes through, Cancel, or opening another editor clears it", () => {
   const refused = after([
     { _tag: "EditRunning", start: "14:10" },

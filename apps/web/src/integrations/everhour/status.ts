@@ -72,7 +72,13 @@ export interface TimerRun {
 
 export const timerOf = (running: RunningTask | null, runs: ReadonlyArray<TimerRun>): EverhourTimer => {
   if (running === null) return runs.some((run) => run.phase === "stopping") ? { _tag: "Stopping" } : { _tag: "Idle" };
-  const own = runs.find((run) => run.taskId === running.id && run.startedAtMs === running.runningSinceMs);
+  // A run switched to another Everhour task has a stopping run beside the new one.
+  const own = runs.find(
+    (run) =>
+      run.taskId === running.id &&
+      run.startedAtMs === running.runningSinceMs &&
+      (run.phase === "running" || run.phase === "wanted"),
+  );
   const task = { taskId: running.id, title: running.title };
   if (own?.phase === "running" && own.day !== null) {
     return {

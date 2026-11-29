@@ -65,6 +65,13 @@ const ENTRY_REFUSALS = {
   OwnedByIntegration: "This time is managed by an integration.",
 };
 
+/**
+ * What a refusal says in the running segment's start editor. A timer that
+ * ran past midnight before the app saw the new day was stopped there, while
+ * the row may still say it runs.
+ */
+const RUNNING_REFUSALS = { ...ENTRY_REFUSALS, NotRunning: "The timer has stopped, maybe at midnight." };
+
 /** What a refused delete says, shown apart from the open editor. */
 export const deleteRefusalText = (reason: string | undefined): string =>
   refusalText(reason, "This entry could not be deleted.");
@@ -112,7 +119,15 @@ export const timeEntryEditorUpdate = (state: TimeEntryEditorState, event: TimeEn
       return editor._tag !== "Idle" && editor.id === event.editorId
         ? {
             ...state,
-            editor: { ...editor, saving: false, error: refusalText(event.reason, "This could not be saved.", ENTRY_REFUSALS) },
+            editor: {
+              ...editor,
+              saving: false,
+              error: refusalText(
+                event.reason,
+                "This could not be saved.",
+                editor._tag === "EditingRunning" ? RUNNING_REFUSALS : ENTRY_REFUSALS,
+              ),
+            },
           }
         : state;
   }

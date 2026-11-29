@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { CommandRejected } from "@linday/shared";
 import * as Story from "@effect/ui/testing/Story";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -104,5 +105,80 @@ test("story: a read after another change keeps what is typed; a title saved else
       // The title changed in the database (a Linear sync): the field shows it.
       s.loaded("task", detail({ title: "Write the annual report" }, 600_000));
       expect(s.current.model.title).toBe("Write the annual report");
+    }),
+  ));
+
+const fields = (model: {
+  readonly title: string;
+  readonly description: string;
+  readonly titleError: string | null;
+  readonly descriptionError: string | null;
+}) => ({
+  title: model.title,
+  description: model.description,
+  titleError: model.titleError,
+  descriptionError: model.descriptionError,
+});
+
+test("story: a refused title or description says why next to the field and shows the saved value again", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* page;
+      s.send(TaskPageMessage.UpdatedTitle({ title: "Write the final report" }))
+        .send(TaskPageMessage.BlurredTitle())
+        .expectExact(RunCommand);
+      s.fail(RunCommand, new CommandRejected({ reason: { _tag: "InvalidInput", message: "Too long." } }));
+      expect(fields(s.current.model)).toEqual({
+        title: "Write the report",
+        description: "For Friday",
+        titleError: "That is not valid.",
+        descriptionError: null,
+      });
+
+      s.send(TaskPageMessage.UpdatedDescription({ description: "For Monday" }))
+        .send(TaskPageMessage.BlurredDescription())
+        .expectExact(RunCommand);
+      s.fail(RunCommand, new CommandRejected({ reason: { _tag: "TaskNotFound", taskId: "t" } }));
+      expect(fields(s.current.model)).toEqual({
+        title: "Write the report",
+        description: "For Friday",
+        titleError: "That is not valid.",
+        descriptionError: "This task no longer exists.",
+      });
+
+      // Typing again clears the field's message.
+      s.send(TaskPageMessage.UpdatedTitle({ title: "Write" }));
+      expect(fields(s.current.model)).toEqual({
+        title: "Write",
+        description: "For Friday",
+        titleError: null,
+        descriptionError: "This task no longer exists.",
+      });
+    }),
+  ));
+
+test("story: what is typed while a save is on its way stays when the task is read back or the save is refused", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* page;
+      s.send(TaskPageMessage.UpdatedTitle({ title: "Write the final report" }))
+        .send(TaskPageMessage.BlurredTitle())
+        .expectExact(RunCommand);
+      s.keepPending(RunCommand).send(TaskPageMessage.UpdatedTitle({ title: "Write the final report today" }));
+      s.loaded("task", detail({ title: "Write the final report" }));
+      s.resolve(RunCommand, undefined);
+      expect(s.current.model.title).toBe("Write the final report today");
+
+      s.send(TaskPageMessage.UpdatedDescription({ description: "For Monday" }))
+        .send(TaskPageMessage.BlurredDescription())
+        .expectExact(RunCommand);
+      s.keepPending(RunCommand).send(TaskPageMessage.UpdatedDescription({ description: "For Monday morning" }));
+      s.fail(RunCommand, new CommandRejected({ reason: { _tag: "TaskNotFound", taskId: "t" } }));
+      expect(fields(s.current.model)).toEqual({
+        title: "Write the final report today",
+        description: "For Monday morning",
+        titleError: null,
+        descriptionError: "This task no longer exists.",
+      });
     }),
   ));

@@ -19,7 +19,8 @@ import { LabelPicker } from "../components/LabelPicker";
 import { StatusBadge } from "../components/StatusBadge";
 import { TimeEntryList } from "../components/TimeEntryList";
 import { GetLinearLink } from "../io/linear";
-import { GetTask, ignoreRefusal, RunCommand, RunCommands, runIgnoringRefusal } from "../io/tasks";
+import { refusalText } from "@/lib/refusals";
+import { GetTask, ignoreRefusal, reportRefusal, RunCommand, RunCommands, runIgnoringRefusal } from "../io/tasks";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from "../ui/Breadcrumb";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -55,6 +56,8 @@ export const TaskPageMessage = UiSchema.TaggedEnum({
   BlurredTitle: {},
   UpdatedDescription: { description: Schema.String },
   BlurredDescription: {},
+  FailedSaveTitle: { reason: Schema.String },
+  FailedSaveDescription: { reason: Schema.String },
   ClickedAction: { commands: Schema.Array(LindayCommand) },
   PickedEstimate: { minutes: Schema.NullOr(Schema.Number) },
 });
@@ -71,6 +74,11 @@ const TaskPageDef = Html.component({
     description: Schema.String,
     /** The saved title and description last seen, to tell a change from a new read. */
     saved: Schema.NullOr(Saved),
+    /** What a save on its way sends, until the task is read back with it or it is refused. */
+    sending: Schema.Struct({ title: Schema.NullOr(Schema.String), description: Schema.NullOr(Schema.String) }),
+    /** Why the last save of the title or description was refused. */
+    titleError: Schema.NullOr(Schema.String),
+    descriptionError: Schema.NullOr(Schema.String),
   }),
   message: TaskPageMessage,
   queries: {
@@ -92,6 +100,9 @@ type Draw = Html.H<TaskPageMessage>;
 
 const Heading = (h: Draw, text: string) =>
   h.span.class("text-[11px] font-medium uppercase tracking-wider text-muted-foreground").children(text);
+
+const FieldError = (h: Draw, error: string | null) =>
+  error !== null && h.p.attr("role", "alert").class("mt-1 text-[12px] text-destructive").children(error);
 
 const fromLinearOf = (link: AsyncResult.AsyncResult<Option.Option<{ readonly state: string }>, never>) =>
   Option.getOrNull(AsyncResult.getOrElse(link, Option.none))?.state === "linked";
@@ -154,6 +165,7 @@ const taskPageView = TaskPageDef.view((h, model) => {
           .on("input", ({ value }) => TaskPageMessage.UpdatedTitle({ title: value }))
           .on("keydown", ({ key }) => (key === "Enter" ? TaskPageMessage.PressedEnterInTitle() : undefined))
           .on("blur", TaskPageMessage.BlurredTitle()),
+        FieldError(h, model.titleError),
         link !== null &&
           h.div.class("mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted-foreground").children(
             h.a
@@ -180,6 +192,7 @@ const taskPageView = TaskPageDef.view((h, model) => {
           .value(model.description)
           .on("input", ({ value }) => TaskPageMessage.UpdatedDescription({ description: value }))
           .on("blur", TaskPageMessage.BlurredDescription()),
+        FieldError(h, model.descriptionError),
       ),
       h.div.class("w-64 shrink-0 overflow-y-auto border-l bg-muted/20").children(
         h.div.class("flex flex-col gap-3 p-4").children(
@@ -251,26 +264,46 @@ const savedTask = ($: { readonly queries: { readonly task: AsyncResult.AsyncResu
 
 /**
  * A task's page: back, the title (Enter or leaving the field saves it; a blank
- * one goes back to the saved title) and description, read-only when the task
+ * one goes back to the saved title) and description (a refused save says why
+ * under the field and shows the saved value again), read-only when the task
  * belongs to Linear, with the issue's link; status with Start, Pause, Resume,
  * Finish or Reopen; estimate, labels, the Everhour task, and the time tracked
  * per day.
  */
 export const TaskPageNoDeps = TaskPageDef.make({
-  init: () => ({ title: "", description: "", saved: null }),
+  init: () => ({
+    title: "",
+    description: "",
+    saved: null,
+    sending: { title: null, description: null },
+    titleError: null,
+    descriptionError: null,
+  }),
   update: {
     ReadTask: ($, { saved }) => {
       if (saved === null) return $.model;
-      const before = $.model.saved;
+      const { saved: before, sending } = $.model;
+      // A change saved here replaces the draft only while it still says what
+      // was sent; what was typed after the save stays.
+      const replaces = (changed: boolean, draft: string, sent: string | null) =>
+        changed && (sent === null || draft === sent);
+      const savedDescription = saved.description ?? "";
       return $.evolve({
         saved,
-        title: (title) => (before === null || before.title !== saved.title ? saved.title : title),
+        title: (title) =>
+          replaces(before === null || before.title !== saved.title, title, sending.title) ? saved.title : title,
         description: (description) =>
-          before === null || before.description !== saved.description ? (saved.description ?? "") : description,
+          replaces(before === null || before.description !== saved.description, description, sending.description)
+            ? savedDescription
+            : description,
+        sending: {
+          title: sending.title === saved.title ? null : sending.title,
+          description: sending.description === savedDescription ? null : sending.description,
+        },
       });
     },
     ClickedBack: ($) => $.run(Router.Back.make().pipe(Command.asNoop)),
-    UpdatedTitle: ($, { title }) => $.evolve({ title }),
+    UpdatedTitle: ($, { title }) => $.evolve({ title, titleError: null }),
     PressedEnterInTitle: ($) => $.run(HtmlCommand.blur(TitleField, () => Component.noop)),
     BlurredTitle: ($) => {
       const task = savedTask($);
@@ -278,16 +311,40 @@ export const TaskPageNoDeps = TaskPageDef.make({
       const title = $.model.title.trim();
       // A blank title is not saved; the saved one comes back.
       if (title === "" || title === task.title) return $.evolve({ title: task.title });
-      return $.run(runIgnoringRefusal({ _tag: "UpdateTask", taskId: task.id, title }));
+      return $.evolve({ title, sending: { ...$.model.sending, title } }).run(
+        RunCommand.make({ command: { _tag: "UpdateTask", taskId: task.id, title } }).pipe(
+          reportRefusal((reason) => TaskPageMessage.FailedSaveTitle({ reason })),
+        ),
+      );
     },
-    UpdatedDescription: ($, { description }) => $.evolve({ description }),
+    UpdatedDescription: ($, { description }) => $.evolve({ description, descriptionError: null }),
     BlurredDescription: ($) => {
       const task = savedTask($);
       if (task === null || fromLinearOf($.queries.link)) return $.model;
       const description = $.model.description === "" ? null : $.model.description;
       if (description === task.description) return $.model;
-      return $.run(runIgnoringRefusal({ _tag: "UpdateTask", taskId: task.id, description }));
+      return $.evolve({ sending: { ...$.model.sending, description: $.model.description } }).run(
+        RunCommand.make({ command: { _tag: "UpdateTask", taskId: task.id, description } }).pipe(
+          reportRefusal((reason) => TaskPageMessage.FailedSaveDescription({ reason })),
+        ),
+      );
     },
+    // The saved value comes back, unless more was typed since the save.
+    FailedSaveTitle: ($, { reason }) =>
+      $.evolve({
+        title: (title) => (title === $.model.sending.title ? (savedTask($)?.title ?? title) : title),
+        sending: { ...$.model.sending, title: null },
+        titleError: refusalText(reason, "The title could not be saved."),
+      }),
+    FailedSaveDescription: ($, { reason }) =>
+      $.evolve({
+        description: (description) => {
+          const task = savedTask($);
+          return task !== null && description === $.model.sending.description ? (task.description ?? "") : description;
+        },
+        sending: { ...$.model.sending, description: null },
+        descriptionError: refusalText(reason, "The description could not be saved."),
+      }),
     ClickedAction: ($, { commands }) =>
       $.run(
         RunCommands.make({ commands }).pipe(ignoreRefusal),
