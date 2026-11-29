@@ -45,7 +45,7 @@ test("story: a card from a board dropped on the drawer leaves that day's board a
     Effect.gen(function* () {
       const s = yield* drawer;
       // The time is read while the drag is over the drawer.
-      s.send(BacklogDrawerMessage.DraggedIntoDrawer()).loaded("now", NINE);
+      s.send(BacklogDrawerMessage.DraggedIntoDrawer({ count: 3 })).loaded("now", NINE);
       s.send(BacklogDrawerMessage.DroppedOnRow({ taskId: "r", from: DAY, onTaskId: "b", lowerHalf: true })).expectExact(
         MoveOnBoard,
       );

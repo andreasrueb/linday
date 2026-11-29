@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
 import { toCard } from "@/lib/cards";
 import { groupByLabel } from "@/lib/backlogView";
-import { boardDrop, commandsForDrop, drawerDrop, listDrop, planningDrop } from "./drop";
+import { dragEnded, dragStarted, droppedOnGap, enteredTask, NO_DRAG, overTask } from "@/lib/dragState";
+import {
+  boardDrop,
+  commandsForDrop,
+  DRAWER_LIST,
+  drawerDrop,
+  drawerGap,
+  listDrop,
+  listGap,
+  planningDrop,
+} from "./drop";
 import { board, boardItem, DAY, NINE, TOMORROW } from "./testBoard";
 
 const cards = board.map((item) => toCard(item, DAY, DAY, NINE + 60_000));
@@ -202,4 +212,25 @@ test("a sorted list only changes the label of a task dropped into another group"
     { _tag: "SetLabels", taskId: "n", labelIds: ["work"] },
   ]);
   expect(listDrop(groups, "w1", { _tag: "Group", groupId: "work" }, "newest")).toEqual([]);
+});
+
+test("the drawer opens a gap for a row dragged within it in manual order only", () => {
+  const shown = ["a", "b", "c"].map((id, i) => boardItem(id, i + 1).task);
+  // Over b's lower half: before c.
+  const overB = overTask(enteredTask(NO_DRAG, DRAWER_LIST, 1), DRAWER_LIST, 1, true);
+  expect(drawerGap(dragStarted(overB, "a", DRAWER_LIST), shown, "manual")).toBe(2);
+  // A card from a board leaves its day wherever it lands; a sorted backlog puts the row where the sort says.
+  expect(drawerGap(overB, shown, "manual")).toBe(null);
+  expect(drawerGap(dragStarted(overB, "a", DRAWER_LIST), shown, "newest")).toBe(null);
+  // Dropped there, with the drag over: the gap holds until the drawer shows the row in its place.
+  const ids = shown.map((task) => task.id);
+  const landing = dragEnded(droppedOnGap(dragStarted(overB, "a", DRAWER_LIST), "a", () => ids));
+  expect(drawerGap(landing, shown, "manual")).toBe(2);
+});
+
+test("a backlog group opens a gap for a row from another group in manual order, and none when sorted", () => {
+  const home = groups.find((group) => group.id === "home")!;
+  const belowH1 = overTask(dragStarted(enteredTask(NO_DRAG, "home", 0), "w1", "work"), "home", 0, true);
+  expect(listGap(belowH1, home, "manual")).toBe(1);
+  expect(listGap(belowH1, home, "newest")).toBe(null);
 });

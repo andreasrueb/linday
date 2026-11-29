@@ -64,4 +64,18 @@
   .time-off-hatch {
     background-image: repeating-linear-gradient(135deg, rgb(27 27 27 / 0.14) 0 1px, transparent 1px 5px);
   }
+
+  /*
+   * The task being dragged, faded where it was. The fade waits a moment: the browser takes its picture
+   * of the dragged task right after the drag starts, and that picture shows the task as it was.
+   */
+  .drag-source {
+    animation: drag-source-fade 150ms ease-out 40ms forwards;
+  }
+}
+
+@keyframes drag-source-fade {
+  to {
+    opacity: 0.35;
+  }
 }

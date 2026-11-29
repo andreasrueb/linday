@@ -2,6 +2,7 @@ import type { BoardColumn, Command } from "@linday/shared";
 import type { TaskSummary } from "@/data/Reads";
 import { type BacklogSort, dropAfter, type LabelGroup, NO_LABEL } from "@/lib/backlogView";
 import type { Card } from "@/lib/cards";
+import { type DragState, gapIn } from "@/lib/dragState";
 
 /** The drag type every task carries, with its id. */
 export const TASK_TYPE = "application/x-linday-task";
@@ -166,10 +167,33 @@ export const drawerDrop = (
   return { _tag: "Reorder", afterTaskId };
 };
 
+/** The list the drawer's drag state names. */
+export const DRAWER_LIST = "backlog";
+
+/**
+ * Where the drawer opens a gap for a drag over its `shown` tasks: only for a
+ * row dragged within it in manual order (and after its drop, until it shows
+ * there), since a card from a board leaves its day wherever it lands, and a
+ * sorted backlog puts a row where the sort says.
+ */
+export const drawerGap = (drag: DragState, shown: ReadonlyArray<TaskSummary>, sort: BacklogSort): number | null =>
+  drag.landing === null && (drag.source === null || sort !== "manual")
+    ? null
+    : gapIn(drag, DRAWER_LIST, shown.map((task) => task.id));
+
 /** Where a drop on the backlog list landed: on a row of a group (above or below its middle), or on a group's free space. */
 export type ListTarget =
   | { readonly _tag: "Row"; readonly groupId: string; readonly taskId: string; readonly lowerHalf: boolean }
   | { readonly _tag: "Group"; readonly groupId: string };
+
+/**
+ * Where `group` of the backlog list opens a gap: in manual order only, since a
+ * sorted backlog puts a row where the sort says.
+ */
+export const listGap = (drag: DragState, group: LabelGroup, sort: BacklogSort): number | null =>
+  sort !== "manual"
+    ? null
+    : gapIn(drag, group.id, group.tasks.map((task) => task.id));
 
 /**
  * The commands a drop of `taskId` within the backlog list issues. `groups` are

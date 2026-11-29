@@ -8,7 +8,7 @@ import type * as Scope from "effect/Scope";
 import type { BoardItem } from "@/data/Reads";
 import { FROM_DAY_TYPE, TASK_TYPE } from "../board/drop";
 import { MoveOnBoard } from "../io/board";
-import { board, DAY, NINE, TOMORROW, tomorrowsBoard } from "../board/testBoard";
+import { board, boardItem, DAY, NINE, TOMORROW, tomorrowsBoard } from "../board/testBoard";
 import { AppRoute } from "../app/routes";
 import { HoldModal } from "../ui/holdModal";
 import { TodayPageNoDeps } from "./TodayPage";
@@ -68,6 +68,50 @@ test("scene: each card shows in its column with its key, a drop below the middle
       s.click(Locator.text("Task d")).expectExact(Router.Push);
       expect(s.pending[0]?.command.args).toEqual({ route: AppRoute.Task({ params: { id: "d" } }) });
       s.resolve(Router.Push, "navigated");
+    }),
+  ));
+
+test("scene: a gap opens where a dragged card would land, never right by itself, follows the drag and goes with the drop", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* page(DAY, board);
+      const gap = (at?: string) => Locator.attr("data-drop-gap", at);
+      s.fire(Locator.text("Task a"), "dragstart", {});
+      // The upper half of b, right below a: a would stay where it is.
+      s.fire(Locator.text("Task b"), "dragenter", {}).fire(Locator.text("Task b"), "dragover", { y: 10, height: 40 });
+      s.expect(gap()).toBeAbsent();
+      // The lower half of b: below the column's last card.
+      s.fire(Locator.text("Task b"), "dragover", { y: 30, height: 40 });
+      s.expect(Locator.inside(column("Todo"), gap("end"))).toExist();
+      // Over Done's card d, upper half: before d, and Todo closes.
+      s.fire(Locator.text("Task d"), "dragenter", {}).fire(Locator.text("Task d"), "dragover", { y: 10, height: 40 });
+      s.expect(Locator.inside(column("Done"), gap("d")))
+        .toExist()
+        .expect(Locator.inside(column("Todo"), gap()))
+        .toBeAbsent();
+
+      s.drop(Locator.text("Task d"), { data: { [TASK_TYPE]: "a", [FROM_DAY_TYPE]: DAY }, y: 10, height: 40 }).expectExact(
+        MoveOnBoard,
+      );
+      expect(s.pending[0]?.command.args).toEqual({
+        day: DAY,
+        commands: [
+          { _tag: "Finish", taskId: "a" },
+          { _tag: "Reorder", taskId: "a", day: DAY, placement: { afterTaskId: null } },
+        ],
+        nowMs: NINE + 90_000,
+      });
+      // The gap holds until the board shows a in Done, so d does not jump up and back.
+      s.expect(Locator.inside(column("Done"), gap("d"))).toExist();
+      s.resolve(MoveOnBoard, undefined);
+      s.loaded("board", [
+        boardItem("a", 0, { status: "done" }),
+        ...board.filter((item) => item.task.id !== "a"),
+      ]);
+      s.expect(gap())
+        .toBeAbsent()
+        .expect(Locator.inside(column("Done"), Locator.text("Task a")))
+        .toExist();
     }),
   ));
 

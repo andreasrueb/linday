@@ -170,6 +170,11 @@ pkg.pr.new in `apps/web/package.json`. Read the docs shipped in the package:
   (`elapsedSince`), `EVERY_MINUTE`, or a wait (`from`, `until`) such as the 3 hours before the
   long-running banner; `undefined` when nothing shown depends on it. Watchers of one `Tick` share
   one timer. Only a write that needs the exact time reads it once with `ReadClock`.
+- Drag and drop: a component with drop targets keeps a `DragState` (`lib/dragState.ts`): the list lit,
+  the slot read from `dragover`, where `DropGap` (`ui/DropGap.ts`) opens, and its own dragged task,
+  faded with `.drag-source` (late, so the browser's drag image shows it unfaded). Items are spaced by
+  their own padding, so no point between two of them falls through to the list. After a drop the gap
+  holds, still, until the list shows the move (`droppedOnGap`), since only `MoveOnBoard` is optimistic.
 - Shortcuts (`HtmlSubscription.shortcuts`, the palette's C) stay quiet while document events
   report `modal`: the kit's dialogs and menus hold it themselves, `PopoverContent` and a question
   drawn on the page hold it with the `HoldModal` mount (`ui/holdModal.ts`). Never ask the DOM.

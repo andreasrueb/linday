@@ -18,9 +18,23 @@ import {
   withoutFilters,
 } from "@/lib/backlogView";
 import { formatEstimate } from "@/lib/format";
+import {
+  animates,
+  DragState,
+  dragEnded,
+  dragStarted,
+  dropped,
+  droppedOnGap,
+  enteredList,
+  enteredTask,
+  leftList,
+  NO_DRAG,
+  overTask,
+  pendingLanding,
+} from "@/lib/dragState";
 import { workdayMinutesOn } from "@/lib/schedule";
 import { cn, toggled } from "@/lib/utils";
-import { type ListTarget, listDrop, TASK_TYPE } from "../board/drop";
+import { type ListTarget, listDrop, listGap, TASK_TYPE } from "../board/drop";
 import { BacklogContextMenu } from "../components/BacklogContextMenu";
 import { BacklogFilterBar } from "../components/BacklogFilterBar";
 import { BacklogNoMatch } from "../components/BacklogNoMatch";
@@ -40,6 +54,7 @@ import { openTask } from "../app/routes";
 import { Icon } from "../ui/Icon";
 import { ChevronRight, Plus } from "../ui/icons";
 import { MOVE_REFUSED, refusalText } from "@/lib/refusals";
+import { DropGap } from "../ui/DropGap";
 import { Placeholder } from "../ui/Placeholder";
 
 /** The one group of an ungrouped list: every task shown, in the view's order. */
@@ -69,8 +84,13 @@ export const BacklogPageMessage = UiSchema.TaggedEnum({
     lowerHalf: Schema.Boolean,
   },
   DroppedOnGroup: { taskId: Schema.String, groupId: Schema.String },
-  DraggedIntoGroup: { groupId: Schema.String },
+  /** Into a group's free space, below its `count` rows. */
+  DraggedIntoGroup: { groupId: Schema.String, count: Schema.Number },
+  DraggedIntoRow: { groupId: Schema.String, index: Schema.Number },
+  DraggedOverRow: { groupId: Schema.String, index: Schema.Number, lowerHalf: Schema.Boolean },
   DraggedOutOfGroup: { groupId: Schema.String },
+  StartedDraggingRow: { taskId: Schema.String, groupId: Schema.String },
+  EndedDraggingRow: {},
   FailedMove: { reason: Schema.String },
 });
 export type BacklogPageMessage = typeof BacklogPageMessage.Type;
@@ -88,8 +108,8 @@ const BacklogPageDef = Html.component({
     collapsed: Schema.Array(Schema.String),
     /** The "New issue" dialog while open, with the label of the group it was opened from. */
     creating: Schema.NullOr(Schema.Struct({ labelId: Schema.NullOr(Schema.String) })),
-    /** The group a drag is over. */
-    over: Schema.NullOr(Schema.String),
+    /** A drag over the groups: the group lit, where the row would land, the row dragged. */
+    drag: DragState,
     /** Why the last move was refused. */
     error: Schema.NullOr(Schema.String),
     searchCreate: SearchCreate,
@@ -102,7 +122,7 @@ const BacklogPageDef = Html.component({
     labels: { query: GetLabels, args: () => ({}) },
     schedules: { query: GetWorkSchedules, args: () => ({}) },
   },
-  restore: (model) => ({ ...model, creating: null, over: null, error: null, searchCreate: IDLE_SEARCH_CREATE }),
+  restore: (model) => ({ ...model, creating: null, drag: NO_DRAG, error: null, searchCreate: IDLE_SEARCH_CREATE }),
 });
 
 const NO_TASKS: ReadonlyArray<TaskSummary> = [];
@@ -172,18 +192,24 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
   const workdayMinutes = workdayMinutesOn(AsyncResult.getOrElse(h.queries.schedules, () => NO_VERSIONS), today);
   const choices = labelChoices(all, AsyncResult.getOrElse(h.queries.labels, () => NO_LABELS), view.labels);
 
-  const rows = (group: LabelGroup) =>
-    h.div
-      .class(cn("min-h-[2px]", model.over === group.id && "bg-accent/30"))
+  const { drag } = model;
+  const landing = pendingLanding(drag, idsIn(groups));
+  const rows = (group: LabelGroup) => {
+    const gap = listGap(drag, group, view.sort);
+    return h.div
+      .class(cn("min-h-[2px] transition-colors", drag.over === group.id && "bg-accent/30"))
       .dropTarget({ accepts: [TASK_TYPE], dropEffect: "move" })
       .on("drop", ({ data }) => BacklogPageMessage.DroppedOnGroup({ taskId: data[TASK_TYPE] ?? "", groupId: group.id }))
-      .on("dragenter", BacklogPageMessage.DraggedIntoGroup({ groupId: group.id }))
+      .on("dragenter", BacklogPageMessage.DraggedIntoGroup({ groupId: group.id, count: group.tasks.length }))
       .on("dragleave", BacklogPageMessage.DraggedOutOfGroup({ groupId: group.id }))
       .children(
-        group.tasks.map((task) =>
+        group.tasks.map((task, index) =>
           h.div
             .key(task.id)
+            .class(drag.source?.taskId === task.id && "drag-source", landing === task.id && "hidden")
             .draggable({ [TASK_TYPE]: task.id }, { effectAllowed: "move" })
+            .on("dragstart", BacklogPageMessage.StartedDraggingRow({ taskId: task.id, groupId: group.id }))
+            .on("dragend", BacklogPageMessage.EndedDraggingRow())
             .dropTarget({ accepts: [TASK_TYPE], dropEffect: "move" })
             .on("drop", ({ data, y, height }) =>
               BacklogPageMessage.DroppedOnRow({
@@ -193,9 +219,13 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
                 lowerHalf: y > height / 2,
               }),
             )
-            .on("dragenter", BacklogPageMessage.DraggedIntoGroup({ groupId: group.id }))
+            .on("dragenter", BacklogPageMessage.DraggedIntoRow({ groupId: group.id, index }))
+            .on("dragover", ({ y, height }) =>
+              BacklogPageMessage.DraggedOverRow({ groupId: group.id, index, lowerHalf: y > height / 2 }),
+            )
             .on("dragleave", BacklogPageMessage.DraggedOutOfGroup({ groupId: group.id }))
             .children(
+              DropGap(h, { open: gap === index, animates: animates(drag), size: "row", at: task.id }),
               BacklogContextMenu(h, {
                 key: task.id,
                 props: {
@@ -211,7 +241,9 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
               }),
             ),
         ),
+        DropGap(h, { open: gap === group.tasks.length, animates: animates(drag), size: "row", at: "end" }),
       );
+  };
 
   return h.div.class("flex h-full flex-col").children(
     h.div.class("flex items-center gap-3 border-b px-4 py-2").children(
@@ -284,11 +316,21 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
   );
 });
 
-/** What a drop within the list runs, judged against the groups as shown; a refusal says why above the list. */
-const moveCommands = (
+/** The ids of each group's rows, by group id. */
+const idsIn =
+  (groups: ReadonlyArray<LabelGroup>) =>
+  (groupId: string): ReadonlyArray<string> =>
+    groups.find((group) => group.id === groupId)?.tasks.map((task) => task.id) ?? [];
+
+/**
+ * What a drop within the list runs, judged against the groups as shown (a
+ * refusal says why above the list), and the drag after it, whose gap holds
+ * until the list shows the row there.
+ */
+const judgeDrop = (
   $: {
     readonly props: { readonly view: BacklogView };
-    readonly model: { readonly query: string };
+    readonly model: { readonly query: string; readonly drag: DragState };
     readonly queries: Parameters<typeof listOf>[0];
   },
   taskId: string,
@@ -296,13 +338,14 @@ const moveCommands = (
 ) => {
   const { groups } = listOf($.queries, $.props.view, $.model.query);
   const commands = listDrop(groups, taskId, target, $.props.view.sort);
-  return commands.length === 0
-    ? []
-    : [
-        RunCommands.make({ commands }).pipe(
-          reportRefusal((reason) => BacklogPageMessage.FailedMove({ reason })),
-        ),
-      ];
+  if (commands.length === 0) return { drag: dropped($.model.drag), commands: [] };
+  return {
+    // A sorted list opened no gap.
+    drag: $.props.view.sort === "manual" ? droppedOnGap($.model.drag, taskId, idsIn(groups)) : dropped($.model.drag),
+    commands: [
+      RunCommands.make({ commands }).pipe(reportRefusal((reason) => BacklogPageMessage.FailedMove({ reason }))),
+    ],
+  };
 };
 
 /**
@@ -317,7 +360,7 @@ export const BacklogPageNoDeps = BacklogPageDef.make({
     query: "",
     collapsed: [],
     creating: null,
-    over: null,
+    drag: NO_DRAG,
     error: null,
     searchCreate: IDLE_SEARCH_CREATE,
   }),
@@ -345,15 +388,22 @@ export const BacklogPageNoDeps = BacklogPageDef.make({
     ClickedClearFilters: ($) =>
       $.evolve({ query: "" }).emit(BacklogPageEvents.RequestedView({ view: withoutFilters($.props.view) })),
     ClickedTask: ($, { taskId }) => $.run(openTask(taskId)),
-    DroppedOnRow: ($, { taskId, groupId, onTaskId, lowerHalf }) =>
-      $.evolve({ over: null, error: null }).run(
-        ...moveCommands($, taskId, { _tag: "Row", groupId, taskId: onTaskId, lowerHalf }),
-      ),
-    DroppedOnGroup: ($, { taskId, groupId }) =>
-      $.evolve({ over: null, error: null }).run(...moveCommands($, taskId, { _tag: "Group", groupId })),
-    DraggedIntoGroup: ($, { groupId }) => $.evolve({ over: groupId }),
-    DraggedOutOfGroup: ($, { groupId }) => $.evolve({ over: (over) => (over === groupId ? null : over) }),
-    FailedMove: ($, { reason }) => $.evolve({ error: refusalText(reason, MOVE_REFUSED) }),
+    DroppedOnRow: ($, { taskId, groupId, onTaskId, lowerHalf }) => {
+      const { drag, commands } = judgeDrop($, taskId, { _tag: "Row", groupId, taskId: onTaskId, lowerHalf });
+      return $.evolve({ drag, error: null }).run(...commands);
+    },
+    DroppedOnGroup: ($, { taskId, groupId }) => {
+      const { drag, commands } = judgeDrop($, taskId, { _tag: "Group", groupId });
+      return $.evolve({ drag, error: null }).run(...commands);
+    },
+    DraggedIntoGroup: ($, { groupId, count }) => $.evolve({ drag: (drag) => enteredList(drag, groupId, count) }),
+    DraggedIntoRow: ($, { groupId, index }) => $.evolve({ drag: (drag) => enteredTask(drag, groupId, index) }),
+    DraggedOverRow: ($, { groupId, index, lowerHalf }) =>
+      $.evolve({ drag: (drag) => overTask(drag, groupId, index, lowerHalf) }),
+    DraggedOutOfGroup: ($, { groupId }) => $.evolve({ drag: (drag) => leftList(drag, groupId) }),
+    StartedDraggingRow: ($, { taskId, groupId }) => $.evolve({ drag: (drag) => dragStarted(drag, taskId, groupId) }),
+    EndedDraggingRow: ($) => $.evolve({ drag: dragEnded }),
+    FailedMove: ($, { reason }) => $.evolve({ error: refusalText(reason, MOVE_REFUSED), drag: dropped }),
   },
   head: () => [Head.title("Backlog")],
   view: backlogPageView,

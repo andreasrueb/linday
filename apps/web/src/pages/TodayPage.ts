@@ -20,6 +20,21 @@ import { dayHoursText, workSpans } from "@/lib/dayHours";
 import { formatDay, formatMs, formatTaskCount } from "@/lib/format";
 import { workdayMinutesOn } from "@/lib/schedule";
 import { addDays, dayPhase } from "@/lib/time";
+import {
+  animates,
+  DragState,
+  dragEnded,
+  dragStarted,
+  dropped,
+  droppedOnGap,
+  enteredList,
+  enteredTask,
+  gapIn,
+  leftList,
+  NO_DRAG,
+  overTask,
+  pendingLanding,
+} from "@/lib/dragState";
 import { dayOffOn } from "@/lib/timeOff";
 import { type BoardDrop, boardDrop, dragData, type DropTarget, FROM_DAY_TYPE, TASK_TYPE } from "../board/drop";
 import { elapsedSince, EVERY_MINUTE } from "@/lib/tick";
@@ -38,6 +53,7 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { AlertTriangle, ChevronLeft, ChevronRight } from "../ui/icons";
 import { MOVE_REFUSED, refusalText } from "@/lib/refusals";
+import { DropGap } from "../ui/DropGap";
 import { Placeholder } from "../ui/Placeholder";
 
 const localZone = DateTime.zoneMakeLocal();
@@ -63,8 +79,13 @@ export const TodayPageMessage = UiSchema.TaggedEnum({
     lowerHalf: Schema.Boolean,
   },
   DroppedOnColumn: { taskId: Schema.String, from: Schema.NullOr(Schema.String), column: BoardColumnSchema },
-  DraggedIntoColumn: { column: BoardColumnSchema },
+  /** Into a column's free space, below its `count` cards. */
+  DraggedIntoColumn: { column: BoardColumnSchema, count: Schema.Number },
+  DraggedIntoCard: { column: BoardColumnSchema, index: Schema.Number },
+  DraggedOverCard: { column: BoardColumnSchema, index: Schema.Number, lowerHalf: Schema.Boolean },
   DraggedOutOfColumn: { column: BoardColumnSchema },
+  StartedDraggingCard: { taskId: Schema.String, column: BoardColumnSchema },
+  EndedDraggingCard: {},
   ClickedCancelStart: {},
   ClickedStartNow: {},
   FailedMoveOnBoard: { reason: Schema.String },
@@ -83,8 +104,8 @@ const TodayPageDef = Html.component({
   model: Schema.Struct({
     /** The day shown; the arrows step through days without changing the address. */
     day: Schema.String,
-    /** The column a drag is over, highlighted. */
-    over: Schema.NullOr(BoardColumnSchema),
+    /** A drag over the columns: the column lit, where the card would land, the card dragged from here. */
+    drag: DragState,
     /** Why the last move was refused. */
     error: Schema.NullOr(Schema.String),
     /** A drop that would start work on another day's board, waiting for "Start now". */
@@ -111,7 +132,7 @@ const TodayPageDef = Html.component({
     },
   },
   // A refusal, a drag and a question belong to the moment, not to a history entry.
-  restore: (model) => ({ ...model, over: null, error: null, pendingStart: null }),
+  restore: (model) => ({ ...model, drag: NO_DRAG, error: null, pendingStart: null }),
 });
 
 const NO_KEYS: ReadonlyMap<string, string> = new Map();
@@ -129,29 +150,40 @@ const move = (day: string, commands: ReadonlyArray<LindayCommand>, nowMs: number
 
 interface DropState {
   readonly props: { readonly today: string };
-  readonly model: { readonly day: string };
+  readonly model: { readonly day: string; readonly drag: DragState };
   readonly queries: {
     readonly board: AsyncResult.AsyncResult<ReadonlyArray<BoardItem>, never>;
     readonly now: AsyncResult.AsyncResult<number, never>;
   };
 }
 
+/** The board's cards as shown. */
+const shownCards = ($: DropState) =>
+  cardsOf(
+    AsyncResult.getOrElse($.queries.board, () => NO_ITEMS),
+    $.model.day,
+    $.props.today,
+    AsyncResult.getOrElse($.queries.now, () => 0),
+  );
+
+/** The ids of a column's cards, in board order. */
+const idsIn =
+  (cards: ReadonlyArray<Card>) =>
+  (column: string): ReadonlyArray<string> =>
+    cards.filter((card) => card.column === column).map((card) => card.item.task.id);
+
 /** What a drop does, judged against the board as shown. */
 const judgeDrop = (
   $: DropState,
   drop: { readonly taskId: string; readonly from: string | null },
   target: DropTarget,
-): BoardDrop => {
-  const { day } = $.model;
-  const nowMs = AsyncResult.getOrElse($.queries.now, () => 0);
-  const cards = cardsOf(AsyncResult.getOrElse($.queries.board, () => NO_ITEMS), day, $.props.today, nowMs);
-  return boardDrop(cards, drop.taskId, drop.from, target, day, $.props.today);
-};
+): BoardDrop => boardDrop(shownCards($), drop.taskId, drop.from, target, $.model.day, $.props.today);
 
 /** The Model's change for a judged drop, and the move it makes (the board is shown once the time is read). */
-const afterDrop = ($: DropState, result: BoardDrop) => ({
+const afterDrop = ($: DropState, taskId: string, result: BoardDrop) => ({
   fields: {
-    over: null,
+    // A move here keeps its gap until the board shows it; one waiting for "Start now" lands on today's board.
+    drag: result._tag === "Move" ? droppedOnGap($.model.drag, taskId, idsIn(shownCards($))) : dropped($.model.drag),
     pendingStart: (pending: ReadonlyArray<LindayCommand> | null) =>
       result._tag === "ConfirmStart" ? result.commands : pending,
     error: (error: string | null) => (result._tag === "Move" ? null : error),
@@ -226,20 +258,23 @@ const BoardColumnView = (
   options: {
     readonly column: (typeof COLUMNS)[number];
     readonly cards: ReadonlyArray<Card>;
-    readonly over: boolean;
+    readonly drag: DragState;
+    /** The card dropped on a gap that the board does not show there yet, hidden where it was. */
+    readonly landing: string | null;
     readonly day: string;
     readonly keys: ReadonlyMap<string, string>;
     readonly workdayMinutes: number;
   },
 ) => {
-  const { column, cards, over, day, keys, workdayMinutes } = options;
+  const { column, cards, drag, landing, day, keys, workdayMinutes } = options;
+  const gap = gapIn(drag, column.id, cards.map((card) => card.item.task.id));
   return h.section
     .key(column.id)
     .attr("aria-label", column.label)
     .class("flex flex-1 flex-col border-r last:border-r-0")
     .dropTarget({ accepts: [TASK_TYPE], dropEffect: "move" })
     .on("drop", ({ data }) => TodayPageMessage.DroppedOnColumn({ ...dragData(data), column: column.id }))
-    .on("dragenter", TodayPageMessage.DraggedIntoColumn({ column: column.id }))
+    .on("dragenter", TodayPageMessage.DraggedIntoColumn({ column: column.id, count: cards.length }))
     .on("dragleave", TodayPageMessage.DraggedOutOfColumn({ column: column.id }))
     .children(
       h.div.class("border-b px-3 py-2").children(
@@ -252,23 +287,39 @@ const BoardColumnView = (
             .children(String(cards.length)),
         ),
       ),
-      h.div.class("min-h-0 flex-1 overflow-y-auto p-1", over && "bg-accent/30").children(
-        h.div.class("flex flex-col").children(
-          cards.map((card) => {
-            const { task } = card.item;
-            return TaskCard(h, { card, issueKey: keys.get(task.id), workdayMinutes })
-              .key(task.id)
-              .draggable({ [TASK_TYPE]: task.id, [FROM_DAY_TYPE]: day }, { effectAllowed: "move" })
-              .dropTarget({ accepts: [TASK_TYPE], dropEffect: "move" })
-              .on("drop", ({ data, y, height }) =>
-                TodayPageMessage.DroppedOnCard({ ...dragData(data), onTaskId: task.id, lowerHalf: y > height / 2 }),
-              )
-              .on("dragenter", TodayPageMessage.DraggedIntoColumn({ column: card.column }))
-              .on("dragleave", TodayPageMessage.DraggedOutOfColumn({ column: card.column }))
-              .on("click", TodayPageMessage.ClickedCard({ taskId: task.id }));
-          }),
+      h.div
+        .class("min-h-0 flex-1 overflow-y-auto p-1 transition-colors", drag.over === column.id && "bg-accent/30")
+        .children(
+          h.div.class("flex flex-col").children(
+            cards.map((card, index) => {
+              const { task } = card.item;
+              return h.div
+                .key(task.id)
+                .class("pb-2", drag.source?.taskId === task.id && "drag-source", landing === task.id && "hidden")
+                .draggable({ [TASK_TYPE]: task.id, [FROM_DAY_TYPE]: day }, { effectAllowed: "move" })
+                .on("dragstart", TodayPageMessage.StartedDraggingCard({ taskId: task.id, column: column.id }))
+                .on("dragend", TodayPageMessage.EndedDraggingCard())
+                .dropTarget({ accepts: [TASK_TYPE], dropEffect: "move" })
+                // The gap opened above the card belongs to it, so the drop lands where the gap shows.
+                .on("drop", ({ data, y, height }) =>
+                  TodayPageMessage.DroppedOnCard({ ...dragData(data), onTaskId: task.id, lowerHalf: y > height / 2 }),
+                )
+                .on("dragenter", TodayPageMessage.DraggedIntoCard({ column: column.id, index }))
+                .on("dragover", ({ y, height }) =>
+                  TodayPageMessage.DraggedOverCard({ column: column.id, index, lowerHalf: y > height / 2 }),
+                )
+                .on("dragleave", TodayPageMessage.DraggedOutOfColumn({ column: column.id }))
+                .children(
+                  DropGap(h, { open: gap === index, animates: animates(drag), size: "card", at: task.id }),
+                  TaskCard(h, { card, issueKey: keys.get(task.id), workdayMinutes }).on(
+                    "click",
+                    TodayPageMessage.ClickedCard({ taskId: task.id }),
+                  ),
+                );
+            }),
+            DropGap(h, { open: gap === cards.length, animates: animates(drag), size: "card", at: "end" }),
+          ),
         ),
-      ),
     );
 };
 
@@ -321,6 +372,7 @@ const todayPageView = TodayPageDef.view((h, model) => {
       const keys = AsyncResult.getOrElse(h.queries.keys, () => NO_KEYS);
       const workdayMinutes = workdayMinutesOn(versions, today);
       const cards = cardsOf(items, day, today, nowMs);
+      const landing = pendingLanding(model.drag, idsIn(cards));
       return h.div.class("flex h-full flex-col").children(
         DayHeader(h, { day, today, cards, items, nowMs, versions, timeOff }),
         model.error !== null &&
@@ -333,7 +385,8 @@ const todayPageView = TodayPageDef.view((h, model) => {
             BoardColumnView(h, {
               column,
               cards: cards.filter((card) => card.column === column.id),
-              over: model.over === column.id,
+              drag: model.drag,
+              landing,
               day,
               keys,
               workdayMinutes,
@@ -347,7 +400,7 @@ const todayPageView = TodayPageDef.view((h, model) => {
 });
 
 /** Another day: a question asked for the old day goes with it. */
-const toDay = (day: string) => ({ day, pendingStart: null, error: null, over: null });
+const toDay = (day: string) => ({ day, pendingStart: null, error: null, drag: NO_DRAG });
 
 /**
  * A day's board: the day with arrows to the days around it and its name back
@@ -358,7 +411,7 @@ const toDay = (day: string) => ({ day, pendingStart: null, error: null, over: nu
  * board asks first. A click opens the task.
  */
 export const TodayPageNoDeps = TodayPageDef.make({
-  init: ($) => ({ day: $.props.initialDay, over: null, error: null, pendingStart: null }),
+  init: ($) => ({ day: $.props.initialDay, drag: NO_DRAG, error: null, pendingStart: null }),
   update: {
     ClickedPreviousDay: ($) => $.evolve(toDay(addDays($.model.day, -1))),
     ClickedNextDay: ($) => $.evolve(toDay(addDays($.model.day, 1))),
@@ -368,16 +421,26 @@ export const TodayPageNoDeps = TodayPageDef.make({
     DroppedOnCard: ($, drop) => {
       const { fields, commands } = afterDrop(
         $,
+        drop.taskId,
         judgeDrop($, drop, { _tag: "Card", taskId: drop.onTaskId, lowerHalf: drop.lowerHalf }),
       );
       return $.evolve(fields).run(...commands);
     },
     DroppedOnColumn: ($, drop) => {
-      const { fields, commands } = afterDrop($, judgeDrop($, drop, { _tag: "Column", column: drop.column }));
+      const { fields, commands } = afterDrop(
+        $,
+        drop.taskId,
+        judgeDrop($, drop, { _tag: "Column", column: drop.column }),
+      );
       return $.evolve(fields).run(...commands);
     },
-    DraggedIntoColumn: ($, { column }) => $.evolve({ over: column }),
-    DraggedOutOfColumn: ($, { column }) => $.evolve({ over: (over) => (over === column ? null : over) }),
+    DraggedIntoColumn: ($, { column, count }) => $.evolve({ drag: (drag) => enteredList(drag, column, count) }),
+    DraggedIntoCard: ($, { column, index }) => $.evolve({ drag: (drag) => enteredTask(drag, column, index) }),
+    DraggedOverCard: ($, { column, index, lowerHalf }) =>
+      $.evolve({ drag: (drag) => overTask(drag, column, index, lowerHalf) }),
+    DraggedOutOfColumn: ($, { column }) => $.evolve({ drag: (drag) => leftList(drag, column) }),
+    StartedDraggingCard: ($, { taskId, column }) => $.evolve({ drag: (drag) => dragStarted(drag, taskId, column) }),
+    EndedDraggingCard: ($) => $.evolve({ drag: dragEnded }),
     ClickedCancelStart: ($) => $.evolve({ pendingStart: null }),
     ClickedStartNow: ($) =>
       $.model.pendingStart === null
@@ -385,7 +448,7 @@ export const TodayPageNoDeps = TodayPageDef.make({
         : $.evolve({ pendingStart: null, error: null }).run(
             move($.model.day, $.model.pendingStart, AsyncResult.getOrElse($.queries.now, () => 0)),
           ),
-    FailedMoveOnBoard: ($, { reason }) => $.evolve({ error: refusalText(reason, MOVE_REFUSED) }),
+    FailedMoveOnBoard: ($, { reason }) => $.evolve({ error: refusalText(reason, MOVE_REFUSED), drag: dropped }),
   },
   head: () => [Head.title("Today")],
   view: todayPageView,
