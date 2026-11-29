@@ -14,6 +14,7 @@ import type { IntegrationDescriptor } from "@/data/integrations";
 import { findAll, findOne, run } from "@/data/rows";
 import type { TableName } from "@/data/schema";
 import { SealedSecret, type SecretUnavailable, SecretVault } from "@/data/secrets";
+import { interruptIfReplaced, StorageGuard } from "@/data/StorageGuard";
 import { LinearApi, type LinearError, type LinearKey, type LinearTeam } from "./LinearApi";
 import { LINEAR, type Link, LinkState, type LocalTask, planSync, RemoteSnapshot, type SyncStep, taskIdOf } from "./plan";
 
@@ -93,10 +94,11 @@ export class LinearSync extends Context.Service<
     /**
      * Pulls issues and applies them. Never fails: problems are stored as the
      * connection's last error. Does nothing when not connected or while
-     * another sync runs.
+     * another sync runs; stops applying once the connection is gone. After an
+     * import or reset it is interrupted and writes nothing.
      */
     readonly sync: Effect.Effect<void>;
-    /** Forgets the key and the links; the tasks stay as local tasks. */
+    /** Forgets the key and the links, after a running sync; the tasks stay as local tasks. */
     readonly disconnect: Effect.Effect<void>;
     link(taskId: string): Effect.Effect<Option.Option<TaskLink>>;
     /** Issue keys (`ENG-58`) of linked tasks, by task id. */
@@ -111,11 +113,12 @@ export class LinearSync extends Context.Service<
       const vault = yield* SecretVault;
       const commands = yield* Commands;
       const reactivity = yield* Reactivity.Reactivity;
+      const { replaced } = yield* StorageGuard;
       const oneAtATime = yield* Semaphore.make(1);
 
-      /** One transaction; inside it, invalidations wait for the commit. */
+      /** One transaction, refused after an import or reset; inside it, invalidations wait for the commit. */
       const transactional = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        sql.withTransaction(effect).pipe(
+        sql.withTransaction(Effect.andThen(interruptIfReplaced(replaced), effect)).pipe(
           Effect.catchTag("SqlError", Effect.die),
           Effect.provideService(Reactivity.Reactivity, reactivity),
         );
@@ -220,8 +223,13 @@ export class LinearSync extends Context.Service<
         yield* invalidate(CONNECTIONS);
       }, transactional);
 
-      /** One issue's commands and its link, together or not at all. */
+      /**
+       * One issue's commands and its link, together or not at all. Nothing
+       * when the connection is gone meanwhile (`false`), so a late step cannot
+       * bring back links a disconnect removed.
+       */
       const applyStep = Effect.fnUntraced(function* (step: SyncStep) {
+        if (Option.isNone(yield* loadConnection())) return false;
         yield* commands.executeAll(step.commands, origin);
         if (step.link?._tag === "Remove") {
           yield* run(sql`DELETE FROM integration_task_links
@@ -240,6 +248,7 @@ export class LinearSync extends Context.Service<
             ON CONFLICT (integration_id, task_id) DO UPDATE SET remote = excluded.remote, state = excluded.state`);
           yield* invalidate(LINKS);
         }
+        return true;
       }, transactional);
 
       /** Fetches everything first, so a failed request changes nothing; then applies issue by issue. */
@@ -279,11 +288,15 @@ export class LinearSync extends Context.Service<
         });
         const refused: string[] = [];
         for (const step of steps) {
-          yield* applyStep(step).pipe(
+          const applied = yield* applyStep(step).pipe(
             Effect.catchTag("CommandRejected", (error) =>
-              Effect.sync(() => refused.push(`${step.identifier} (${error.reason._tag})`)),
+              Effect.sync(() => {
+                refused.push(`${step.identifier} (${error.reason._tag})`);
+                return true;
+              }),
             ),
           );
+          if (!applied) break;
         }
         return refused;
       });
@@ -309,11 +322,16 @@ export class LinearSync extends Context.Service<
 
       const sync = oneAtATime.withPermitsIfAvailable(1)(syncOnce).pipe(Effect.asVoid, Effect.withSpan("LinearSync.sync"));
 
-      const disconnect = Effect.gen(function* () {
-        yield* run(sql`DELETE FROM integration_task_links WHERE integration_id = ${LINEAR}`);
-        yield* run(sql`DELETE FROM integration_connections WHERE integration_id = ${LINEAR}`);
-        yield* invalidate([...CONNECTIONS, ...LINKS]);
-      }).pipe(transactional, Effect.withSpan("LinearSync.disconnect"));
+      // Waits for a running sync, which would otherwise write links after this.
+      const disconnect = oneAtATime
+        .withPermits(1)(
+          Effect.gen(function* () {
+            yield* run(sql`DELETE FROM integration_task_links WHERE integration_id = ${LINEAR}`);
+            yield* run(sql`DELETE FROM integration_connections WHERE integration_id = ${LINEAR}`);
+            yield* invalidate([...CONNECTIONS, ...LINKS]);
+          }).pipe(transactional),
+        )
+        .pipe(Effect.withSpan("LinearSync.disconnect"));
 
       const link = Effect.fn("LinearSync.link")(function* (taskId: string) {
         return Option.map(yield* loadLink(taskId), (row): TaskLink => ({ state: row.state, remote: row.remote }));

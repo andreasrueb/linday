@@ -89,7 +89,10 @@ export const EditTimeEntry = Schema.TaggedStruct("EditTimeEntry", {
 });
 export const DeleteTimeEntry = Schema.TaggedStruct("DeleteTimeEntry", { entryId: Schema.String });
 
-/** Stops a timer left running at midnight and carries unfinished tasks to today. */
+/**
+ * Carries unfinished tasks to today. Like every command, it first stops a
+ * timer left running at midnight.
+ */
 export const DayChange = Schema.TaggedStruct("DayChange", {});
 
 /** Saves the schedule version starting on its `effectiveFrom`, replacing one that starts that day. */

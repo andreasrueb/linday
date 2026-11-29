@@ -3,7 +3,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Timer } from "lucide-react";
-import { dayOf } from "@linday/shared";
+import { dayOf, runningMs } from "@linday/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { commandFn, rejectionReason, runningTimerAtom } from "@/atoms/data";
@@ -24,7 +24,7 @@ export function RunningTimerBanner() {
   const [stopAt, setStopAt] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  if (running === null || now - running.runningSinceMs < LONG_RUNNING_MS) return null;
+  if (running === null || runningMs(running.runningSinceMs, now, localZone) < LONG_RUNNING_MS) return null;
 
   const stopAtMs = localTimeToMs(dayOf(running.runningSinceMs, localZone), stopAt, localZone);
   const pause = async (atMs?: number) => {
@@ -46,7 +46,7 @@ export function RunningTimerBanner() {
       <Timer className="h-3.5 w-3.5 shrink-0" />
       <span>
         &ldquo;{running.title}&rdquo; has been running since {formatClock(running.runningSinceMs)} (
-        {formatMs(now - running.runningSinceMs)}).
+        {formatMs(runningMs(running.runningSinceMs, now, localZone))}).
       </span>
       <div className="ml-auto flex items-center gap-1.5">
         <Input

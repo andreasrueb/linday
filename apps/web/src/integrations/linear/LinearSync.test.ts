@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -50,9 +52,11 @@ interface Workspace {
   issues: LinearIssue[];
   /** API calls that fail as if Linear were down. */
   unavailable: ReadonlyArray<keyof LinearApi["Service"]>;
+  /** Runs inside the next `issues` call, while the sync's fetch is pending: the user acts meanwhile. */
+  duringIssues: Effect.Effect<void> | null;
 }
 
-const workspace = (issues: LinearIssue[]): Workspace => ({ issues, unavailable: [] });
+const workspace = (issues: LinearIssue[]): Workspace => ({ issues, unavailable: [], duringIssues: null });
 
 const move = (ws: Workspace, n: number, overrides: Partial<LinearIssue>) =>
   Effect.sync(() => {
@@ -89,6 +93,9 @@ const fakeLinear = (ws: Workspace) => {
       }),
       issues: Effect.fn("fake.issues")(function* (key: LinearKey, ids: ReadonlyArray<string>) {
         yield* check("issues", key);
+        const during = ws.duringIssues;
+        ws.duringIssues = null;
+        if (during !== null) yield* during;
         return ws.issues.filter((i) => ids.includes(i.id));
       }),
       startedStates: Effect.fn("fake.startedStates")(function* (key: LinearKey, teamIds: ReadonlyArray<string>) {
@@ -368,6 +375,84 @@ test("a reset removes the Linear key, the connection and the links with the data
     }),
   );
   expect(result).toEqual([{ secrets: 0, connections: 0, links: 0 }]);
+});
+
+test("a disconnect while a sync is fetching waits for it, so no link of that sync stays behind", async () => {
+  const ws = workspace([issue(1)]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      let disconnecting: Fiber.Fiber<void> | null = null;
+      ws.duringIssues = Effect.gen(function* () {
+        disconnecting = yield* Effect.forkChild(linear.disconnect);
+        // A disconnect that does not wait is done within a few turns; one that waits stays blocked.
+        for (let turn = 0; turn < 20; turn++) {
+          const connections = yield* sql`SELECT 1 FROM integration_connections`.pipe(Effect.orDie);
+          if (connections.length === 0) break;
+          yield* Effect.yieldNow;
+        }
+      });
+      yield* linear.sync;
+      if (disconnecting !== null) yield* Fiber.join(disconnecting);
+      return { ...(yield* state), connection: yield* linear.connection };
+    }),
+  );
+  expect(result).toEqual({
+    // The task stays as a local task, as after any disconnect.
+    tasks: [{ id: "linear:issue-1", title: "Issue 1", status: "ready", running: 0 }],
+    days: [],
+    links: [],
+    connection: Option.none(),
+  });
+});
+
+test("a sync whose connection is gone before it applies writes no task and no link", async () => {
+  const ws = workspace([issue(1), issue(2)]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* at("2026-11-03T09:00");
+      yield* connected;
+      // As a disconnect or reset that did not wait for the sync would leave it.
+      ws.duringIssues = sql`DELETE FROM integration_connections`.pipe(Effect.orDie, Effect.asVoid);
+      yield* (yield* LinearSync).sync;
+      return yield* state;
+    }),
+  );
+  expect(result).toEqual({ tasks: [], days: [], links: [] });
+});
+
+test("an import while a sync is fetching stops the sync: it writes nothing into the imported data", async () => {
+  const ws = workspace([issue(1)]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const admin = yield* Admin;
+      yield* at("2026-11-03T09:00");
+      yield* (yield* Commands).execute({ _tag: "CreateTask", id: "mine", title: "My own task" });
+      const linear = yield* connected;
+      const backup = yield* admin.exportSnapshot;
+      ws.duringIssues = admin.importSnapshot(backup, { dryRun: false }).pipe(Effect.orDie, Effect.asVoid);
+      const exit = yield* Effect.exit(linear.sync);
+      return {
+        interrupted: Exit.hasInterrupts(exit),
+        ...(yield* state),
+        outcome: yield* sql`SELECT last_sync_at_ms, last_error FROM integration_connections`,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    interrupted: true,
+    tasks: [{ id: "mine", title: "My own task", status: "ready", running: 0 }],
+    days: [],
+    links: [],
+    outcome: [{ lastSyncAtMs: null, lastError: null }],
+  });
 });
 
 test("in the desktop app the key is stored encrypted and decrypted for every sync", async () => {

@@ -35,7 +35,7 @@ describe("timer", () => {
     const b = snapshot(task("b", { status: "started" }), { days: [row("b", TODAY, { position: 2000 })] });
     expect(changes({ _tag: "Start", taskId: "b" }, context([a, b]), env(NOW))).toEqual([
       { _tag: "InsertEntry", entry: { ...interval("new:0", "a", "2026-11-03T09:00", NOW) } },
-      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: now, discarded: false },
+      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: now, discarded: false, midnight: false },
       { _tag: "StartTimer", taskId: "b", atMs: now },
     ]);
   });
@@ -75,13 +75,14 @@ describe("timer", () => {
         startedAtMs: at("2026-11-03T09:00"),
         atMs: at("2026-11-03T09:30"),
         discarded: false,
+        midnight: false,
       },
     ]);
   });
 
   test("a pause at the start instant writes no entry, and a pause outside the segment is refused", () => {
     expect(changes({ _tag: "Pause", taskId: "a", atMs: at("2026-11-03T09:00") }, running(), env(NOW))).toEqual([
-      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: at("2026-11-03T09:00"), discarded: false },
+      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: at("2026-11-03T09:00"), discarded: false, midnight: false },
     ]);
     expect([
       rejection({ _tag: "Pause", taskId: "a", atMs: at("2026-11-03T08:59") }, running(), env(NOW)),
@@ -103,7 +104,7 @@ describe("timer", () => {
 
   test("discarding the running segment stops the timer without keeping time", () => {
     expect(changes({ _tag: "DiscardRunningSegment", taskId: "a" }, running(), env(NOW))).toEqual([
-      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: now, discarded: true },
+      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: now, discarded: true, midnight: false },
     ]);
   });
 });
@@ -117,7 +118,7 @@ describe("finish and reopen", () => {
     });
     expect(changes({ _tag: "Finish", taskId: "a" }, context([a]), env(NOW))).toEqual([
       { _tag: "InsertEntry", entry: interval("new:0", "a", "2026-11-03T09:00", NOW) },
-      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: now, discarded: false },
+      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: now, discarded: false, midnight: false },
       { _tag: "SetStatus", taskId: "a", from: "started", to: "done", doneAtMs: now, doneDay: TODAY },
       { _tag: "AppendTransition", taskId: "a", from: "started", to: "done", atMs: now, day: TODAY },
       {
@@ -199,7 +200,7 @@ describe("planning", () => {
     ]);
     expect(changes({ _tag: "Unplan", taskId: "a", day: TODAY }, ctx, env(NOW))).toEqual([
       { _tag: "InsertEntry", entry: interval("new:0", "a", "2026-11-03T09:00", NOW) },
-      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: now, discarded: false },
+      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: now, discarded: false, midnight: false },
       { _tag: "UpdateDay", before: row("a", TODAY), after: row("a", TODAY, { kind: "unplanned" }) },
     ]);
   });
@@ -399,6 +400,7 @@ describe("day change", () => {
         startedAtMs: at("2026-11-02T23:50"),
         atMs: at("2026-11-03T00:00"),
         discarded: false,
+        midnight: true,
       },
       { _tag: "InsertDay", row: row("a", TODAY, { kind: "carried", createdAtMs: at("2026-11-03T08:00") }) },
     ]);
@@ -441,6 +443,145 @@ describe("day change", () => {
   });
 });
 
+describe("the midnight stop before any command", () => {
+  // The app has not noticed the new day yet: no DayChange ran since the timer started yesterday.
+  const MORNING = "2026-11-03T08:00";
+  const midnight = at("2026-11-03T00:00");
+  const night = (since = "2026-11-02T22:00") =>
+    context([
+      snapshot(task("a", { status: "started", runningSinceMs: at(since) }), { days: [row("a", since.slice(0, 10))] }),
+      snapshot(task("b", { status: "started" }), { days: [row("b", TODAY, { position: 2000 })] }),
+    ]);
+  const bookedToMidnight = [
+    { _tag: "InsertEntry", entry: interval("new:0", "a", "2026-11-02T22:00", "2026-11-03T00:00") },
+    {
+      _tag: "StopTimer",
+      taskId: "a",
+      startedAtMs: at("2026-11-02T22:00"),
+      atMs: midnight,
+      discarded: false,
+      midnight: true,
+    },
+  ] as const;
+
+  test("a pause in the morning books the running segment up to midnight, not the night", () => {
+    expect(changes({ _tag: "Pause", taskId: "a" }, night(), env(MORNING))).toEqual([...bookedToMidnight]);
+  });
+
+  test("finishing in the morning books up to midnight and finishes the task today", () => {
+    expect(changes({ _tag: "Finish", taskId: "a" }, night(), env(MORNING))).toEqual([
+      ...bookedToMidnight,
+      { _tag: "SetStatus", taskId: "a", from: "started", to: "done", doneAtMs: at(MORNING), doneDay: TODAY },
+      { _tag: "AppendTransition", taskId: "a", from: "started", to: "done", atMs: at(MORNING), day: TODAY },
+      { _tag: "InsertDay", row: row("a", TODAY, { kind: "worked", position: 3000, createdAtMs: at(MORNING) }) },
+    ]);
+  });
+
+  test("starting another task in the morning books up to midnight, then starts it now", () => {
+    expect(changes({ _tag: "Start", taskId: "b" }, night(), env(MORNING))).toEqual([
+      ...bookedToMidnight,
+      { _tag: "StartTimer", taskId: "b", atMs: at(MORNING) },
+    ]);
+  });
+
+  test("a command that does not touch the timer stops it at midnight too", () => {
+    expect(changes({ _tag: "UpdateTask", taskId: "b", title: "Renamed" }, night(), env(MORNING))).toEqual([
+      ...bookedToMidnight,
+      {
+        _tag: "UpdateTaskContent",
+        taskId: "b",
+        before: { title: "Task b", description: null, estimateMinutes: null },
+        after: { title: "Renamed", description: null, estimateMinutes: null },
+        updatedAtMs: at(MORNING),
+      },
+    ]);
+  });
+
+  test("a pause at an earlier time is kept, and throwing the segment away keeps none of it", () => {
+    expect(changes({ _tag: "Pause", taskId: "a", atMs: at("2026-11-02T23:00") }, night(), env(MORNING))).toEqual([
+      { _tag: "InsertEntry", entry: interval("new:0", "a", "2026-11-02T22:00", "2026-11-02T23:00") },
+      {
+        _tag: "StopTimer",
+        taskId: "a",
+        startedAtMs: at("2026-11-02T22:00"),
+        atMs: at("2026-11-02T23:00"),
+        discarded: false,
+        midnight: false,
+      },
+    ]);
+    const discarded = {
+      _tag: "StopTimer",
+      taskId: "a",
+      startedAtMs: at("2026-11-02T22:00"),
+      atMs: at(MORNING),
+      discarded: true,
+      midnight: false,
+    } as const;
+    expect(changes({ _tag: "DiscardRunningSegment", taskId: "a" }, night(), env(MORNING))).toEqual([discarded]);
+    const ctx = night();
+    expect(changes({ _tag: "DeleteTask", taskId: "a" }, ctx, env(MORNING))).toEqual([
+      discarded,
+      { _tag: "DeleteTask", task: ctx.tasks.get("a")!.task, entries: [], days: [row("a", "2026-11-02")] },
+    ]);
+  });
+
+  test("the start of a timer that stopped at midnight can no longer be moved", () => {
+    expect(rejection({ _tag: "CorrectRunningStart", taskId: "a", atMs: at("2026-11-03T07:30") }, night(), env(MORNING))).toEqual({
+      _tag: "NotRunning",
+      taskId: "a",
+    });
+  });
+
+  test("time added in the booked part is refused as an overlap; time in the night is not", () => {
+    const add = (from: string, to: string) =>
+      ({ _tag: "AddTimeEntry", id: "m1", taskId: "b", time: { _tag: "Interval", startedAtMs: at(from), endedAtMs: at(to) } }) as const;
+    expect(rejection(add("2026-11-02T22:30", "2026-11-02T23:00"), night(), env(MORNING))).toEqual({ _tag: "TimeOverlap" });
+    expect(changes(add("2026-11-03T01:00", "2026-11-03T02:00"), night(), env(MORNING)).map((c) => c._tag)).toEqual([
+      "InsertEntry",
+      "StopTimer",
+      "InsertEntry",
+    ]);
+  });
+
+  test("a timer started at or after midnight is left alone; one reaching midnight right now stops there", () => {
+    expect(changes({ _tag: "Pause", taskId: "a" }, night("2026-11-03T00:00"), env(MORNING))).toEqual([
+      { _tag: "InsertEntry", entry: interval("new:0", "a", "2026-11-03T00:00", MORNING) },
+      { _tag: "StopTimer", taskId: "a", startedAtMs: midnight, atMs: at(MORNING), discarded: false, midnight: false },
+    ]);
+    expect(changes({ _tag: "UpdateTask", taskId: "b", title: "Renamed" }, night("2026-11-02T23:00"), env("2026-11-03T00:00"))
+      .slice(0, 2)).toEqual([
+      { _tag: "InsertEntry", entry: interval("new:0", "a", "2026-11-02T23:00", "2026-11-03T00:00") },
+      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-02T23:00"), atMs: midnight, discarded: false, midnight: true },
+    ]);
+  });
+
+  test("on the day summer time ends, the booked part runs to midnight over 25 hours", () => {
+    // Zurich leaves summer time on 25 October 2026 at 03:00: 01:00 to midnight is 24 hours.
+    expect(changes({ _tag: "Pause", taskId: "a" }, night("2026-10-25T01:00"), env("2026-10-26T08:00"))).toEqual([
+      {
+        _tag: "InsertEntry",
+        entry: {
+          id: "new:0",
+          taskId: "a",
+          day: "2026-10-25",
+          startedAtMs: at("2026-10-25T01:00"),
+          endedAtMs: at("2026-10-26T00:00"),
+          durationMs: minutes(24 * 60),
+          source: "timer",
+        },
+      },
+      {
+        _tag: "StopTimer",
+        taskId: "a",
+        startedAtMs: at("2026-10-25T01:00"),
+        atMs: at("2026-10-26T00:00"),
+        discarded: false,
+        midnight: true,
+      },
+    ]);
+  });
+});
+
 describe("tasks and labels", () => {
   test("a task is created ready at the end of the backlog, and a retry with the same id is a no-op", () => {
     const ctx = context([], { taskPositions: [{ id: "x", position: 4000 }] });
@@ -468,7 +609,7 @@ describe("tasks and labels", () => {
     const t = task("a", { status: "started", runningSinceMs: at("2026-11-03T09:00") });
     const ctx = context([snapshot(t, { days: [row("a", TODAY)], entries: [entry] })]);
     expect(changes({ _tag: "DeleteTask", taskId: "a" }, ctx, env(NOW))).toEqual([
-      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: now, discarded: true },
+      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: now, discarded: true, midnight: false },
       { _tag: "DeleteTask", task: t, entries: [entry], days: [row("a", TODAY)] },
     ]);
   });

@@ -15,11 +15,13 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { Channels } from "./channels";
+import { afterRendererGone } from "./crashes";
 import {
   type ContinueOffer,
   ContinueReport,
@@ -65,9 +67,13 @@ let tray: Tray | null = null;
 let running: RunningTimer | null = null;
 let offer: ContinueOffer | null = null;
 let quitting = false;
+/** When the window's renderer last crashed, as `afterRendererGone` keeps them. */
+let crashes: ReadonlyArray<number> = [];
 
 const showWindow = () => {
   if (window === null) return;
+  // A page that kept crashing, and so was not loaded again, is when the user asks for the window.
+  if (window.webContents.isCrashed()) window.webContents.reload();
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
@@ -108,12 +114,30 @@ const createWindow = () => {
     if (new URL(url).origin !== origin) event.preventDefault();
   });
 
+  // The renderer holds the database and is the menu bar's only source. When it
+  // crashes, the menu bar forgets the timer at once (it would keep counting,
+  // and Pause would go to a dead page), and the page loads again, which
+  // reports the timer anew, unless it keeps crashing.
+  win.webContents.on("render-process-gone", (_event, details) => {
+    if (quitting) return;
+    const decision = afterRendererGone(crashes, details.reason, Effect.runSync(Clock.currentTimeMillis));
+    if (decision === null) return;
+    crashes = decision.crashes;
+    running = null;
+    offer = null;
+    buildTrayMenu();
+    Effect.runSync(renderTray);
+    if (decision.reload) win.webContents.reload();
+  });
+
   void win.loadURL(START_URL);
   return win;
 };
 
+const localZone = DateTime.zoneMakeLocal();
+
 const renderTray = Effect.map(Clock.currentTimeMillis, (nowMs) =>
-  tray?.setTitle(trayTitle(running, nowMs), { fontType: "monospacedDigit" }),
+  tray?.setTitle(trayTitle(running, nowMs, localZone), { fontType: "monospacedDigit" }),
 );
 
 let trayMenu: Menu | null = null;

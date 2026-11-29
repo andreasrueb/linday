@@ -57,13 +57,18 @@ export type Change =
       readonly day: string;
     }
   | { readonly _tag: "StartTimer"; readonly taskId: string; readonly atMs: number }
-  /** Clears the running segment; `discarded` when no time was kept for it. */
+  /**
+   * Clears the running segment; `discarded` when no time was kept for it,
+   * `midnight` when it ended at the first midnight after its start, by the
+   * rule and not by whoever issued the command.
+   */
   | {
       readonly _tag: "StopTimer";
       readonly taskId: string;
       readonly startedAtMs: number;
       readonly atMs: number;
       readonly discarded: boolean;
+      readonly midnight: boolean;
     }
   | { readonly _tag: "CorrectTimerStart"; readonly taskId: string; readonly from: number; readonly to: number }
   | { readonly _tag: "InsertEntry"; readonly entry: TimeEntry }

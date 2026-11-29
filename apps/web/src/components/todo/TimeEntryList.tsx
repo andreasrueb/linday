@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useAtomSet } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import { ChevronDown, ChevronRight, Pencil, Plus, Trash2, X } from "lucide-react";
-import { isInterval, type TimeEntry } from "@linday/shared";
+import { isInterval, runningMs as runningMsOf, type TimeEntry } from "@linday/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -49,7 +49,7 @@ const IDLE: EditorState = { mode: "idle" };
 
 export function TimeEntryList({ taskId, day, entries, runningSinceMs }: TimeEntryListProps) {
   const now = useNow(runningSinceMs !== null);
-  const runningMs = runningSinceMs === null ? 0 : Math.max(0, now - runningSinceMs);
+  const runningMs = runningMsOf(runningSinceMs, now, localZone);
   const totalMs = entries.reduce((sum, entry) => sum + entry.durationMs, 0) + runningMs;
   const [expanded, setExpanded] = useState(false);
   const [editor, setEditor] = useState<EditorState>(IDLE);

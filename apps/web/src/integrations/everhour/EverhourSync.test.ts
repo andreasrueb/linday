@@ -3,15 +3,18 @@ import type { Command, TimeOffEntry } from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Admin } from "@/data/Admin";
 import { Commands } from "@/data/Commands";
 import { Reads } from "@/data/Reads";
 import { IntegrationHooks } from "@/data/integrations";
 import { SecretVault } from "@/data/secrets";
+import { StorageGuard } from "@/data/StorageGuard";
 import { installedIntegrations } from "@/data/services";
 import { setLocalTime, type TestServices, testLayer } from "@/data/testing";
 import { EverhourApi, EverhourError, type EverhourKey, type TimeRecord } from "./EverhourApi";
@@ -608,7 +611,8 @@ test("an import does not count time from Everhour as linday's", async () => {
       yield* sync.sync;
       const admin = yield* Admin;
       yield* admin.importSnapshot(yield* admin.exportSnapshot, { dryRun: false });
-      // After an import the app reloads; a change to an imported day sends only the change.
+      // After an import the app reloads (a new guard); a change to an imported day sends only the change.
+      yield* Ref.set((yield* StorageGuard).replaced, false);
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE time_entries SET ended_at_ms = ${ms(`${DAY}T09:35`)}, duration_ms = ${35 * 60_000} WHERE id = 'e1'`;
       yield* sql`UPDATE everhour_bookings SET state = 'dirty' WHERE task_id = 'a'`;
@@ -821,6 +825,77 @@ test("a timer past midnight: Everhour books it all to the start date, and linday
   expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 1_800 }]);
 });
 
+test("a timer past midnight stops at midnight also when a pull from Everhour notices the new day first", async () => {
+  const ev = everhour();
+  const NEXT = "2026-11-13";
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T23:30`);
+      yield* linearTask("a", "WEB-241");
+      yield* linearTask("b", "OPS-7");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      // The Mac slept through midnight; the first command after it is the pull of time added in Everhour.
+      addInEverhour(ev, "ev:ops7", NEXT, 600, ms(`${NEXT}T07:55`));
+      yield* at(`${NEXT}T08:00`);
+      yield* sync.sync;
+      yield* sync.sync;
+      const a = (yield* entriesOf("a")).map(({ durationMs, source }) => ({ durationMs, source }));
+      const b = (yield* entriesOf("b")).map(({ durationMs, source }) => ({ durationMs, source }));
+      return { a, b };
+    }),
+  );
+  expect(result).toEqual({
+    a: [{ durationMs: 1_800_000, source: "timer" }],
+    b: [{ durationMs: 600_000, source: "integration" }],
+  });
+  // Everhour's timer is stopped too, and what it booked over the night is taken back.
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "stop" },
+    { call: "set", task: "ev:241", day: DAY, seconds: 1_800 },
+  ]);
+  expect(timesheet(ev)).toEqual([
+    { task: "ev:ops7", day: NEXT, seconds: 600 },
+    { task: "ev:241", day: DAY, seconds: 1_800 },
+  ]);
+});
+
+test("an import while a correction is on its way stops the sync: it writes nothing into the imported data", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const admin = yield* Admin;
+      yield* at(`${DAY}T11:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T10:00`, `${DAY}T10:30`);
+      // The backup holds the entry; importing it counts the entry as booked already.
+      ev.duringAdd = Effect.flatMap(admin.exportSnapshot, (backup) => admin.importSnapshot(backup, { dryRun: false })).pipe(
+        Effect.orDie,
+        Effect.asVoid,
+      );
+      const exit = yield* Effect.exit(sync.sync);
+      return {
+        interrupted: Exit.hasInterrupts(exit),
+        bookings: yield* bookings,
+        outcome: yield* sql`SELECT last_sync_at_ms, last_error FROM integration_connections`,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    interrupted: true,
+    // Not counted twice: the late settle of the correction would add the 30 minutes again.
+    bookings: [{ taskId: "a", day: DAY, bookedS: 1_800, state: "synced" }],
+    outcome: [{ lastSyncAtMs: null, lastError: null }],
+  });
+  expect(ev.calls).toEqual([{ call: "add", task: "ev:241", day: DAY, seconds: 1_800 }]);
+});
+
 test("a task without an Everhour task waits until one is chosen; a skipped task is never sent", async () => {
   const ev = everhour();
   const result = await run(
@@ -843,6 +918,67 @@ test("a task without an Everhour task waits until one is chosen; a skipped task 
   );
   expect(result).toEqual({ waiting: [{ taskId: "m", days: 1, localMs: 2_700_000 }], callsBefore: [], after: [] });
   expect(ev.calls).toEqual([{ call: "add", task: "ev:ops7", day: DAY, seconds: 2_700 }]);
+});
+
+test("a skipped task sends only what changes after it gets an Everhour task, also when matched by its key again", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* exec({ _tag: "CreateTask", id: "p", title: "Private errand" });
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* sync.chooseTask("p", null);
+      yield* sync.chooseTask("a", null);
+      yield* entry("e1", "p", "2026-11-11T10:00", "2026-11-11T10:30");
+      yield* entry("e2", "p", `${DAY}T09:00`, `${DAY}T09:45`);
+      yield* entry("e3", "a", `${DAY}T10:00`, `${DAY}T10:20`);
+      yield* sync.sync;
+      yield* sync.chooseTask("p", TASKS[2]!);
+      yield* sync.clearTask("a");
+      yield* sync.sync;
+      const callsAfterChoice = [...ev.calls];
+      yield* entry("e4", "p", `${DAY}T11:00`, `${DAY}T11:15`);
+      yield* entry("e5", "a", `${DAY}T11:15`, `${DAY}T11:25`);
+      yield* sync.sync;
+      return { callsAfterChoice, bookings: yield* bookings };
+    }),
+  );
+  expect(result).toEqual({
+    callsAfterChoice: [],
+    bookings: [
+      { taskId: "a", day: DAY, bookedS: 1_800, state: "synced" },
+      { taskId: "p", day: "2026-11-11", bookedS: 1_800, state: "synced" },
+      { taskId: "p", day: DAY, bookedS: 3_600, state: "synced" },
+    ],
+  });
+  expect(ev.calls).toEqual([
+    { call: "add", task: "ev:241", day: DAY, seconds: 600 },
+    { call: "add", task: "ev:ops7", day: DAY, seconds: 900 },
+  ]);
+});
+
+test("a timer running on a skipped task when it gets an Everhour task sends only the time after", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* exec({ _tag: "CreateTask", id: "m", title: "Team meeting" });
+      const sync = yield* connect;
+      yield* sync.chooseTask("m", null);
+      yield* exec({ _tag: "Start", taskId: "m" });
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      yield* sync.chooseTask("m", TASKS[2]!);
+      yield* sync.sync;
+      yield* at(`${DAY}T10:00`);
+      yield* exec({ _tag: "Pause", taskId: "m" });
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([{ call: "add", task: "ev:ops7", day: DAY, seconds: 1_800 }]);
 });
 
 test("deleting a task takes its time back from Everhour", async () => {
@@ -879,7 +1015,8 @@ test("time tracked while disconnected is sent after reconnecting, what was sent 
       yield* sync.sync;
       const admin = yield* Admin;
       yield* admin.importSnapshot(yield* admin.exportSnapshot, { dryRun: false });
-      // After an import the app reloads; a change to an imported day sends only the change.
+      // After an import the app reloads (a new guard); a change to an imported day sends only the change.
+      yield* Ref.set((yield* StorageGuard).replaced, false);
       const sql = yield* SqlClient.SqlClient;
       yield* sql`UPDATE time_entries SET ended_at_ms = ${ms(`${DAY}T10:20`)}, duration_ms = ${20 * 60_000} WHERE id = 'e2'`;
       yield* sql`INSERT INTO everhour_bookings (task_id, day, state) VALUES ('a', ${DAY}, 'dirty')

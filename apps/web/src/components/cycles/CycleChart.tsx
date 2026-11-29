@@ -360,16 +360,19 @@ const toPlotEntries = (entries: ReadonlyArray<ChartEntry>): PlotEntry[] =>
       : [],
   );
 
-/** The running segment's part on `day`, as an open entry. */
+/**
+ * The running segment's part on `day`, as an open entry. None when it started
+ * on an earlier day: it stopped at that day's midnight.
+ */
 const runningEntry = (running: RunningTimer | null, day: string): PlotEntry[] =>
-  running === null
+  running === null || running.runningSinceMs < startOfDay(day, localZone)
     ? []
     : [
         {
           taskId: running.taskId,
           done: false,
           estimateMinutes: null,
-          startedAtMs: Math.max(running.runningSinceMs, startOfDay(day, localZone)),
+          startedAtMs: running.runningSinceMs,
           endedAtMs: null,
         },
       ];

@@ -1,4 +1,4 @@
-import { boardColumn, type BoardColumn, runningMsOn, statusOnDay } from "@linday/shared";
+import { boardColumn, type BoardColumn, runningMs, runningMsOn, statusOnDay } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import type { BadgeStatus } from "@/components/todo/StatusBadge";
 import type { PlanItem } from "@/data/Reads";
@@ -24,7 +24,7 @@ export const toCard = <I extends PlanItem>(item: I, day: string, today: string, 
   const running = item.task.runningSinceMs !== null;
   const column = boardColumn(status, running, day, today);
   const runningOnDay = runningMsOn(item.task.runningSinceMs, day, now, localZone);
-  const runningTotal = item.task.runningSinceMs === null ? 0 : Math.max(0, now - item.task.runningSinceMs);
+  const runningTotal = runningMs(item.task.runningSinceMs, now, localZone);
   const estimate = item.task.estimateMinutes;
   return {
     item,

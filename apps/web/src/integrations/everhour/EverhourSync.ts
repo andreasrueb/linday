@@ -1,4 +1,4 @@
-import { type Command, type DomainEvent, dayOf, nextDay, type Origin, TaskStatus } from "@linday/shared";
+import { type Command, type DomainEvent, dayOf, nextDay, type Origin, runningMs, TaskStatus } from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -17,6 +17,7 @@ import type { IntegrationDescriptor } from "@/data/integrations";
 import { findAll, findOne, run } from "@/data/rows";
 import type { TableName } from "@/data/schema";
 import { SealedSecret, type SecretUnavailable, SecretVault } from "@/data/secrets";
+import { interruptIfReplaced, StorageGuard } from "@/data/StorageGuard";
 import { LINEAR } from "@/integrations/linear/plan";
 import { addDays } from "@/lib/time";
 import { baselineBookings } from "./baseline";
@@ -76,7 +77,8 @@ const compareRunDay = (sql: SqlClient.SqlClient, taskId: string) =>
 /**
  * Notes what a command changed, inside its transaction: the task days to
  * compare, and the timer runs to mirror. A pause that the sync made itself
- * (the Everhour timer was stopped elsewhere) needs no mirroring. A moved start
+ * (the Everhour timer was stopped elsewhere) needs no mirroring, but the
+ * midnight stop does, whichever command it came with. A moved start
  * moves the run's start too, which is how the run is told apart from others.
  */
 const recordChanges = Effect.fn("Everhour.recordChanges")(function* (
@@ -101,8 +103,11 @@ const recordChanges = Effect.fn("Everhour.recordChanges")(function* (
         WHERE task_id = ${event.taskId} AND started_at_ms = ${event.from} AND phase IN ('wanted', 'running')`);
       yield* compareRunDay(sql, event.taskId);
     }
-    if (isEverhourOrigin(commandOrigin)) return;
+    // The midnight stop is linday's own, also inside a command the sync issued.
+    const ownChange = (event: DomainEvent) =>
+      !isEverhourOrigin(commandOrigin) || (event._tag === "TimerStopped" && event.midnight);
     for (const event of events) {
+      if (!ownChange(event)) continue;
       if (event._tag === "TimerStarted") {
         yield* run(sql`
           INSERT INTO everhour_timer_runs (task_id, started_at_ms, phase)
@@ -335,9 +340,13 @@ export class EverhourSync extends Context.Service<
     readonly requestSync: Effect.Effect<void>;
     searchTasks(query: string): Effect.Effect<ReadonlyArray<EverhourTaskRef>, EverhourError | SecretUnavailable>;
     taskLink(taskId: string): Effect.Effect<Option.Option<EverhourTaskLink>>;
-    /** Books the task to `task` from now on, or never (`null`). */
+    /**
+     * Books the task to `task`, or never (`null`). Time waiting for a task is
+     * sent to it; time recorded while the task was not booked never is: for a
+     * task that was skipped, only changes from now on go to Everhour.
+     */
     chooseTask(taskId: string, task: EverhourTaskRef | null): Effect.Effect<void>;
-    /** Forgets the choice; a task from Linear is matched by its key again. */
+    /** Forgets the choice; a task from Linear is matched by its key again. Time recorded while skipped stays out. */
     clearTask(taskId: string): Effect.Effect<void>;
     readonly attention: Effect.Effect<EverhourAttention>;
     /** What the status area shows: Everhour's timer, what waits to be sent, and the week's totals. */
@@ -359,6 +368,7 @@ export class EverhourSync extends Context.Service<
       const api = yield* EverhourApi;
       const vault = yield* SecretVault;
       const commands = yield* Commands;
+      const { replaced } = yield* StorageGuard;
       const reactivity = yield* Reactivity.Reactivity;
       const zone = yield* DateTime.CurrentTimeZone;
       const scope = yield* Effect.scope;
@@ -372,8 +382,9 @@ export class EverhourSync extends Context.Service<
       // then: a problem stays among the notices until a later read works.
       const timeOffAsked = yield* Ref.make<{ readonly atMs: number; readonly problem: string | null } | null>(null);
 
+      /** One transaction, refused after an import or reset; inside it, invalidations wait for the commit. */
       const transactional = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        sql.withTransaction(effect).pipe(
+        sql.withTransaction(Effect.andThen(interruptIfReplaced(replaced), effect)).pipe(
           Effect.catchTag("SqlError", Effect.die),
           Effect.provideService(Reactivity.Reactivity, reactivity),
         );
@@ -566,6 +577,7 @@ export class EverhourSync extends Context.Service<
 
       const requestSync = Queue.offer(wake, undefined).pipe(Effect.asVoid, Effect.withSpan("EverhourSync.requestSync"));
 
+      // Under the sync's permit: it replaces the timer runs and bookings a running sync works on.
       const connect = Effect.fn("EverhourSync.connect")(function* (apiKey: string) {
         const key = Redacted.make(apiKey.trim());
         const sealed = yield* vault.seal(key);
@@ -617,7 +629,7 @@ export class EverhourSync extends Context.Service<
           yield* invalidate([...CONNECTIONS, ...BOOKINGS, ...RUNS]);
         }).pipe(transactional);
         yield* requestSync;
-      });
+      }, (effect) => oneAtATime.withPermits(1)(effect));
 
       /** The stored key and the connection's user, when connected. */
       const credentials = Effect.gen(function* () {
@@ -645,8 +657,40 @@ export class EverhourSync extends Context.Service<
         );
       });
 
+      /**
+       * A skipped task is booked again: what it recorded while skipped counts
+       * as booked, so that only later changes go to Everhour. Its changed days
+       * (still marked, as every task's) take linday's share as booked, and so
+       * does the part of a timer running on it, up to now.
+       */
+      const settleSkipped = Effect.fnUntraced(function* (taskId: string) {
+        const link = yield* loadLink(taskId);
+        if (Option.isNone(link) || link.value.matchedBy !== "skipped") return;
+        yield* run(sql`
+          UPDATE everhour_bookings
+          SET booked_s = (SELECT COALESCE(SUM((e.duration_ms + 59999) / 60000), 0) * 60 FROM time_entries e
+                          WHERE e.task_id = everhour_bookings.task_id AND e.day = everhour_bookings.day
+                            AND e.source != 'integration'),
+              state = 'synced', note = NULL, pending_delta_s = NULL, pending_since = NULL, version = version + 1
+          WHERE task_id = ${taskId} AND state = 'dirty'`);
+        const running = yield* loadRunning();
+        if (Option.isSome(running) && running.value.id === taskId) {
+          const sinceMs = running.value.runningSinceMs;
+          const day = dayOf(sinceMs, zone);
+          // Rounded up as the entry will be once the timer stops.
+          const runningS = Math.ceil(runningMs(sinceMs, yield* Clock.currentTimeMillis, zone) / 60_000) * 60;
+          const closedS = Option.match(yield* loadLocalS({ taskId, day }), { onNone: () => 0, onSome: (row) => row.total });
+          yield* run(sql`
+            INSERT INTO everhour_bookings (task_id, day, booked_s, state, version)
+            VALUES (${taskId}, ${day}, ${closedS + runningS}, 'synced', 1)
+            ON CONFLICT (task_id, day) DO UPDATE SET booked_s = booked_s + ${runningS}, version = version + 1`);
+        }
+        yield* invalidate(BOOKINGS);
+      });
+
       const chooseTask = Effect.fn("EverhourSync.chooseTask")(function* (taskId: string, task: EverhourTaskRef | null) {
         yield* Effect.gen(function* () {
+          if (task !== null) yield* settleSkipped(taskId);
           yield* run(sql`
             INSERT INTO everhour_task_links (task_id, everhour_task_id, everhour_task_name, matched_by)
             VALUES (${taskId}, ${task?.id ?? null}, ${task?.name ?? null}, ${task === null ? "skipped" : "picked"})
@@ -658,6 +702,7 @@ export class EverhourSync extends Context.Service<
 
       const clearTask = Effect.fn("EverhourSync.clearTask")(function* (taskId: string) {
         yield* Effect.gen(function* () {
+          yield* settleSkipped(taskId);
           yield* run(sql`DELETE FROM everhour_task_links WHERE task_id = ${taskId}`);
           yield* invalidate(LINKS);
         }).pipe(transactional);
@@ -813,7 +858,9 @@ export class EverhourSync extends Context.Service<
         if (runRow.historyAfter !== null || runRow.everhourTaskId === null || runRow.day === null) return runRow;
         const record = yield* recordFor(session, runRow.everhourTaskId, runRow.day);
         const historyAfter = Option.match(record, { onNone: () => 0, onSome: (found) => lastHistoryId(found.history) });
-        yield* run(sql`UPDATE everhour_timer_runs SET history_after = ${historyAfter} WHERE id = ${runRow.id}`);
+        yield* run(sql`UPDATE everhour_timer_runs SET history_after = ${historyAfter} WHERE id = ${runRow.id}`).pipe(
+          transactional,
+        );
         return { ...runRow, historyAfter };
       });
 

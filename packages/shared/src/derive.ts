@@ -7,6 +7,18 @@ import type { TaskStatus } from "./model";
  * these turn them into what a screen shows.
  */
 
+/**
+ * Where a running segment ends as far as its time counts: now, or the first
+ * midnight after it started. The timer stops there; the next command books it
+ * so, even when the app noticed the new day late.
+ */
+export const runningEndMs = (runningSinceMs: number, nowMs: number, zone: DateTime.TimeZone): number =>
+  Math.min(nowMs, nextMidnight(runningSinceMs, zone));
+
+/** The time a running segment has tracked so far; 0 without one. */
+export const runningMs = (runningSinceMs: number | null, nowMs: number, zone: DateTime.TimeZone): number =>
+  runningSinceMs === null ? 0 : Math.max(0, runningEndMs(runningSinceMs, nowMs, zone) - runningSinceMs);
+
 /** The part of a running segment that falls on `day`, up to `nowMs`. */
 export const runningMsOn = (
   runningSinceMs: number | null,
@@ -17,7 +29,7 @@ export const runningMsOn = (
   if (runningSinceMs === null) return 0;
   const dayStart = startOfDay(day, zone);
   const start = Math.max(runningSinceMs, dayStart);
-  const end = Math.min(nowMs, nextMidnight(dayStart, zone));
+  const end = Math.min(runningEndMs(runningSinceMs, nowMs, zone), nextMidnight(dayStart, zone));
   return Math.max(0, end - start);
 };
 

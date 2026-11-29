@@ -24,7 +24,14 @@ export type DomainEvent =
   /** `removedTimeByDay`: tracked milliseconds the deletion removed, per day. */
   | { readonly _tag: "TaskDeleted"; readonly taskId: string; readonly removedTimeByDay: Readonly<Record<string, number>> }
   | { readonly _tag: "TimerStarted"; readonly taskId: string; readonly atMs: number }
-  | { readonly _tag: "TimerStopped"; readonly taskId: string; readonly startedAtMs: number; readonly atMs: number }
+  /** `midnight`: the timer stopped at the first midnight after its start, whatever command ran. */
+  | {
+      readonly _tag: "TimerStopped";
+      readonly taskId: string;
+      readonly startedAtMs: number;
+      readonly atMs: number;
+      readonly midnight: boolean;
+    }
   | { readonly _tag: "TimerStartCorrected"; readonly taskId: string; readonly from: number; readonly to: number }
   | { readonly _tag: "TimerDiscarded"; readonly taskId: string; readonly startedAtMs: number }
   | { readonly _tag: "TimeEntryAdded"; readonly entryId: string; readonly taskId: string; readonly time: DayTime }
@@ -87,7 +94,13 @@ export const eventsOf = (changes: ReadonlyArray<Change>): DomainEvent[] =>
         return [
           change.discarded
             ? { _tag: "TimerDiscarded", taskId: change.taskId, startedAtMs: change.startedAtMs }
-            : { _tag: "TimerStopped", taskId: change.taskId, startedAtMs: change.startedAtMs, atMs: change.atMs },
+            : {
+                _tag: "TimerStopped",
+                taskId: change.taskId,
+                startedAtMs: change.startedAtMs,
+                atMs: change.atMs,
+                midnight: change.midnight,
+              },
         ];
       case "CorrectTimerStart":
         return [{ _tag: "TimerStartCorrected", taskId: change.taskId, from: change.from, to: change.to }];

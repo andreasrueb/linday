@@ -1,4 +1,4 @@
-import { finishAtMs, pausedMs, scheduleOn, type Span } from "@linday/shared";
+import { finishAtMs, pausedMs, runningEndMs, scheduleOn, type Span } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import { useNow } from "@/atoms/clock";
 import { useDayOff, useDayTarget, useWorkSchedules } from "@/atoms/schedule";
@@ -35,9 +35,12 @@ export function DayHours({ day, today, trackedMs, work, runningSinceMs }: DayHou
   // The forecast moves with the clock while the hours are not done.
   const nowMs = useNow(isToday);
 
-  // The running timer reaches to now, so only a stopped timer leaves a pause in progress.
+  // The running timer reaches to now (or the midnight it stops at), so only a
+  // stopped timer leaves a pause in progress.
   const spans =
-    runningSinceMs === null ? work : [...work, { startedAtMs: runningSinceMs, endedAtMs: Math.max(runningSinceMs, nowMs) }];
+    runningSinceMs === null
+      ? work
+      : [...work, { startedAtMs: runningSinceMs, endedAtMs: Math.max(runningSinceMs, runningEndMs(runningSinceMs, nowMs, localZone)) }];
   const breakTakenMs = pausedMs(spans);
   const tracked = formatMinutes(Math.floor(trackedMs / 1000));
   const finish = isToday

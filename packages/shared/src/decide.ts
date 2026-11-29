@@ -108,6 +108,8 @@ class Draft {
   private readonly rows = new Map<string, Map<string, TaskDay>>();
   private readonly rowDays = new Map<string, Set<string>>();
   private readonly entries = new Map<string, TimeEntry>();
+  /** Entries this command inserted, which `ctx.overlapping` cannot know about. */
+  private readonly inserted: TimeEntry[] = [];
   private readonly transitionDays = new Map<string, Set<string>>();
   private readonly positions = new Map<string, number>();
 
@@ -201,7 +203,7 @@ class Draft {
   }
 
   /** Closes the running segment at `atMs`, one entry per local day. */
-  pause(taskId: string, atMs: number) {
+  pause(taskId: string, atMs: number, midnight = false) {
     const task = this.task(taskId);
     const since = task.runningSinceMs;
     if (since === null || !this.isRunning(taskId)) return;
@@ -218,13 +220,13 @@ class Draft {
         source: "timer",
       });
     }
-    this.stopTimer(taskId, atMs, false);
+    this.stopTimer(taskId, atMs, false, midnight);
   }
 
-  stopTimer(taskId: string, atMs: number, discarded: boolean) {
+  stopTimer(taskId: string, atMs: number, discarded: boolean, midnight = false) {
     const task = this.task(taskId);
     if (task.runningSinceMs === null) return;
-    this.emit({ _tag: "StopTimer", taskId, startedAtMs: task.runningSinceMs, atMs, discarded });
+    this.emit({ _tag: "StopTimer", taskId, startedAtMs: task.runningSinceMs, atMs, discarded, midnight });
     this.update({ ...task, runningSinceMs: null });
     this.runningId = null;
   }
@@ -368,6 +370,7 @@ class Draft {
   insertEntry(entry: TimeEntry) {
     this.emit({ _tag: "InsertEntry", entry });
     this.entries.set(entry.id, entry);
+    this.inserted.push(entry);
     this.ensureDay(entry.taskId, entry.day, "worked");
   }
 
@@ -383,7 +386,7 @@ class Draft {
 
   /** Rejects an interval that intersects another entry or the running segment. */
   checkNoOverlap(startMs: number, endMs: number, exceptEntryId: string | null) {
-    for (const entry of this.ctx.overlapping) {
+    for (const entry of [...this.ctx.overlapping, ...this.inserted]) {
       if (entry.id === exceptEntryId || !isInterval(entry)) continue;
       if (startMs < entry.endedAtMs && entry.startedAtMs < endMs) reject({ _tag: "TimeOverlap" });
     }
@@ -824,15 +827,32 @@ const addTimeEntry = (draft: Draft, command: Extract<Command, { _tag: "AddTimeEn
 };
 
 /**
- * Every day starts with nothing in progress, and unfinished tasks reappear on
- * it until they are done.
+ * A timer never runs past the first midnight after it started: every day
+ * starts with nothing in progress. The app may notice the new day late (the
+ * Mac slept, the window was hidden), so every command first books a running
+ * segment that crossed a midnight up to that midnight and stops the timer
+ * there, before it does anything else. Otherwise a pause, a switch or a finish
+ * would book the whole night.
+ *
+ * Left to the command itself: a pause at an earlier time (the user or
+ * Everhour says when work stopped), and a command that throws the running
+ * segment away, which keeps none of it either way.
  */
-const dayChange = (draft: Draft) => {
+const stopAtMidnight = (draft: Draft, command: Command) => {
   const running = draft.running();
-  if (running !== undefined && running.runningSinceMs !== null) {
-    const midnight = nextMidnight(running.runningSinceMs, draft.env.zone);
-    if (midnight <= draft.now) draft.pause(running.id, midnight);
-  }
+  if (running === undefined || running.runningSinceMs === null) return;
+  const midnight = nextMidnight(running.runningSinceMs, draft.env.zone);
+  if (midnight > draft.now) return;
+  const endsItEarlier =
+    command._tag === "Pause" && command.taskId === running.id && command.atMs !== undefined && command.atMs < midnight;
+  const throwsItAway =
+    (command._tag === "DiscardRunningSegment" || command._tag === "DeleteTask") && command.taskId === running.id;
+  if (endsItEarlier || throwsItAway) return;
+  draft.pause(running.id, midnight, true);
+};
+
+/** Unfinished tasks reappear on every new day until they are done. */
+const dayChange = (draft: Draft) => {
   const carried: Array<{ taskId: string; position: number }> = [];
   for (const task of draft.allTasks()) {
     if (task.status === "done" || draft.row(task.id, draft.today) !== undefined) continue;
@@ -863,6 +883,7 @@ const dayChange = (draft: Draft) => {
 export const decide = (command: Command, ctx: Context, env: Env): Result.Result<Change[], CommandRejected> => {
   const draft = new Draft(ctx, env);
   try {
+    stopAtMidnight(draft, command);
     run(command, draft);
   } catch (error) {
     if (error instanceof Rejection) return Result.fail(new CommandRejected({ reason: error.reason }));

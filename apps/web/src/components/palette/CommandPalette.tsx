@@ -24,7 +24,7 @@ import {
   Triangle,
   Undo2,
 } from "lucide-react";
-import type { Command } from "@linday/shared";
+import { type Command, runningMs } from "@linday/shared";
 import {
   addTimeEntryFn,
   commandsFn,
@@ -98,6 +98,8 @@ interface Notice {
 
 const NO_TASKS: ReadonlyArray<PaletteTask> = [];
 const NO_KEYS: ReadonlyMap<string, string> = new Map();
+
+const localZone = DateTime.zoneMakeLocal();
 
 const TODAY_LIMIT = 8;
 
@@ -277,7 +279,7 @@ function PaletteBody({ opened, close }: { opened: Exclude<PaletteMode, "closed">
 
   const nameOf = (task: PaletteTask) => keys.get(task.id) ?? task.title;
   const trackedMs = (task: PaletteTask) =>
-    task.trackedTotalMs + (task.runningSinceMs === null ? 0 : Math.max(0, now - task.runningSinceMs));
+    task.trackedTotalMs + runningMs(task.runningSinceMs, now, localZone);
 
   const taskRow = (task: PaletteTask, section: string, where: TaskSection): Row => {
     const isRunning = task.runningSinceMs !== null;
@@ -404,7 +406,7 @@ function PaletteBody({ opened, close }: { opened: Exclude<PaletteMode, "closed">
         icon: <Pause className={icon} />,
         label: "Pause timer",
         subject: nameOf(task),
-        detail: <span>{formatMs(Math.max(0, now - running.runningSinceMs))}</span>,
+        detail: <span>{formatMs(runningMs(running.runningSinceMs, now, localZone))}</span>,
         hints,
         run: () => execute([{ _tag: "Pause", taskId: task.id }]),
         more,

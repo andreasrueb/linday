@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 /** The running timer as the app window reports it to the menu bar. */
@@ -40,11 +41,18 @@ export function shortTitle(title: string): string {
   return chars.length <= MAX_TITLE_LENGTH ? chars.join("") : `${chars.slice(0, MAX_TITLE_LENGTH - 1).join("")}…`;
 }
 
+/** The first local midnight after `ms` (as `nextMidnight` in `@linday/shared`, which this bundle does not include). */
+const nextMidnight = (ms: number, zone: DateTime.TimeZone): number =>
+  DateTime.toEpochMillis(DateTime.add(DateTime.startOf(DateTime.makeZonedUnsafe(ms, { timeZone: zone }), "day"), { days: 1 }));
+
 /**
  * The text next to the menu bar icon: the elapsed time and the ticket key, or
- * the title for a task without a ticket. Empty while no timer runs.
+ * the title for a task without a ticket. Empty while no timer runs. The time
+ * stops at the first midnight after the start, where linday stops the timer,
+ * also while the window has not noticed the new day yet.
  */
-export function trayTitle(running: RunningTimer | null, nowMs: number): string {
+export function trayTitle(running: RunningTimer | null, nowMs: number, zone: DateTime.TimeZone): string {
   if (running === null) return "";
-  return ` ${formatElapsed(nowMs - running.runningSinceMs)}  ${shortTitle(running.ticketKey ?? running.title)}`;
+  const untilMs = Math.min(nowMs, nextMidnight(running.runningSinceMs, zone));
+  return ` ${formatElapsed(untilMs - running.runningSinceMs)}  ${shortTitle(running.ticketKey ?? running.title)}`;
 }

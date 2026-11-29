@@ -1,8 +1,10 @@
 import { useEffect } from "react";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { BarChart3, CalendarDays, Inbox, Pause, Play, Settings, Sun } from "lucide-react";
+import { runningMs } from "@linday/shared";
 import { backlogAtom, commandFn, runningTimerAtom } from "@/atoms/data";
 import { useContinueOffer } from "@/atoms/continue";
 import { useNow } from "@/atoms/clock";
@@ -21,6 +23,8 @@ const TABS = [
 ] as const;
 
 const NO_KEYS: ReadonlyMap<string, string> = new Map();
+
+const localZone = DateTime.zoneMakeLocal();
 
 /** The clickable parts of the bar: the rest of it drags the desktop window. */
 const noDrag = "[-webkit-app-region:no-drag]";
@@ -100,7 +104,7 @@ export function TopBar() {
           >
             <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
             <span className="truncate">{keys.get(running.taskId) ?? running.title}</span>
-            <span className="shrink-0 tabular-nums text-muted-foreground">{formatMs(now - running.runningSinceMs)}</span>
+            <span className="shrink-0 tabular-nums text-muted-foreground">{formatMs(runningMs(running.runningSinceMs, now, localZone))}</span>
           </Link>
         )}
         {running !== null && (

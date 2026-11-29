@@ -11,7 +11,7 @@ test("switching tasks reports the stopped timer, the status change and the start
   ]);
   expect(eventsOf(changes({ _tag: "Start", taskId: "b" }, ctx, env(NOW)))).toEqual([
     { _tag: "TimeEntryAdded", entryId: "new:0", taskId: "a", time: { day: "2026-11-03", durationMs: minutes(60) } },
-    { _tag: "TimerStopped", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: at(NOW) },
+    { _tag: "TimerStopped", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: at(NOW), midnight: false },
     { _tag: "TaskStatusChanged", taskId: "b", from: "ready", to: "started" },
     { _tag: "TimerStarted", taskId: "b", atMs: at(NOW) },
   ]);

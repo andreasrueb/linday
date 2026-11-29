@@ -1,16 +1,23 @@
 import { expect, test } from "bun:test";
-import { boardColumn, pausedMs, pausesOf, runningMsOn, statusOnDay } from "./derive";
+import { boardColumn, pausedMs, pausesOf, runningMs, runningMsOn, statusOnDay } from "./derive";
 import { at, minutes, zone } from "./fixtures";
 
-test("a running segment counts on each day it covers, up to now", () => {
+test("a running segment counts up to now, but never past the first midnight after its start", () => {
   const since = at("2026-11-02T23:30");
-  const now = at("2026-11-03T00:45");
+  const before = at("2026-11-02T23:50");
+  const after = at("2026-11-03T00:45");
+  // Zurich leaves summer time on 25 October 2026, a day of 25 hours.
+  const longDay = at("2026-10-25T00:00");
   expect([
-    runningMsOn(since, "2026-11-02", now, zone),
-    runningMsOn(since, "2026-11-03", now, zone),
-    runningMsOn(since, "2026-11-04", now, zone),
-    runningMsOn(null, "2026-11-03", now, zone),
-  ]).toEqual([minutes(30), minutes(45), 0, 0]);
+    runningMsOn(since, "2026-11-02", before, zone),
+    runningMsOn(since, "2026-11-02", after, zone),
+    runningMsOn(since, "2026-11-03", after, zone),
+    runningMsOn(null, "2026-11-03", after, zone),
+    runningMs(since, before, zone),
+    runningMs(since, at("2026-11-05T09:00"), zone),
+    runningMs(longDay, at("2026-10-26T09:00"), zone),
+    runningMs(null, after, zone),
+  ]).toEqual([minutes(20), minutes(30), 0, 0, minutes(20), minutes(30), minutes(25 * 60), 0]);
 });
 
 test("a past board shows the status at the end of that day; today shows the current one", () => {
