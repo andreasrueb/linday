@@ -8,8 +8,9 @@ declare module "bun:test" {
     toBeCloseTo(expected: number, precision?: number): void;
     toBeDefined(): void;
     toHaveLength(expected: number): void;
+    toContain(expected: unknown): void;
     toBeGreaterThanOrEqual(expected: number): void;
     rejects: { toThrow(message?: string): Promise<void> };
-    not: { toEqual(expected: unknown): void };
+    not: { toEqual(expected: unknown): void; toContain(expected: unknown): void };
   };
 }

@@ -1,0 +1,195 @@
+import * as Command from "@effect/ui/Command";
+import * as Component from "@effect/ui/Component";
+import * as UiSchema from "@effect/ui/UiSchema";
+import * as Html from "@effect/ui/html/Html";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { toggled } from "@/lib/utils";
+import {
+  DisconnectLinear,
+  GetLinearConnection,
+  GetLinearTeams,
+  ReloadLinearTeams,
+  SetLinearTeams,
+  SyncLinear,
+} from "../io/linear";
+import { LinearConnection } from "@/integrations/linear/LinearSync";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { ApiKeyForm, linearMessage } from "./ApiKeyForm";
+import { ConnectionHeader, DisconnectButton } from "./ConnectionHeader";
+
+// ---------------------------------------------------------------------------
+// Connected: sync, the teams whose unassigned issues are mine, disconnect.
+// ---------------------------------------------------------------------------
+
+export const LinearConnectedMessage = UiSchema.TaggedEnum({
+  ClickedSync: {},
+  ClickedRetryTeams: {},
+  ClickedDisconnect: {},
+  UpdatedFilter: { value: Schema.String },
+  ToggledTeam: { teamId: Schema.String },
+  SavedTeams: {},
+});
+export type LinearConnectedMessage = typeof LinearConnectedMessage.Type;
+
+const LinearConnectedDef = Html.component({
+  name: "LinearConnected",
+  props: Schema.Struct({ connection: LinearConnection }),
+  model: Schema.Struct({
+    filter: Schema.String,
+    /** The teams as just chosen; shown at once, until the saved choice replaces it. */
+    pending: Schema.NullOr(Schema.Array(Schema.String)),
+  }),
+  message: LinearConnectedMessage,
+  queries: { teams: { query: GetLinearTeams, args: () => ({}) } },
+  restore: (model) => ({ ...model, pending: null }),
+});
+
+const LinearConnectedNoDeps = LinearConnectedDef.make({
+  init: () => ({ filter: "", pending: null }),
+  update: {
+    // A sync is a try with Linear too: teams that failed to load are asked for again.
+    ClickedSync: ($) =>
+      AsyncResult.isFailure($.queries.teams)
+        ? $.run(SyncLinear.make(), ReloadLinearTeams.make())
+        : $.run(SyncLinear.make()),
+    ClickedRetryTeams: ($) => $.run(ReloadLinearTeams.make()),
+    ClickedDisconnect: ($) => $.run(DisconnectLinear.make()),
+    UpdatedFilter: ($, { value }) => $.evolve({ filter: value }),
+    ToggledTeam: ($, { teamId }) => {
+      const current = $.model.pending ?? $.props.connection.unassignedTeamIds;
+      const next = toggled(current, teamId);
+      return $.evolve({ pending: next }).run(
+        SetLinearTeams.make({ teamIds: next }).pipe(Command.map(() => LinearConnectedMessage.SavedTeams())),
+      );
+    },
+    // Synced right away, so issues of an unticked team leave the backlog now.
+    SavedTeams: ($) => $.evolve({ pending: null }).run(SyncLinear.make()),
+  },
+  view: (h, { filter, pending }) => {
+    const { connection } = h.props;
+    const chosen = new Set(pending ?? connection.unassignedTeamIds);
+    return h.div.class("mt-3 flex flex-col gap-4").children(
+      ...ConnectionHeader(h, {
+        connectedAs: `Connected to ${connection.organizationName} as ${connection.viewerName}.`,
+        syncing: h.isRunning(SyncLinear),
+        lastSyncAtMs: connection.lastSyncAtMs,
+        lastError: connection.lastError,
+        onSync: LinearConnectedMessage.ClickedSync(),
+      }),
+      h.fieldset.class("flex flex-col gap-2").children(
+        h.legend.class("text-[12px] font-medium text-foreground").children("Unassigned issues are mine in"),
+        h.p
+          .class("text-[11px] text-muted-foreground")
+          .children(
+            "Issues assigned to you are always imported. Pick the teams where unassigned issues are your work too. An issue that is no longer yours leaves the backlog, unless you tracked time on it.",
+          ),
+        AsyncResult.match(h.queries.teams, {
+          onInitial: () => h.p.class("text-[12px] text-muted-foreground").children("Loading teams..."),
+          onFailure: ({ cause }) =>
+            h.div.class("flex items-center gap-2").children(
+              h.p
+                .attr("role", "alert")
+                .class("text-[12px] text-destructive")
+                .children(linearMessage(Cause.squash(cause), "Could not load the teams.")),
+              Button(h, { variant: "outline", size: "sm", className: "h-7 text-[12px]" })
+                .disabled(h.isRunning(ReloadLinearTeams))
+                .on("click", LinearConnectedMessage.ClickedRetryTeams())
+                .children("Retry"),
+            ),
+          onSuccess: ({ value: teams }) => {
+            const needle = filter.trim().toLowerCase();
+            const shown = teams
+              .filter((team) => needle === "" || `${team.key} ${team.name}`.toLowerCase().includes(needle))
+              .sort((a, b) => Number(chosen.has(b.id)) - Number(chosen.has(a.id)));
+            return h.div.class("contents").children(
+              Input(h, { className: "h-8 text-[12px]" })
+                .attrs({ "aria-label": "Filter teams", placeholder: "Filter teams..." })
+                .value(filter)
+                .on("input", ({ value }) => LinearConnectedMessage.UpdatedFilter({ value })),
+              h.div.class("max-h-56 overflow-y-auto rounded border").children(
+                shown.map((team) =>
+                  h.label
+                    .key(team.id)
+                    .class(
+                      "flex cursor-pointer items-center gap-2 border-b border-border/50 px-2 py-1.5 text-[12px] last:border-b-0 hover:bg-accent/40",
+                    )
+                    .children(
+                      h.input
+                        .attr("type", "checkbox")
+                        .checked(chosen.has(team.id))
+                        .on("change", LinearConnectedMessage.ToggledTeam({ teamId: team.id })),
+                      h.span.class("w-12 shrink-0 font-mono text-[11px] text-muted-foreground").children(team.key),
+                      h.span.class("truncate").children(team.name),
+                    ),
+                ),
+              ),
+            );
+          },
+        }),
+      ),
+      DisconnectButton(h, LinearConnectedMessage.ClickedDisconnect()),
+    );
+  },
+});
+
+const LinearConnected = LinearConnectedNoDeps.pipe(
+  Component.provide([
+    GetLinearTeams.layer,
+    ReloadLinearTeams.layer,
+    SetLinearTeams.layer,
+    SyncLinear.layer,
+    DisconnectLinear.layer,
+  ]),
+);
+
+// ---------------------------------------------------------------------------
+// The card.
+// ---------------------------------------------------------------------------
+
+const LinearCardDef = Html.component({
+  name: "LinearCard",
+  props: Schema.Struct({}),
+  model: Schema.Struct({}),
+  message: UiSchema.TaggedEnum({}),
+  queries: { connection: { query: GetLinearConnection, args: () => ({}) } },
+});
+
+/**
+ * Connects Linear with a read-only key and chooses whose issues become tasks.
+ */
+const LinearCardNoDeps = LinearCardDef.make({
+  init: () => ({}),
+  update: {},
+  view: (h) => {
+    const connection = Option.getOrNull(AsyncResult.getOrElse(h.queries.connection, Option.none));
+    return h.section
+      .attr("aria-label", "Linear")
+      .class("rounded-lg border bg-card p-5")
+      .children(
+        h.h3.class("text-[13px] font-semibold text-foreground").children("Linear"),
+        h.p
+          .class("mt-1 text-[12px] text-muted-foreground")
+          .children(
+            "Your Linear issues show up as tasks. Title and description come from Linear. linday only reads from Linear and never changes anything there.",
+          ),
+        connection === null
+          ? ApiKeyForm(h, {
+              key: "connect",
+              props: {
+                service: "linear",
+                label: "Personal API key",
+                placeholder: "lin_api_...",
+                submitLabel: "Connect",
+                hint: "Create one in Linear under Settings, Security & access. Give it only the Read permission, and limit it to the teams you need.",
+              },
+            })
+          : LinearConnected(h, { key: "connected", props: { connection } }),
+      );
+  },
+});
+
+export const LinearCard = LinearCardNoDeps.pipe(Component.provide(GetLinearConnection.layer));

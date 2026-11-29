@@ -1,6 +1,6 @@
 ---
-description: Web-first Bun monorepo with Vite + React frontend and shared package.
-globs: "*.ts, *.tsx, *.html, *.css, *.js, *.jsx, package.json"
+description: Bun monorepo with a Vite + Effect UI web app, its macOS desktop shell and a shared package.
+globs: "*.ts, *.html, *.css, *.js, package.json"
 alwaysApply: false
 ---
 
@@ -41,9 +41,8 @@ direnv auto-activates the shell. If tools are missing, run `devenv shell`.
 
 Uses **Vite** for bundling (not Bun.serve or Bun's HTML imports).
 
-- React 19 + TypeScript
-- Tailwind CSS v4 via `@tailwindcss/vite` plugin
-- shadcn/ui components
+- **Effect UI** (`@effect/ui`, `@effect/ui-kit`) + TypeScript, no React (see "Effect UI" below)
+- Tailwind CSS v4 via `@tailwindcss/vite` plugin; icons from `lucide` (`ui/icons.ts`)
 - Path alias: `@/` maps to `apps/web/src/`
 - Shared package: `@linday/shared`
 
@@ -75,13 +74,7 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   per screen), `Admin` (backup, checked import, reset), `invariants.ts` (rules across rows),
   `integrations.ts` (empty hooks for later integrations), migrations, `AppLayer` (browser) and
   `testing.ts` (in-memory database, `TestClock`, fixed time zone, `countStatements`).
-- `apps/web/src/atoms`: the React side via `effect/reactivity` atoms and `@effect/atom-react`. Read
-  with `useAtomValue` (an `AsyncResult`), write with `useAtomSet(fn, { mode: "promise" })`. Mutation
-  atoms use `concurrent: true`, so a new call never interrupts (and rolls back) one in progress.
-  Give every atom a label (`Atom.withLabel`, or `live("name", tables)` for queries, which also lists
-  the tables the query reads). Writes go through `commandFn` / `commandsFn`; the day board shows a
-  drop at once with `moveOnBoardFn`, which projects the commands with the same `decide`
-  (`lib/boardProjection.ts`) until the saved board replaces it.
+- `apps/web/src/io`: the screens' queries and commands over those services (see "Effect UI").
 
 - The overtime balance: `balance.ts` in `@linday/shared` counts each day from the start
   (`BalanceStart`: a first day and the balance before it) up to yesterday as worked less target,
@@ -96,15 +89,16 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   (`integrations/everhour/timeOff.ts`: Everhour answers with the whole team's, only the user's own
   rows are read; a read that fails changes nothing).
 
-- `apps/web/src/components/palette`: the command palette (⌘K, or C for a new task), mounted once
-  in `AppLayout`. What it computes from typed text (ranking, durations, days) is pure and lives in
-  `lib/palette.ts`; it writes only through `commandsFn`, `createTaskFn` and `addTimeEntryFn`.
+- `apps/web/src/components/CommandPalette.ts`: the command palette (⌘K, or C for a new task),
+  mounted once by `App`. What it computes from typed text (ranking, durations, days) is pure and
+  lives in `lib/palette.ts` and `lib/paletteState.ts`, its rows are data (`model/paletteRows.ts`);
+  it writes only through `RunCommands`, `CreateTask` and `AddTimeEntry`.
 
-- `apps/web/src/components/backlog/BacklogFilterBar.tsx`: the backlog's search field ("/") and the
-  one button holding its sort, grouping and filters, mounted by the backlog list and the drawer,
-  which show the same view (`backlogViewAtom`, `backlogSearchAtom`). What a view shows is pure and
-  lives in `lib/backlogView.ts`. Read the backlog with `useBacklog()`: a drop index refers to the
-  tasks shown, never to the whole backlog.
+- `apps/web/src/components/BacklogFilterBar.ts`: the backlog's search field ("/") and the one
+  button holding its sort, grouping and filters, mounted by the backlog list and the drawer, which
+  show the same view (the root's `backlogView`). What a view shows is pure and lives in
+  `lib/backlogView.ts`. A drop is judged against the tasks shown (`board/drop.ts`), never against
+  the whole backlog.
 
 Most model knowledge is Effect 3. For the Effect 4 API, read the docs and source shipped in the
 package: `apps/web/node_modules/effect/AGENTS.md`, `ai-docs/` and `src/` there.
@@ -125,6 +119,68 @@ package: `apps/web/node_modules/effect/AGENTS.md`, `ai-docs/` and `src/` there.
   `Math.random`, `console`, `JSON.parse` and unnamed Effect functions; turn a rule off in one file
   only with a reason, as in
   `// @effect-diagnostics preferSchemaOverJson:off - why`.
+
+## Effect UI
+
+The web app is an Effect UI app: components declared with Schemas (props, Model, messages, events)
+and pure `init`, `update` and `view`; side effects are Commands, Subscriptions and queries run by
+the runtime. `@effect/ui` and `@effect/ui-kit` are pre-release snapshots, pinned to one SHA from
+pkg.pr.new in `apps/web/package.json`. Read the docs shipped in the package:
+`apps/web/node_modules/@effect/ui/AGENTS.md` (also naming rules for messages), `ai-docs/` and
+`src/` there.
+
+- Layout of `apps/web/src`: `main.ts` (mounts `App` with the path router), `app/` (root component,
+  `routes.ts`, `clock.ts`, root Subscriptions in `sync.ts`), `pages/` (one per route),
+  `components/`, `ui/` (styled primitives over ui-kit: `Button`, `DialogContent`, `MenuContent`,
+  `PopoverContent`, `Icon`, `Placeholder`, ...), `io/` (queries and commands), `model/` (what
+  several components derive from query results: the palette's rows, the continue offer, the
+  balance), `board/` (pure drop routing), `lib/` (pure).
+- A shape is written once, as a Schema next to what makes it (a data service's result in
+  `data/Reads.ts` or the integration's service, a form or state in its `lib/` module), with its
+  type derived: `export type X = typeof X.Type`. Models, props and Query or Command results use
+  that Schema; never restate a shape as a second Schema or interface.
+- Reads: one `Query.StreamService` per read in `io/`, built with
+  `liveRead(tables, (args) => reads.x(args))`, which re-reads after a write to a listed table. A
+  query a Command patches optimistically (`GetBoard`) uses `liveReadAcrossPatch`, whose stream,
+  reopened once the Command succeeds, takes the read made after the write instead of reading
+  again. Read only what is shown (a count, the days from today), and gate a query's args on the
+  Model when only an open popup needs it. A component declares it in `queries` and reads it with
+  `AsyncResult.match`; `onChange` turns a new result into a message.
+- Writes: one `Command.Service` per write in `io/` (`RunCommand`, `RunCommands`, `CreateTask`, ...).
+  The runtime ends a Command with the component that issued it (a popover, a dialog, a page),
+  so a write is safe at its root: every transaction runs through `writeTransaction`
+  (`data/transaction.ts`), which cannot be interrupted and so commits and invalidates even when
+  its issuer goes. Several steps are one `executeAll` (with ids made up front), never a chain of
+  `execute`s or of messages; a rule that needs the database, such as reusing a label by name, is a
+  command in `decide` (`AddLabelByName`). An integration operation that talks to the network and
+  then writes runs through `toTheEnd` in its service, so any Command calling it is safe too. A
+  Command issued in the same `update` that removes its component never starts, so issue a write
+  from a component that stays (the palette's body closes only once its writes are done).
+  `Router.push` is the exception: in the routed app the runtime starts navigation before the
+  closing component goes (`palette.spec` covers it; recheck after a snapshot upgrade).
+  Refusals come back as `CommandRejected`; map them with `Command.match` where issued.
+- Optimistic board moves: `MoveOnBoard` patches `GetBoard` with `projectBoard`
+  (`lib/boardProjection.ts`, the same `decide`) until the saved board replaces it, at the time the
+  page last read (`now`).
+- Provide a component's queries and commands in its own file
+  (`export const X = XNoDeps.pipe(Component.provide([...layers]))`); tests use `XNoDeps`.
+- The time: a component declares `now: { query: GetNow, args }` (`app/clock.ts`) and reads it like
+  any query (`loaded("now", ms)` in tests). Its args are a `Tick` (`lib/tick.ts`) saying when what
+  is shown changes: an elapsed time each second in its first minute, then on its whole minutes
+  (`elapsedSince`), `EVERY_MINUTE`, or a wait (`from`, `until`) such as the 3 hours before the
+  long-running banner; `undefined` when nothing shown depends on it. Watchers of one `Tick` share
+  one timer. Only a write that needs the exact time reads it once with `ReadClock`.
+- Shortcuts (`HtmlSubscription.shortcuts`, the palette's C) stay quiet while document events
+  report `modal`: the kit's dialogs and menus hold it themselves, `PopoverContent` and a question
+  drawn on the page hold it with the `HoldModal` mount (`ui/holdModal.ts`). Never ask the DOM.
+- Classes: `.class(a, cond && b)` only joins; where one class must override another of the same
+  kind, write `.class(cn(a, cond && b))` (`lib/utils.ts`, tailwind-merge).
+- Types: a view helper returning several children is `View.Children<Msg, never>`, one child
+  `View.Content<Msg, never>`. `View.Children<Msg>` defaults its requirement to `any`, which fails
+  far away, in `main.ts`. Keep components that wrap ui-kit menus small and pass data as props, or
+  the compiler gives up ("type instantiation is excessively deep").
+- Upgrade the snapshot deliberately: set the same new SHA in both URLs, `bun install`, read what
+  changed in `AGENTS.md`, then run every suite (`check`, `test`, `test:e2e`, `test:e2e:desktop`).
 
 ## Desktop
 
@@ -151,8 +207,8 @@ running timer. The web app stays the whole app; the desktop shell adds only nati
 **SQLite in the browser** via `effect/sql` and `@effect/sql-sqlite-wasm`: wa-sqlite in a dedicated
 worker, stored in OPFS (offline-first, local-only). Queries run directly from the frontend, with no
 REST API layer. Every command invalidates the tables it
-wrote once, after its transaction commits, which refreshes the atoms reading them (row hooks are
-off). OPFS allows one open connection, so the app runs in one tab at a time. Unit tests run the
+wrote once, after its transaction commits, which refreshes the queries reading them (row hooks
+are off). OPFS allows one open connection, so the app runs in one tab at a time. Unit tests run the
 same services on the same wa-sqlite build in memory (`SqliteClient.makeMemory`), so constraints and
 SQL behave as in the browser.
 
@@ -176,14 +232,32 @@ Use the cheapest suite that can catch the bug:
 
 | Suite   | Command            | Runs                                                            |
 | ------- | ------------------ | --------------------------------------------------------------- |
-| Unit    | `bun run test`     | `packages/shared/src/**/*.test.ts` (rules in `decide`), `apps/web/src/**/*.test.ts` and `apps/desktop/src/**/*.test.ts` with `bun:test`: pure logic, and data services through `runTest` from `src/data/testing.ts` |
+| Unit    | `bun run test`     | `packages/shared/src/**/*.test.ts` (rules in `decide`), `apps/web/src/**/*.test.ts` and `apps/desktop/src/**/*.test.ts` with `bun:test`: pure logic, data services through `runTest` from `src/data/testing.ts`, and components (below) |
 | Browser | `bun run test:e2e` | `apps/web/e2e/*.spec.ts` with Playwright against the production build |
 | Desktop | `bun run test:e2e:desktop` | `apps/desktop/e2e/*.spec.ts` with Playwright's Electron support against the built app; only for what the browser suite cannot reach (menu bar, window lifecycle, `app://` storage) |
 
+Component tests sit next to the component and run under `bun:test`, each body in
+`Effect.runPromise(Effect.scoped(...))`:
+
+- `*.story.test.ts` (`Story.make`): messages in, Model, pending Commands and emitted events out;
+  give every query a result (`loaded`) and resolve every Command (`resolve`) before the next step.
+- `*.scene.test.ts` (`HtmlScene.make`): the rendered view, driven by role and label
+  (`HtmlLocator`): `click`, `type`, `drop`, document keys.
+- `*.play.test.ts` (`HtmlPlay.make` over `testLayer()` and `TestHost.layer()`): the real services
+  on the in-memory database, e.g. counting statements with `countStatements`.
+
+Where a test goes: a rule or a screen's behaviour goes into a Story or Scene, and how components
+work with the real services into a Play (write few: a Story or Scene fails closer to the cause).
+A browser test is only for what needs a real browser: one journey per feature ending in a reload
+(the OPFS database), native drag and drop, real files, navigation in the production build. The
+browser suite also stays the check after an Effect UI snapshot upgrade, since it uses none of its
+APIs.
+
 Browser tests:
 
-- Cover one realistic user journey and its main failure, and end with an independent check, such
-  as a reload proving the data was saved.
+- Cover one realistic user journey and end with an independent check, such as a reload proving
+  the data was saved. Its failures (a refused write, a wrong value) go into Scenes and Plays,
+  unless only a real browser shows them.
 - Import `test` and `expect` from `apps/web/e2e/fixtures`: a test fails if the page throws or logs
   a console error.
 - Every test starts in a fresh browser context with an empty database, so it creates the data it

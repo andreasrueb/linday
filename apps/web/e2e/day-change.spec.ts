@@ -27,7 +27,7 @@ test("a task planned for today moves on to the new day when the app stays open p
     { x: cardBox.x + cardBox.width / 2, y: cardBox.y + cardBox.height / 2 },
     { x: todayBox.x + todayBox.width / 2, y: todayBox.y + 80 },
   );
-  await expect(page.getByRole("heading", { name: "Today", exact: true }).locator("xpath=..")).toContainText("1");
+  await expect(page.getByRole("region", { name: "Today", exact: true }).getByLabel("1 task", { exact: true })).toBeVisible();
 
   await page.goto("/today");
   const main = page.getByRole("main");

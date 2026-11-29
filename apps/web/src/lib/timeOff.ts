@@ -5,24 +5,26 @@ import {
   timeOffOn,
   type WorkSchedule,
 } from "@linday/shared";
+import * as Schema from "effect/Schema";
 import { formatHours } from "./schedule";
 
 /** The time off of one day, as the screens say it. */
-export interface DayOff {
+export const DayOff = Schema.Struct({
   /** What it is called: the note written on it ("Ascension"), else its kind ("Vacation"). */
-  readonly name: string;
+  name: Schema.String,
   /** What follows the name: "half day", "2h", or the kind of a full day named by its note. */
-  readonly detail: string | null;
+  detail: Schema.NullOr(Schema.String),
   /** The amount in words: "Full day", "Half day (4h 12m)", "2h". */
-  readonly amount: string;
+  amount: Schema.String,
   /** All of the day's hours are off. */
-  readonly fullDay: boolean;
-  readonly offMinutes: number;
+  fullDay: Schema.Boolean,
+  offMinutes: Schema.Number,
   /** The day's hours by the work schedule, before the time off. */
-  readonly scheduledMinutes: number;
+  scheduledMinutes: Schema.Number,
   /** Where it comes from, e.g. `everhour`. */
-  readonly sources: ReadonlyArray<string>;
-}
+  sources: Schema.Array(Schema.String),
+});
+export type DayOff = typeof DayOff.Type;
 
 const nameOf = (entry: TimeOff): string => entry.note ?? entry.kind;
 

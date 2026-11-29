@@ -214,15 +214,32 @@ test("the planning range reads every day in one statement", async () => {
   expect(statements).toHaveLength(1);
 });
 
-test("the backlog holds unfinished tasks with nothing visible today or later, also ones removed from a day", async () => {
-  const { result, statements } = await runTest(
+test("the backlog holds unfinished tasks with nothing visible today or later, also ones removed from a day, and counts them", async () => {
+  const { backlog, count } = await runTest(
     Effect.gen(function* () {
       yield* seed;
-      return yield* countStatements((yield* Reads).backlog("2026-11-03"));
+      const reads = yield* Reads;
+      return { backlog: yield* countStatements(reads.backlog("2026-11-03")), count: yield* reads.backlogCount("2026-11-03") };
     }),
   );
-  expect(result).toEqual([summary("c", "Hidden"), summary("f", "Never planned"), summary("g", "Dropped today")]);
-  expect(statements).toHaveLength(1);
+  expect(backlog.result).toEqual([summary("c", "Hidden"), summary("f", "Never planned"), summary("g", "Dropped today")]);
+  expect(backlog.statements).toHaveLength(1);
+  expect(count).toBe(3);
+});
+
+test("the planned days from a day on count planned and carried tasks, as the statistics do", async () => {
+  const result = await runTest(
+    Effect.gen(function* () {
+      yield* seed;
+      return yield* (yield* Reads).plannedDays("2026-11-02");
+    }),
+  );
+  // Not the 1st, before; c removed from the 2nd, g from the 3rd, and h only worked on, do not count.
+  expect(result).toEqual([
+    { day: "2026-11-02", plannedTasks: 2 },
+    { day: "2026-11-03", plannedTasks: 3 },
+    { day: "2026-11-04", plannedTasks: 1 },
+  ]);
 });
 
 test("a task's detail has its days and entries from one snapshot", async () => {

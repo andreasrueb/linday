@@ -11,7 +11,7 @@ import { EverhourApi, LinearApi, Services } from "./services";
  * The services as the browser app runs them: OPFS database, local time zone,
  * Linear and Everhour over `fetch`, and secrets encrypted with the macOS Keychain when the
  * desktop app runs the page.
- * The time zone stays visible to atoms that work out today's date.
+ * The time zone stays visible to the screens that work out today's date.
  */
 export const AppLayer = Services.pipe(
   Layer.provideMerge(

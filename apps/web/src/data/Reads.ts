@@ -69,11 +69,13 @@ export const PaletteTask = Schema.Struct({
 });
 export type PaletteTask = typeof PaletteTask.Type;
 
-export interface TaskDetail {
-  readonly task: TaskSummary;
-  readonly days: ReadonlyArray<TaskDay>;
-  readonly entries: ReadonlyArray<TimeEntry>;
-}
+/** A task with its days and entries, for its page. */
+export const TaskDetail = Schema.Struct({
+  task: TaskSummary,
+  days: Schema.Array(TaskDay),
+  entries: Schema.Array(TimeEntry),
+});
+export type TaskDetail = typeof TaskDetail.Type;
 
 /** One day of the statistics: plans, worked time and completions. */
 export const DayStat = Schema.Struct({
@@ -96,6 +98,10 @@ export const RunningTimer = Schema.Struct({
   runningSinceMs: Schema.Int,
 });
 export type RunningTimer = typeof RunningTimer.Type;
+
+/** A day with tasks planned for it, and how many. */
+export const PlannedDay = Schema.Struct({ day: Day, plannedTasks: Schema.Int });
+export type PlannedDay = typeof PlannedDay.Type;
 
 /** The task worked on last, with when that work ended. */
 export const LastWorked = Schema.Struct({
@@ -122,16 +128,25 @@ export const WorkedDay = Schema.Struct({
 });
 export type WorkedDay = typeof WorkedDay.Type;
 
+/** Statistics per day, with the running timer. */
+export const Stats = Schema.Struct({ days: Schema.Array(DayStat), running: Schema.NullOr(RunningTimer) });
+export type Stats = typeof Stats.Type;
+
+/** A day's entries with their task, and the running timer, for its chart. */
+export const DayChart = Schema.Struct({ entries: Schema.Array(ChartEntry), running: Schema.NullOr(RunningTimer) });
+export type DayChart = typeof DayChart.Type;
+
 /** What the balance is computed from; the schedule and time off come from their own reads. */
-export interface BalanceData {
-  readonly start: BalanceStart | null;
-  readonly corrections: ReadonlyArray<BalanceCorrection>;
-  readonly checkedDays: ReadonlyArray<string>;
+export const BalanceData = Schema.Struct({
+  start: Schema.NullOr(BalanceStart),
+  corrections: Schema.Array(BalanceCorrection),
+  checkedDays: Schema.Array(Schema.String),
   /** Every day with tracked time or an Everhour total, earliest first. */
-  readonly worked: ReadonlyArray<WorkedDay>;
+  worked: Schema.Array(WorkedDay),
   /** Whether Everhour is connected, so its totals count. */
-  readonly everhour: boolean;
-}
+  everhour: Schema.Boolean,
+});
+export type BalanceData = typeof BalanceData.Type;
 
 export interface DayRange {
   readonly from?: string | undefined;
@@ -192,13 +207,17 @@ export class Reads extends Context.Service<
     planning(from: string, to: string): Effect.Effect<ReadonlyArray<PlanItem>>;
     /** Unfinished tasks with no visible row today or later, in backlog order. */
     backlog(today: string): Effect.Effect<ReadonlyArray<TaskSummary>>;
+    /** How many tasks `backlog(today)` holds. */
+    backlogCount(today: string): Effect.Effect<number>;
     /** Every task, done ones too, in backlog order, for the command palette. */
     palette(today: string): Effect.Effect<ReadonlyArray<PaletteTask>>;
     task(id: string): Effect.Effect<Option.Option<TaskDetail>>;
+    /** Each day from `from` on with tasks planned (or carried) for it, and how many, by day. */
+    plannedDays(from: string): Effect.Effect<ReadonlyArray<PlannedDay>>;
     /** Statistics per day that has plans, time or completions, with the running timer. */
-    stats(range?: DayRange): Effect.Effect<{ days: ReadonlyArray<DayStat>; running: RunningTimer | null }>;
+    stats(range?: DayRange): Effect.Effect<Stats>;
     /** A day's entries with their task, with the running timer, for its chart. */
-    dayChart(day: string): Effect.Effect<{ entries: ReadonlyArray<ChartEntry>; running: RunningTimer | null }>;
+    dayChart(day: string): Effect.Effect<DayChart>;
     /** The entries of the latest `limit` days with time before `day`. */
     recentEntries(day: string, limit?: number): Effect.Effect<ReadonlyArray<ChartEntry>>;
     labels: Effect.Effect<ReadonlyArray<Label>>;
@@ -259,15 +278,30 @@ export class Reads extends Context.Service<
           WHERE d.day BETWEEN ${from} AND ${to} AND d.kind != 'unplanned'
           ORDER BY d.day, d.position, d.task_id`,
       });
+      /** The tasks of the backlog on `today`, for the list and its count alike. */
+      const inBacklog = (today: string) => sql`
+        t.status != 'done'
+        AND NOT EXISTS (SELECT 1 FROM task_days d
+                        WHERE d.task_id = t.id AND d.day >= ${today} AND d.kind != 'unplanned')`;
       const backlogRows = findAll({
         Request: Day,
         Result: SummaryRow,
         execute: (today) => sql`
-          SELECT ${summaryColumns} FROM tasks t
-          WHERE t.status != 'done'
-            AND NOT EXISTS (SELECT 1 FROM task_days d
-                            WHERE d.task_id = t.id AND d.day >= ${today} AND d.kind != 'unplanned')
-          ORDER BY t.position, t.id`,
+          SELECT ${summaryColumns} FROM tasks t WHERE ${inBacklog(today)} ORDER BY t.position, t.id`,
+      });
+      const backlogSize = findOne({
+        Request: Day,
+        Result: Schema.Struct({ count: Schema.Int }),
+        execute: (today) => sql`SELECT COUNT(*) AS count FROM tasks t WHERE ${inBacklog(today)}`,
+      });
+      /** How many tasks a day's rows plan for it: planned or carried, not worked on only or removed. */
+      const plannedTasks = sql`SUM(kind IN ('planned', 'carried'))`;
+      const plannedDayRows = findAll({
+        Request: Day,
+        Result: PlannedDay,
+        execute: (from) => sql`
+          SELECT day, ${plannedTasks} AS planned_tasks FROM task_days
+          WHERE day >= ${from} GROUP BY day HAVING planned_tasks > 0 ORDER BY day`,
       });
       const paletteRows = findAll({
         Request: Day,
@@ -300,7 +334,7 @@ export class Reads extends Context.Service<
         execute: ({ from, to }) => sql`
           WITH
             plans AS (
-              SELECT day, SUM(kind IN ('planned', 'carried')) AS planned_tasks,
+              SELECT day, ${plannedTasks} AS planned_tasks,
                      COALESCE(SUM(planned_minutes), 0) AS planned_minutes
               FROM task_days WHERE day BETWEEN ${from} AND ${to} GROUP BY day),
             work AS (
@@ -420,6 +454,12 @@ export class Reads extends Context.Service<
         }),
         backlog: Effect.fn("Reads.backlog")(function* (today: string) {
           return (yield* backlogRows(today)).map(toSummary);
+        }),
+        backlogCount: Effect.fn("Reads.backlogCount")(function* (today: string) {
+          return Option.match(yield* backlogSize(today), { onNone: () => 0, onSome: (row) => row.count });
+        }),
+        plannedDays: Effect.fn("Reads.plannedDays")(function* (from: string) {
+          return yield* plannedDayRows(from);
         }),
         palette: Effect.fn("Reads.palette")(function* (today: string) {
           return (yield* paletteRows(today)).map(

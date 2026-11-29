@@ -40,6 +40,17 @@ export const CreateLabel = Schema.TaggedStruct("CreateLabel", {
   name: Title,
   color: Schema.String,
 });
+/**
+ * Gives the task the label named `name`, in any case: the one that has that
+ * name, or a new one with `labelId` and `color`. Retried with the same
+ * `labelId`, it changes nothing.
+ */
+export const AddLabelByName = Schema.TaggedStruct("AddLabelByName", {
+  taskId: Schema.String,
+  labelId: Schema.String,
+  name: Title,
+  color: Schema.String,
+});
 
 export const Start = Schema.TaggedStruct("Start", { taskId: Schema.String });
 export const Pause = Schema.TaggedStruct("Pause", { taskId: Schema.String, atMs: Schema.optionalKey(Millis) });
@@ -131,6 +142,7 @@ export const Command = Schema.Union([
   ReorderTask,
   SetLabels,
   CreateLabel,
+  AddLabelByName,
   Start,
   Pause,
   CorrectRunningStart,

@@ -13,6 +13,7 @@ import { Commands } from "@/data/Commands";
 import type { IntegrationDescriptor } from "@/data/integrations";
 import { findAll, findOne, run } from "@/data/rows";
 import type { TableName } from "@/data/schema";
+import { toTheEnd, writeTransaction } from "@/data/transaction";
 import { SealedSecret, type SecretUnavailable, SecretVault } from "@/data/secrets";
 import { interruptIfReplaced, StorageGuard } from "@/data/StorageGuard";
 import { LinearApi, type LinearError, type LinearKey, type LinearTeam } from "./LinearApi";
@@ -46,10 +47,12 @@ const ConnectionRow = Schema.Struct({
 });
 
 /** The connection as the settings page shows it; never includes the key. */
-export interface LinearConnection extends LinearSettings {
-  readonly lastSyncAtMs: number | null;
-  readonly lastError: string | null;
-}
+export const LinearConnection = Schema.Struct({
+  ...LinearSettings.fields,
+  lastSyncAtMs: Schema.NullOr(Schema.Int),
+  lastError: Schema.NullOr(Schema.String),
+});
+export type LinearConnection = typeof LinearConnection.Type;
 
 const LinkRow = Schema.Struct({
   taskId: Schema.String,
@@ -59,10 +62,8 @@ const LinkRow = Schema.Struct({
 });
 
 /** What a task shows about its Linear issue. */
-export interface TaskLink {
-  readonly state: LinkState;
-  readonly remote: RemoteSnapshot;
-}
+export const TaskLink = Schema.Struct({ state: LinkState, remote: RemoteSnapshot });
+export type TaskLink = typeof TaskLink.Type;
 
 const TaskRow = Schema.Struct({
   id: Schema.String,
@@ -116,12 +117,10 @@ export class LinearSync extends Context.Service<
       const { replaced } = yield* StorageGuard;
       const oneAtATime = yield* Semaphore.make(1);
 
+      const write = writeTransaction(sql, reactivity);
       /** One transaction, refused after an import or reset; inside it, invalidations wait for the commit. */
       const transactional = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        sql.withTransaction(Effect.andThen(interruptIfReplaced(replaced), effect)).pipe(
-          Effect.catchTag("SqlError", Effect.die),
-          Effect.provideService(Reactivity.Reactivity, reactivity),
-        );
+        write(Effect.andThen(interruptIfReplaced(replaced), effect));
       const invalidate = Effect.fnUntraced(function* (tables: ReadonlyArray<TableName>) {
         yield* (yield* Reactivity.Reactivity).invalidate(tables);
       });
@@ -189,7 +188,7 @@ export class LinearSync extends Context.Service<
             ON CONFLICT (integration_id) DO UPDATE SET scheme = excluded.scheme, secret = excluded.secret`);
           yield* invalidate(CONNECTIONS);
         }).pipe(transactional);
-      });
+      }, toTheEnd);
 
       const teams = Effect.gen(function* () {
         const secret = yield* loadSecret();
@@ -342,7 +341,18 @@ export class LinearSync extends Context.Service<
         return new Map(rows.filter((row) => row.state === "linked").map((row) => [row.taskId, row.remote.identifier]));
       }).pipe(Effect.withSpan("LinearSync.linkedKeys"));
 
-      return LinearSync.of({ connection, connect, teams, setUnassignedTeams, sync, disconnect, link, linkedKeys });
+      // What talks to Linear and then writes runs to its end, even when the
+      // caller is interrupted, so pulled issues are written down (`connect` too).
+      return LinearSync.of({
+        connection,
+        connect,
+        teams,
+        setUnassignedTeams,
+        sync: toTheEnd(sync),
+        disconnect,
+        link,
+        linkedKeys,
+      });
     }),
   );
 }

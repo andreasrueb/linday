@@ -1,6 +1,6 @@
 import { boardColumn, type BoardColumn, runningMs, runningMsOn, statusOnDay } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
-import type { BadgeStatus } from "@/components/todo/StatusBadge";
+import type { BadgeStatus } from "./badge";
 import type { PlanItem } from "@/data/Reads";
 
 const localZone = DateTime.zoneMakeLocal();

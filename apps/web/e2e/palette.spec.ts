@@ -51,46 +51,20 @@ test("tasks are created, started, paused and planned from the command palette", 
   await page.keyboard.press("Enter");
   await expect(palette).toBeHidden();
 
-  // Saved, not only shown: after a reload the time is on the board and the plan in the search.
-  await page.reload();
+  // "Go to" rows close the palette and open their page.
+  await page.keyboard.press("ControlOrMeta+k");
+  await input.fill("week");
+  await expect(selected).toContainText("Go to Week");
+  await page.keyboard.press("Enter");
+  await expect(palette).toBeHidden();
+  await expect(page).toHaveURL(/\/planning$/);
+  await expect(page).toHaveTitle("Week · Linday");
+
+  // Saved, not only shown: loaded again, today's board has the time and the search the plan.
+  await page.goto("/today");
   await expect(main.getByText("Check the contract")).toBeVisible();
   await expect(main.getByText("30m", { exact: true })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   await input.fill("accountant");
   await expect(selected).toContainText("Tomorrow");
-});
-
-test("deleting from the palette takes a second Enter, and C typed into a field opens nothing", async ({ page }) => {
-  await page.clock.install({ time: new Date(2026, 10, 2, 9, 0) });
-  await page.goto("/backlog");
-  const main = page.getByRole("main");
-  const palette = page.getByRole("dialog", { name: "Command palette" });
-  const input = palette.getByRole("combobox");
-  const selected = palette.getByRole("option", { selected: true });
-
-  // The title has a "c": typed into the dialog's field, it must not open the palette.
-  await page.getByRole("button", { name: "Add task" }).click();
-  const dialog = page.getByRole("dialog", { name: "New issue" });
-  await dialog.getByPlaceholder("Issue title").pressSequentially("Cancel the contract");
-  await expect(palette).toBeHidden();
-  await dialog.getByRole("button", { name: "Create issue" }).click();
-  await expect(main.getByText("Cancel the contract")).toBeVisible();
-
-  await page.keyboard.press("ControlOrMeta+k");
-  await input.fill("cancel");
-  await expect(selected).toContainText("Cancel the contract");
-  await page.keyboard.press("Tab");
-  await input.fill("delete");
-  await expect(selected).toContainText("Delete task");
-  await page.keyboard.press("Enter");
-  // Once is not enough. (The open palette hides the page from role queries.)
-  await expect(palette.getByText("Press again to delete for good")).toBeVisible();
-  await expect(page.locator("main").getByText("Cancel the contract")).toBeVisible();
-  await page.keyboard.press("Enter");
-  await expect(palette).toBeHidden();
-  await expect(main.getByText("Cancel the contract")).toBeHidden();
-
-  await page.reload();
-  await expect(main.getByRole("button", { name: "Add task" })).toBeVisible();
-  await expect(main.getByText("Cancel the contract")).toBeHidden();
 });

@@ -1,4 +1,5 @@
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import { addDays } from "@/lib/time";
 import { parseEverhourStamp } from "./plan";
 
@@ -17,41 +18,39 @@ import { parseEverhourStamp } from "./plan";
  * (`unmatched`) or is never booked (`skipped`). `Stopping`: stopped in
  * linday, Everhour's timer still to stop.
  */
-export type EverhourTimer =
-  | { readonly _tag: "Idle" }
-  | { readonly _tag: "Starting"; readonly taskId: string; readonly title: string }
-  | {
-      readonly _tag: "Running";
-      readonly taskId: string;
-      readonly title: string;
-      readonly everhourTaskName: string | null;
-      readonly sinceMs: number;
-      readonly day: string;
-    }
-  | {
-      readonly _tag: "LindayOnly";
-      readonly taskId: string;
-      readonly title: string;
-      readonly why: "unmatched" | "skipped" | "notStarted";
-    }
-  | { readonly _tag: "Stopping" };
+export const EverhourTimer = Schema.Union([
+  Schema.TaggedStruct("Idle", {}),
+  Schema.TaggedStruct("Starting", { taskId: Schema.String, title: Schema.String }),
+  Schema.TaggedStruct("Running", {
+    taskId: Schema.String,
+    title: Schema.String,
+    everhourTaskName: Schema.NullOr(Schema.String),
+    sinceMs: Schema.Number,
+    day: Schema.String,
+  }),
+  Schema.TaggedStruct("LindayOnly", {
+    taskId: Schema.String,
+    title: Schema.String,
+    why: Schema.Literals(["unmatched", "skipped", "notStarted"]),
+  }),
+  Schema.TaggedStruct("Stopping", {}),
+]);
+export type EverhourTimer = typeof EverhourTimer.Type;
 
 /** Everhour's total of one day, and whether something on it needs the user. */
-export interface EverhourDay {
-  readonly day: string;
-  readonly seconds: number;
-  readonly flagged: boolean;
-}
+export const EverhourDay = Schema.Struct({ day: Schema.String, seconds: Schema.Number, flagged: Schema.Boolean });
+export type EverhourDay = typeof EverhourDay.Type;
 
-export interface EverhourStatus {
+export const EverhourStatus = Schema.Struct({
   /** Whether the last sync reached Everhour. */
-  readonly reachable: boolean;
-  readonly timer: EverhourTimer;
+  reachable: Schema.Boolean,
+  timer: EverhourTimer,
   /** Seconds of corrections not sent yet, on tasks that have an Everhour task. */
-  readonly toSendS: number;
+  toSendS: Schema.Number,
   /** Everhour's totals of this week's days, Monday first, as last read. */
-  readonly week: ReadonlyArray<EverhourDay>;
-}
+  week: Schema.Array(EverhourDay),
+});
+export type EverhourStatus = typeof EverhourStatus.Type;
 
 /** The task whose timer runs in linday, with its Everhour choice. */
 export interface RunningTask {

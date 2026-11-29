@@ -99,13 +99,13 @@ export const handOffStateIds = (states: ReadonlyArray<LinearStartedState>): Read
 };
 
 /** Mine: assigned to me, or unassigned in a picked team; never when archived. Any state. */
-export const isMine = (issue: LinearIssue, viewerId: string, unassignedTeamIds: ReadonlySet<string>): boolean =>
+const isMine = (issue: LinearIssue, viewerId: string, unassignedTeamIds: ReadonlySet<string>): boolean =>
   !issue.archived &&
   (issue.assigneeId === viewerId || (issue.assigneeId === null && unassignedTeamIds.has(issue.teamId)));
 
 const DONE_TYPES = new Set(["completed", "canceled", "duplicate"]);
 
-export const phaseOf = (issue: LinearIssue, handOff: ReadonlySet<string>): Phase =>
+const phaseOf = (issue: LinearIssue, handOff: ReadonlySet<string>): Phase =>
   DONE_TYPES.has(issue.state.type) || handOff.has(issue.state.id) ? "handedOff" : "open";
 
 const titleOf = (issue: LinearIssue) => issue.title.trim() || issue.identifier;

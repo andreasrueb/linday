@@ -188,6 +188,7 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
         needsPositions = true;
         break;
       case "SetLabels":
+      case "AddLabelByName":
         taskIds.add(command.taskId);
         needsLabels = true;
         break;

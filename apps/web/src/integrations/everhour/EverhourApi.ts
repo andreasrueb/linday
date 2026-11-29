@@ -19,7 +19,7 @@ import { ownTimeOff } from "./timeOff";
  * a wrong key answers 403. Results come back normalized.
  */
 
-export const EVERHOUR_API_URL = "https://api.everhour.com";
+const EVERHOUR_API_URL = "https://api.everhour.com";
 
 export interface EverhourUser {
   readonly id: number;

@@ -1,0 +1,73 @@
+import * as Head from "@effect/ui/Head";
+import * as UiSchema from "@effect/ui/UiSchema";
+import * as Html from "@effect/ui/html/Html";
+import * as Schema from "effect/Schema";
+import { cn } from "@/lib/utils";
+import { BalanceCard } from "../components/BalanceCard";
+import { DangerZoneCard } from "../components/DangerZoneCard";
+import { DataExplorerTable } from "../components/DataExplorerTable";
+import { EverhourCard } from "../components/EverhourCard";
+import { ExportImportCard } from "../components/ExportImportCard";
+import { LinearCard } from "../components/LinearCard";
+import { WorkScheduleCard } from "../components/WorkScheduleCard";
+
+const TABS = ["General", "Admin Explorer"] as const;
+const Tab = Schema.Literals(TABS);
+
+export const SettingsPageMessage = UiSchema.TaggedEnum({ ClickedTab: { tab: Tab } });
+export type SettingsPageMessage = typeof SettingsPageMessage.Type;
+
+/**
+ * Settings: the tabs General (work schedule, balance, Linear, Everhour) and
+ * Admin Explorer (data explorer, export and import, danger zone).
+ */
+export const SettingsPage = Html.component({
+  name: "SettingsPage",
+  props: Schema.Struct({ today: Schema.String }),
+  model: Schema.Struct({ tab: Tab }),
+  message: SettingsPageMessage,
+}).make({
+  init: () => ({ tab: "General" as const }),
+  update: { ClickedTab: ($, { tab }) => $.evolve({ tab }) },
+  head: () => [Head.title("Settings")],
+  view: (h, { tab }) =>
+    h.div.class("flex h-full flex-col").children(
+      h.div
+        .class("flex items-center border-b px-4 py-2.5")
+        .children(h.h1.class("text-[13px] font-semibold text-foreground").children("Settings")),
+      h.div.class("flex gap-0 border-b px-4").children(
+        TABS.map((option) =>
+          h.button
+            .key(option)
+            .class(
+              cn(
+                "border-b-2 px-3 py-2 text-[13px] font-medium transition-colors",
+                tab === option
+                  ? "border-primary text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              ),
+            )
+            .on("click", SettingsPageMessage.ClickedTab({ tab: option }))
+            .children(option),
+        ),
+      ),
+      h.div.class("flex-1 overflow-y-auto p-6").children(
+        tab === "General"
+          ? h.div
+              .class("mx-auto flex max-w-3xl flex-col gap-5")
+              .children(
+                WorkScheduleCard(h, { props: { today: h.props.today } }),
+                BalanceCard(h, { props: { today: h.props.today } }),
+                LinearCard(h, { props: {} }),
+                EverhourCard(h, { props: {} }),
+              )
+          : h.div
+              .class("mx-auto flex max-w-3xl flex-col gap-5")
+              .children(
+                DataExplorerTable(h, { props: {} }),
+                ExportImportCard(h, { props: { today: h.props.today } }),
+                DangerZoneCard(h, { props: {} }),
+              ),
+      ),
+    ),
+});

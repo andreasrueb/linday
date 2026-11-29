@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { type Command, type DomainEvent, nothingOwned, type Origin } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { Commands } from "./Commands";
 import { IntegrationHooks, type OwnershipScope } from "./integrations";
 import { findViolations } from "./invariants";
@@ -360,6 +362,43 @@ test("a failing change hook rolls the whole command back", async () => {
   expect(result).toEqual({
     failed: true,
     state: { tasks: [{ id: "a", status: "ready", running: 0 }], days: [], time: [] },
+  });
+});
+
+test("a command interrupted inside its transaction still commits and refreshes its tables", async () => {
+  // A hook that takes a second inside the transaction, as a write on a busy disk can.
+  const slow = Layer.succeed(
+    IntegrationHooks,
+    IntegrationHooks.of({
+      ownership: Effect.fn("ownership")(function* (_scope: OwnershipScope) {
+        return nothingOwned;
+      }),
+      onChange: Effect.fn("onChange")(function* () {
+        yield* Effect.sleep("1 second");
+      }),
+    }),
+  );
+  const result = await runTest(
+    Effect.gen(function* () {
+      yield* at("2026-11-03T08:00");
+      let refreshed = 0;
+      (yield* Reactivity.Reactivity).registerUnsafe(["tasks"], () => {
+        refreshed++;
+      });
+      const write = yield* Effect.forkChild((yield* Commands).execute({ _tag: "CreateTask", id: "a", title: "Kept" }), {
+        startImmediately: true,
+      });
+      // As Effect UI does when the component that issued the write goes.
+      const interrupted = yield* Effect.forkChild(Fiber.interrupt(write), { startImmediately: true });
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(interrupted);
+      return { state: yield* state, refreshed };
+    }),
+    { hooks: slow },
+  );
+  expect(result).toEqual({
+    state: { tasks: [{ id: "a", status: "ready", running: 0 }], days: [], time: [] },
+    refreshed: 1,
   });
 });
 

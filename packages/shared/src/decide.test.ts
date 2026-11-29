@@ -604,6 +604,25 @@ describe("tasks and labels", () => {
     });
   });
 
+  test("a label added by name is created and added to the task's labels, keeping the ones it has", () => {
+    const urgent = { id: "l1", name: "Urgent", nameKey: "urgent", color: "red" };
+    const ctx = context([snapshot(task("a"), { labelIds: ["l1"] })], { labels: [urgent] });
+    expect(
+      changes({ _tag: "AddLabelByName", taskId: "a", labelId: "l2", name: " Review ", color: "blue" }, ctx, env(NOW)),
+    ).toEqual([
+      { _tag: "InsertLabel", label: { id: "l2", name: "Review", nameKey: "review", color: "blue" } },
+      { _tag: "SetTaskLabels", taskId: "a", before: ["l1"], after: ["l1", "l2"] },
+    ]);
+  });
+
+  test("a label added by a name that exists in any case is that label, and one the task has changes nothing", () => {
+    const anger = { id: "l1", name: "Ärger", nameKey: "ärger", color: "red" };
+    const ctx = context([snapshot(task("a")), snapshot(task("b"), { labelIds: ["l1"] })], { labels: [anger] });
+    const add = (taskId: string) =>
+      changes({ _tag: "AddLabelByName", taskId, labelId: "new", name: "ÄRGER", color: "blue" }, ctx, env(NOW));
+    expect([add("a"), add("b")]).toEqual([[{ _tag: "SetTaskLabels", taskId: "a", before: [], after: ["l1"] }], []]);
+  });
+
   test("deleting the running task discards its segment and lists what goes with it", () => {
     const entry = interval("e1", "a", "2026-11-02T09:00", "2026-11-02T10:00");
     const t = task("a", { status: "started", runningSinceMs: at("2026-11-03T09:00") });

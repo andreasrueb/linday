@@ -52,7 +52,7 @@ test("time off from Everhour takes its hours off the day and shows there; cancel
 
   // The week: tomorrow is a day off, and Thursday, when only the colleague is away, is a full day.
   await page.getByRole("link", { name: "Week", exact: true }).click();
-  const column = (day: string) => main.getByRole("heading", { name: day, exact: true }).locator("xpath=../../..");
+  const column = (day: string) => main.getByRole("region", { name: day, exact: true });
   await expect(column("Today")).toContainText("Vacation · half day");
   await expect(column("Today")).toContainText("4h");
   await expect(column("Tomorrow")).toContainText("Moving day · Paid leave");
@@ -77,7 +77,5 @@ test("time off from Everhour takes its hours off the day and shows there; cancel
   const again = window.getByRole("main");
   await expect(again.getByText("0m of 8h · done by 17:00")).toBeVisible();
   await window.getByRole("link", { name: "Week", exact: true }).click();
-  await expect(
-    again.getByRole("heading", { name: "Tomorrow", exact: true }).locator("xpath=../../.."),
-  ).toContainText("Moving day · Paid leave");
+  await expect(again.getByRole("region", { name: "Tomorrow", exact: true })).toContainText("Moving day · Paid leave");
 });

@@ -1,0 +1,228 @@
+import * as Command from "@effect/ui/Command";
+import * as Component from "@effect/ui/Component";
+import * as Head from "@effect/ui/Head";
+import * as Router from "@effect/ui/Router";
+import * as Subscription from "@effect/ui/Subscription";
+import * as UiSchema from "@effect/ui/UiSchema";
+import * as Html from "@effect/ui/html/Html";
+import * as HtmlSubscription from "@effect/ui/html/HtmlSubscription";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import { AppLayer } from "@/data/AppLayer";
+import { BacklogView, DEFAULT_VIEW } from "@/lib/backlogView";
+import { firstLineOf } from "@/lib/cause";
+import { desktop } from "@/lib/desktop";
+import { millisUntilNextDay, today } from "@/lib/time";
+import { BacklogDrawer } from "../components/BacklogDrawer";
+import { CommandPalette } from "../components/CommandPalette";
+import { DesktopSync } from "../components/DesktopSync";
+import { RunningTimerBanner } from "../components/RunningTimerBanner";
+import { TopBar } from "../components/TopBar";
+import { SyncLinear } from "../io/linear";
+import { StartDay } from "../io/tasks";
+import { BacklogPage } from "../pages/BacklogPage";
+import { PlanningPage } from "../pages/PlanningPage";
+import { ReviewMode, ReviewPage } from "../pages/ReviewPage";
+import { SettingsPage } from "../pages/SettingsPage";
+import { TaskPage } from "../pages/TaskPage";
+import { TodayPage } from "../pages/TodayPage";
+import { Button } from "../ui/Button";
+import { ReloadPage } from "./reload";
+import { AppRoute } from "./routes";
+import { everhourBackground, everhourWake, linearAutoSync } from "./sync";
+
+export const AppMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: AppRoute },
+  SucceededStartDay: { today: Schema.String },
+  CompletedReadToday: { today: Schema.String },
+  PassedMidnight: {},
+  FocusedWindow: {},
+  RequestedToggleBacklog: {},
+  RequestedBacklogView: { view: BacklogView },
+  RequestedReviewMode: { mode: ReviewMode },
+  FailedOpenData: { reason: Schema.String },
+  ClickedRetry: {},
+});
+export type AppMessage = typeof AppMessage.Type;
+
+/** Reads today's local date, to see whether the day changed while the window was away (asleep, in the background). */
+export class ReadToday extends Command.Service<ReadToday>()("app/ReadToday", { success: AppMessage }) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const zone = yield* DateTime.CurrentTimeZone;
+      return () =>
+        Effect.map(today, (day) => AppMessage.CompletedReadToday({ today: day })).pipe(
+          Effect.provideService(DateTime.CurrentTimeZone, zone),
+        );
+    }),
+  );
+}
+
+/** Waits until just after the next local midnight. */
+const nextDay = Effect.gen(function* () {
+  const now = yield* DateTime.nowInCurrentZone;
+  yield* Effect.sleep(Duration.millis(millisUntilNextDay(now) + 1000));
+});
+
+const AppDef = Html.component({
+  name: "App",
+  props: Schema.Struct({ route: AppRoute }),
+  model: Schema.Struct({
+    route: AppRoute,
+    /** Today's local date, once the day has been started. */
+    today: Schema.NullOr(Schema.String),
+    /** Whether the backlog drawer is open; kept while the app runs. */
+    backlogOpen: Schema.Boolean,
+    /** How the backlog list and drawer sort and filter; kept while the app runs. */
+    backlogView: BacklogView,
+    /** What Review shows, Balance or Days; kept while the app runs. */
+    reviewMode: ReviewMode,
+    /** Why the data could not be opened (the first line of the cause). */
+    failure: Schema.NullOr(Schema.String),
+  }),
+  message: AppMessage,
+});
+
+const page = (h: Html.H<AppMessage>, route: AppRoute, today: string, view: BacklogView, reviewMode: ReviewMode) => {
+  // Keyed by the day too: past midnight every page starts over on the new day.
+  const key = `${today}${AppRoute.printPath(route)}`;
+  return AppRoute.match(route, {
+    Index: () => h.text(""),
+    Today: () => TodayPage(h, { key, props: { initialDay: today, today } }),
+    TodayOn: ({ params }) => TodayPage(h, { key, props: { initialDay: params.date, today } }),
+    Planning: () => PlanningPage(h, { key, props: { today } }),
+    Backlog: () =>
+      BacklogPage(h, {
+        key,
+        props: { today, view },
+        onEmit: { RequestedView: ({ view }) => AppMessage.RequestedBacklogView({ view }) },
+      }),
+    Review: () =>
+      ReviewPage(h, {
+        key,
+        props: { today, mode: reviewMode },
+        onEmit: { RequestedMode: ({ mode }) => AppMessage.RequestedReviewMode({ mode }) },
+      }),
+    Task: ({ params }) => TaskPage(h, { key, props: { id: params.id, today } }),
+    Settings: () => SettingsPage(h, { key, props: { today } }),
+    NotFound: () =>
+      h.section.class("p-4 text-[13px]").children(
+        h.h2.class("font-semibold").children("Page not found"),
+        h.a.attr("href", AppRoute.print(AppRoute.Today())).class("underline").children("Go to today"),
+      ),
+  });
+};
+
+const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, reviewMode, failure }) => {
+  if (failure !== null) {
+    return h.div.class("flex h-screen flex-col items-center justify-center gap-3 text-[13px]").children(
+      h.p.class("font-medium").children("Your data could not be loaded."),
+      h.p
+        .class("max-w-md text-center text-muted-foreground")
+        .children(`Linday may already be open in another tab. (${failure})`),
+      Button(h, { size: "sm" })
+        .on("click", AppMessage.ClickedRetry())
+        .children("Retry"),
+    );
+  }
+  if (today === null) return h.div.class("h-screen");
+  return h.div.class("flex h-screen flex-col").children(
+    desktop !== undefined && DesktopSync(h, {}),
+    TopBar(h, {
+      key: today,
+      props: { route, today, backlogOpen },
+      onEmit: { RequestedToggleBacklog: () => AppMessage.RequestedToggleBacklog() },
+    }),
+    RunningTimerBanner(h, {}),
+    CommandPalette(h, {
+      key: today,
+      props: { today, route },
+      onEmit: { RequestedToggleBacklog: () => AppMessage.RequestedToggleBacklog() },
+    }),
+    h.div.class("flex min-h-0 flex-1").children(
+      h.main.class("min-h-0 min-w-0 flex-1 overflow-hidden").children(page(h, route, today, backlogView, reviewMode)),
+      // The backlog list shows the same tasks, so the drawer stays closed beside it.
+      backlogOpen &&
+        route._tag !== "Backlog" &&
+        BacklogDrawer(h, {
+          key: today,
+          props: { today, view: backlogView },
+          onEmit: { RequestedView: ({ view }) => AppMessage.RequestedBacklogView({ view }) },
+        }),
+    ),
+  );
+});
+
+/** Starts the day; the app shows it once that is done, or the error screen when that failed. */
+const startDay = StartDay.make().pipe(
+  Command.match({
+    onSuccess: (today) => AppMessage.SucceededStartDay({ today }),
+    onFailure: ({ reason }) => AppMessage.FailedOpenData({ reason }),
+  }),
+);
+
+/** `/` shows today's board. */
+const toToday = Router.replace(AppRoute, AppRoute.Today()).pipe(Command.asNoop);
+
+export const AppNoDeps = AppDef.make({
+  init: ($) => {
+    const started = $.set({
+      route: $.props.route,
+      today: null,
+      backlogOpen: false,
+      backlogView: DEFAULT_VIEW,
+      reviewMode: "balance",
+      failure: null,
+    }).run(startDay);
+    return $.props.route._tag === "Index" ? started.run(toToday) : started;
+  },
+  update: {
+    ChangedRoute: ($, { route }) => (route._tag === "Index" ? $.evolve({ route }).run(toToday) : $.evolve({ route })),
+    SucceededStartDay: ($, { today }) => $.evolve({ today }),
+    // Timers fire late in a background window and during sleep: a new date seen on focus starts the day.
+    CompletedReadToday: ($, { today }) => (today === $.model.today ? $.model : $.run(startDay)),
+    PassedMidnight: ($) => $.run(startDay),
+    FocusedWindow: ($) => $.run(ReadToday.make(), SyncLinear.make()),
+    RequestedToggleBacklog: ($) => $.evolve({ backlogOpen: (open) => !open }),
+    RequestedBacklogView: ($, { view }) => $.evolve({ backlogView: view }),
+    RequestedReviewMode: ($, { mode }) => $.evolve({ reviewMode: mode }),
+    FailedOpenData: ($, { reason }) => $.evolve({ failure: reason }),
+    ClickedRetry: ($) => $.run(ReloadPage.make()),
+  },
+  subscriptions: ({ model }) => [
+    Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+    ...(model.today === null
+      ? []
+      : [
+          // A new day: the day change runs again, and every page shows the new date.
+          Subscription.make("midnight", model.today, () =>
+            Stream.fromEffect(Effect.as(nextDay, AppMessage.PassedMidnight())),
+          ),
+          HtmlSubscription.onWindow("focus", AppMessage.FocusedWindow()),
+          linearAutoSync,
+          ...(desktop === undefined ? [] : [everhourBackground, everhourWake]),
+        ]),
+  ],
+  head: () => [Head.titleTemplate((title) => `${title} · Linday`)],
+  view: appView,
+});
+
+/**
+ * The root. It owns the data services' lifetime (the database worker opens
+ * once, here), so every page and component below resolves its queries and
+ * commands from this instance. A database that cannot be opened shows an
+ * error screen with the first line of the cause.
+ */
+export const App = Component.provide(
+  AppNoDeps,
+  Layer.mergeAll(StartDay.layer, ReadToday.layer, SyncLinear.layer).pipe(Layer.provideMerge(AppLayer)),
+  {
+    onFailure: (failure: AsyncResult.Failure<never, unknown>) =>
+      AppMessage.FailedOpenData({ reason: firstLineOf(failure.cause) }),
+  },
+);

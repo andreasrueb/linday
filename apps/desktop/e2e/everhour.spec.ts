@@ -72,7 +72,7 @@ test("Everhour's timer follows linday's and books the run once; the key stays en
 
   // Everhour booked the run itself, which the status in the top bar shows; linday sends nothing on top.
   await window.getByRole("link", { name: "Settings" }).click();
-  await window.getByRole("button", { name: "Sync now" }).nth(1).click();
+  await window.getByRole("region", { name: "Everhour" }).getByRole("button", { name: "Sync now" }).click();
   await expect(window.getByRole("button", { name: "Everhour: 1m today" })).toBeVisible();
   const today = everhour.writes[0]?.call === "start" ? everhour.writes[0].day : "";
   expect({ writes: everhour.writes, timesheet: everhour.timesheet() }).toEqual({
@@ -83,7 +83,7 @@ test("Everhour's timer follows linday's and books the run once; the key stays en
 
   // A revoked key shows next to the navigation, on every page.
   everhour.revoke();
-  await window.getByRole("button", { name: "Sync now" }).nth(1).click();
+  await window.getByRole("region", { name: "Everhour" }).getByRole("button", { name: "Sync now" }).click();
   await window.getByRole("link", { name: "Today", exact: true }).click();
   await expect(window.getByRole("button", { name: "Everhour: Everhour did not accept the API key." })).toBeVisible();
 });

@@ -16,6 +16,7 @@ import { Commands } from "@/data/Commands";
 import type { IntegrationDescriptor } from "@/data/integrations";
 import { findAll, findOne, run } from "@/data/rows";
 import type { TableName } from "@/data/schema";
+import { toTheEnd, writeTransaction } from "@/data/transaction";
 import { SealedSecret, type SecretUnavailable, SecretVault } from "@/data/secrets";
 import { interruptIfReplaced, StorageGuard } from "@/data/StorageGuard";
 import { LINEAR } from "@/integrations/linear/plan";
@@ -146,10 +147,12 @@ const ConnectionRow = Schema.Struct({
 });
 
 /** The connection as the settings page shows it; never includes the key. */
-export interface EverhourConnection extends EverhourSettings {
-  readonly lastSyncAtMs: number | null;
-  readonly lastError: string | null;
-}
+export const EverhourConnection = Schema.Struct({
+  ...EverhourSettings.fields,
+  lastSyncAtMs: Schema.NullOr(Schema.Int),
+  lastError: Schema.NullOr(Schema.String),
+});
+export type EverhourConnection = typeof EverhourConnection.Type;
 
 const MatchedBy = Schema.Literals(["key", "picked", "skipped"]);
 
@@ -161,11 +164,12 @@ const LinkRow = Schema.Struct({
 });
 
 /** Where a task's time goes: an Everhour task, or nowhere (`skipped`). */
-export interface EverhourTaskLink {
-  readonly everhourTaskId: string | null;
-  readonly everhourTaskName: string | null;
-  readonly matchedBy: typeof MatchedBy.Type;
-}
+export const EverhourTaskLink = Schema.Struct({
+  everhourTaskId: Schema.NullOr(Schema.String),
+  everhourTaskName: Schema.NullOr(Schema.String),
+  matchedBy: MatchedBy,
+});
+export type EverhourTaskLink = typeof EverhourTaskLink.Type;
 
 const RunRow = Schema.Struct({
   id: Schema.Int,
@@ -221,11 +225,12 @@ const ElsewhereRow = Schema.Struct({
 /** Time in Everhour on a task linday has none for. */
 export type ElsewhereTime = typeof ElsewhereRow.Type;
 
-export interface EverhourAttention {
-  readonly refused: ReadonlyArray<AttentionDay>;
-  readonly unmatched: ReadonlyArray<UnmatchedTask>;
-  readonly elsewhere: ReadonlyArray<ElsewhereTime>;
-}
+export const EverhourAttention = Schema.Struct({
+  refused: Schema.Array(AttentionRow),
+  unmatched: Schema.Array(UnmatchedRow),
+  elsewhere: Schema.Array(ElsewhereRow),
+});
+export type EverhourAttention = typeof EverhourAttention.Type;
 
 const RunningTaskRow = Schema.Struct({ id: Schema.String, runningSinceMs: Schema.Int });
 const RunningLinkedRow = Schema.Struct({
@@ -382,12 +387,10 @@ export class EverhourSync extends Context.Service<
       // then: a problem stays among the notices until a later read works.
       const timeOffAsked = yield* Ref.make<{ readonly atMs: number; readonly problem: string | null } | null>(null);
 
+      const write = writeTransaction(sql, reactivity);
       /** One transaction, refused after an import or reset; inside it, invalidations wait for the commit. */
       const transactional = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        sql.withTransaction(Effect.andThen(interruptIfReplaced(replaced), effect)).pipe(
-          Effect.catchTag("SqlError", Effect.die),
-          Effect.provideService(Reactivity.Reactivity, reactivity),
-        );
+        write(Effect.andThen(interruptIfReplaced(replaced), effect));
       const invalidate = Effect.fnUntraced(function* (tables: ReadonlyArray<TableName>) {
         yield* (yield* Reactivity.Reactivity).invalidate(tables);
       });
@@ -629,7 +632,7 @@ export class EverhourSync extends Context.Service<
           yield* invalidate([...CONNECTIONS, ...BOOKINGS, ...RUNS]);
         }).pipe(transactional);
         yield* requestSync;
-      }, (effect) => oneAtATime.withPermits(1)(effect));
+      }, (effect) => oneAtATime.withPermits(1)(effect), toTheEnd);
 
       /** The stored key and the connection's user, when connected. */
       const credentials = Effect.gen(function* () {
@@ -1118,7 +1121,7 @@ export class EverhourSync extends Context.Service<
           for (let day = month.from; day <= month.to; day = nextDay(day)) days++;
         }
         return { days };
-      }, (effect) => oneAtATime.withPermits(1)(effect));
+      }, (effect) => oneAtATime.withPermits(1)(effect), toTheEnd);
 
       /**
        * Reads Everhour's totals of recent days and shows what a record holds
@@ -1408,12 +1411,16 @@ export class EverhourSync extends Context.Service<
         yield* Effect.forkIn(Effect.forever(Effect.andThen(sync, next)), scope);
       }).pipe(Effect.withSpan("EverhourSync.start"));
 
+      // What talks to Everhour and then writes runs to its end, even when the
+      // caller is interrupted, so what Everhour was told is written down here
+      // (`connect` and `readHistory` too). Not `start`'s own loop, which ends
+      // with the app.
       return EverhourSync.of({
         connection,
         connect,
-        disconnect,
-        sync,
-        syncAll,
+        disconnect: toTheEnd(disconnect),
+        sync: toTheEnd(sync),
+        syncAll: toTheEnd(syncAll),
         start,
         requestSync,
         searchTasks,

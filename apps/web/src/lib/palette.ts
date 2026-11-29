@@ -11,7 +11,7 @@ import { addDays } from "@/lib/time";
  */
 
 /** Where a found task is right now; results are grouped in this order. */
-export const TASK_SECTIONS = ["Today", "Planned", "Backlog", "Done"] as const;
+const TASK_SECTIONS = ["Today", "Planned", "Backlog", "Done"] as const;
 export type TaskSection = (typeof TASK_SECTIONS)[number];
 
 /** At most this many results per section, so one section never hides the next. */
@@ -20,7 +20,7 @@ const SECTION_LIMITS: Record<TaskSection, number> = { Today: 8, Planned: 6, Back
 const fold = (text: string) => text.normalize("NFC").toLowerCase();
 
 /** The words of a query, lower-cased. */
-export const tokensOf = (query: string): ReadonlyArray<string> => fold(query).split(/\s+/).filter((t) => t !== "");
+const tokensOf = (query: string): ReadonlyArray<string> => fold(query).split(/\s+/).filter((t) => t !== "");
 
 /** Whether every word of `query` occurs in `text`. An empty query matches. */
 export const matches = (text: string, query: string): boolean => {

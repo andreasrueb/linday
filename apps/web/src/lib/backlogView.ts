@@ -1,4 +1,5 @@
 import type { Label } from "@linday/shared";
+import * as Schema from "effect/Schema";
 import type { TaskSummary } from "@/data/Reads";
 import { matches } from "@/lib/palette";
 
@@ -22,24 +23,25 @@ export type BacklogSource = (typeof BACKLOG_SOURCES)[number];
 /** Stands for "no label" among the label ids of a filter, and for that group in the list. */
 export const NO_LABEL = "__no_label__";
 
-export interface BacklogView {
-  readonly sort: BacklogSort;
+/**
+ * How the backlog is sorted, grouped and filtered: the root keeps it in its
+ * Model while the app runs, and the list and the drawer show it alike.
+ */
+export const BacklogView = Schema.Struct({
+  sort: Schema.Literals(BACKLOG_SORTS),
   /** Whether the list shows the tasks in label groups. The drawer is always flat. */
-  readonly grouped: boolean;
+  grouped: Schema.Boolean,
   /** Label ids, or `NO_LABEL`. A task passes with any of them; none selected means all. */
-  readonly labels: ReadonlyArray<string>;
-  readonly estimates: ReadonlyArray<EstimateBucket>;
-  readonly sources: ReadonlyArray<BacklogSource>;
-}
+  labels: Schema.Array(Schema.String),
+  estimates: Schema.Array(Schema.Literals(ESTIMATE_BUCKETS)),
+  sources: Schema.Array(Schema.Literals(BACKLOG_SOURCES)),
+});
+export type BacklogView = typeof BacklogView.Type;
 
 export const DEFAULT_VIEW: BacklogView = { sort: "manual", grouped: true, labels: [], estimates: [], sources: [] };
 
-export const estimateBucket = (minutes: number | null): EstimateBucket =>
+const estimateBucket = (minutes: number | null): EstimateBucket =>
   minutes === null ? "none" : minutes <= 60 ? "short" : minutes <= 240 ? "medium" : "long";
-
-/** `list` with `item` added, or removed if it was in it. */
-export const toggled = <A>(list: ReadonlyArray<A>, item: A): ReadonlyArray<A> =>
-  list.includes(item) ? list.filter((other) => other !== item) : [...list, item];
 
 /** How many kinds of filter (label, estimate, source) hide tasks. */
 export const filterCount = (view: BacklogView): number =>
@@ -135,10 +137,21 @@ export const labelChoices = (
   };
 };
 
+/** Where a drop in a list landed: on a task (above or below its middle), or below the last one (`null`). */
+export type DropPoint = { readonly taskId: string; readonly lowerHalf: boolean } | null;
+
 /**
- * The task a task dropped at `index` of the shown list `shown` goes after:
- * the one above it there, or null at the top. `shown` may still hold the
+ * The task a task dropped at `point` in the list `ids` (as shown) goes after:
+ * the one above the drop point, or null at the top. `ids` may still hold the
  * dragged task.
  */
-export const dropAfter = (shown: ReadonlyArray<TaskSummary>, taskId: string, index: number): string | null =>
-  index > 0 ? (shown.filter((task) => task.id !== taskId)[index - 1]?.id ?? null) : null;
+export const dropAfter = (ids: ReadonlyArray<string>, taskId: string, point: DropPoint): string | null => {
+  const others = ids.filter((id) => id !== taskId);
+  const index = point === null ? others.length : others.indexOf(point.taskId) + (point.lowerHalf ? 1 : 0);
+  return index > 0 ? (others[index - 1] ?? null) : null;
+};
+
+/** Creating a task from the search: idle, or running, when a second Create would make a second task. */
+export const SearchCreate = Schema.Union([Schema.TaggedStruct("Idle", {}), Schema.TaggedStruct("Creating", {})]);
+export type SearchCreate = typeof SearchCreate.Type;
+export const IDLE_SEARCH_CREATE: SearchCreate = { _tag: "Idle" };

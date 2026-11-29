@@ -21,13 +21,15 @@ import { makeApply, tablesTouched } from "./apply";
 import { makeContextLoader } from "./context";
 import { IntegrationHooks } from "./integrations";
 import { StorageGuard } from "./StorageGuard";
+import { writeTransaction } from "./transaction";
 
 /**
  * The only write path for tasks, day rows, time entries, transitions and
  * labels. One command runs in one transaction (a savepoint when the caller
  * already has one): load the rows it needs, `decide` what to write, write it,
  * let the integration hooks see the events, and refresh the queries reading
- * the touched tables once the transaction commits.
+ * the touched tables once the transaction commits. A command, once started,
+ * cannot be interrupted (`writeTransaction`): it commits or is refused.
  */
 export class Commands extends Context.Service<
   Commands,
@@ -53,6 +55,7 @@ export class Commands extends Context.Service<
       const loadContext = makeContextLoader(sql);
       const apply = makeApply(sql);
       const decodeCommand = Schema.decodeUnknownEffect(Command);
+      const transactional = writeTransaction(sql, reactivity);
 
       const execute = Effect.fn("Commands.execute")(
         function* (input: Command, origin: Origin = userOrigin) {
@@ -85,13 +88,8 @@ export class Commands extends Context.Service<
           }
           return changes;
         },
-        // Inside the transaction Reactivity is wrapped so that invalidations wait
-        // for the commit (or for the caller's commit when nested).
-        (effect) =>
-          sql.withTransaction(effect).pipe(
-            Effect.catchTag("SqlError", Effect.die),
-            Effect.provideService(Reactivity.Reactivity, reactivity),
-          ),
+        // Invalidations wait for the commit (or for the caller's commit when nested).
+        transactional,
       );
 
       const executeAll = Effect.fn("Commands.executeAll")(
@@ -100,11 +98,7 @@ export class Commands extends Context.Service<
           for (const command of commands) changes.push(...(yield* execute(command, origin)));
           return changes;
         },
-        (effect) =>
-          sql.withTransaction(effect).pipe(
-            Effect.catchTag("SqlError", Effect.die),
-            Effect.provideService(Reactivity.Reactivity, reactivity),
-          ),
+        transactional,
       );
 
       return Commands.of({ execute, executeAll });

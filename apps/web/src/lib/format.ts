@@ -62,10 +62,17 @@ export function formatClock(ms: number): string {
   });
 }
 
+/** "Last synced Nov 24, 09:30", or that it never was; for the Linear and Everhour cards. */
+export const lastSynced = (lastSyncAtMs: number | null): string =>
+  lastSyncAtMs === null ? "Not synced yet" : `Last synced ${formatShortDate(lastSyncAtMs)}, ${formatClock(lastSyncAtMs)}`;
+
 /** The local day (YYYY-MM-DD) of an instant. */
 export function localDayOf(ms: number): string {
   return DateTime.formatIsoDate(local(ms));
 }
+
+/** "1 task", "3 tasks": a count read out with what it counts. */
+export const formatTaskCount = (count: number): string => `${count} ${count === 1 ? "task" : "tasks"}`;
 
 /** A duration in milliseconds, e.g. "1h 30m". */
 export function formatMs(ms: number): string {

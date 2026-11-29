@@ -1,46 +1,46 @@
-import { dragTo, expect, test } from "./fixtures";
+import { below, centerOf, dragTo, expect, test } from "./fixtures";
 
 test("dragging a card on today's board starts and finishes the task", async ({ page }) => {
   const title = "Review the plan";
   await page.clock.install({ time: new Date(2026, 10, 2, 9, 0) });
 
-  await page.goto("/backlog");
-  await page.getByRole("button", { name: "Add task" }).click();
+  // Create it in the backlog drawer and plan it for today from its context menu.
+  await page.goto("/today");
+  const drawer = page.getByRole("complementary", { name: "Backlog" });
+  await page.getByRole("button", { name: "Backlog", exact: true }).click();
+  await drawer.getByRole("button", { name: "Add task" }).click();
   const dialog = page.getByRole("dialog", { name: "New issue" });
   await dialog.getByPlaceholder("Issue title").fill(title);
   await dialog.getByRole("button", { name: "Create issue" }).click();
   await expect(dialog).toBeHidden();
-  const row = page.getByRole("main").getByText(title);
+  const row = drawer.getByText(title);
   await row.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Plan for" }).hover();
   await page.getByRole("menuitem", { name: "Today" }).click();
   await expect(row).toBeHidden();
 
-  await page.goto("/today");
   const main = page.getByRole("main");
-  /** The column whose header is `name`, with its card count. */
-  const column = (name: string) => main.getByRole("heading", { name, exact: true }).locator("xpath=..");
-  const center = async (name: string) => {
-    const box = (await main.getByRole("heading", { name, exact: true }).boundingBox())!;
-    return { x: box.x + box.width / 2, y: box.y + 120 };
-  };
-  const card = async () => {
-    const box = (await main.getByText(title).boundingBox())!;
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  };
+  /** The column named `name`, with its cards and their count. */
+  const column = (name: string) => main.getByRole("region", { name, exact: true });
+  const center = (name: string) => below(main.getByRole("heading", { name, exact: true }), 120);
+  const card = () => centerOf(main.getByText(title));
 
-  await expect(column("Todo")).toContainText("1");
+  await expect(column("Todo").getByLabel("1 task", { exact: true })).toBeVisible();
   await dragTo(page, await card(), await center("In Progress"));
-  await expect(column("In Progress")).toContainText("1");
-  await expect(main.getByLabel("in progress").last()).toBeVisible();
+  await expect(column("In Progress").getByLabel("1 task", { exact: true })).toBeVisible();
+  await expect(column("In Progress").getByLabel("in progress")).toBeVisible();
 
+  // The card counts up while the page stays open.
   await page.clock.runFor("20:00");
+  await expect(column("In Progress").getByText("20m", { exact: true })).toBeVisible();
   await dragTo(page, await card(), await center("Done"));
-  await expect(column("Done")).toContainText("1");
+  await expect(column("Done").getByLabel("1 task", { exact: true })).toBeVisible();
   await expect(main.getByText("1/1 done")).toBeVisible();
+  // Finished, its timer stopped: the top bar shows no timer once the finish is saved.
+  await expect(page.getByRole("link", { name: `Running timer: ${title}` })).toBeHidden();
 
   // Saved, not only shown: after a reload it is still done, with its 20 minutes.
   await page.reload();
-  await expect(column("Done")).toContainText("1");
+  await expect(column("Done").getByLabel("1 task", { exact: true })).toBeVisible();
   await expect(main.getByText("20m", { exact: true })).toBeVisible();
 });

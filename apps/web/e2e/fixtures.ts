@@ -1,4 +1,4 @@
-import { expect, type Page, test as base } from "@playwright/test";
+import { expect, type Locator, type Page, test as base } from "@playwright/test";
 
 /**
  * Playwright's `test`, failing any test whose page throws an uncaught
@@ -28,7 +28,19 @@ export const test = base.extend<{ pageErrorGuard: void }>({
 
 export { expect };
 
-/** Drag with small mouse steps, which @hello-pangea/dnd needs to start a drag. */
+/** The middle of what `locator` shows, to drag from or drop on. */
+export async function centerOf(locator: Locator) {
+  const box = (await locator.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** A point `by` pixels below the top of what `locator` shows, across its middle: the free space under a heading. */
+export async function below(locator: Locator, by: number) {
+  const box = (await locator.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + by };
+}
+
+/** Drag with small mouse steps, as a person does; Chromium turns them into an HTML5 drag and drop. */
 export async function dragTo(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();

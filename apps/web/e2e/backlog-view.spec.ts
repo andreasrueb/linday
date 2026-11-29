@@ -48,6 +48,7 @@ test("the backlog drawer is searched and sorted, and a task moved while searchin
   // A filter nothing passes: the way out stands in place of the tasks.
   await page.getByRole("button", { name: "Up to 1h" }).click();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Up to 1h" })).toBeHidden();
   await expect(titles).toHaveCount(0);
   await expect(drawer.getByText("0 of 4")).toBeVisible();
   await drawer.getByRole("button", { name: "Clear filters" }).click();

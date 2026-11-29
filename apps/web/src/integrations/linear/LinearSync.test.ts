@@ -387,7 +387,8 @@ test("a disconnect while a sync is fetching waits for it, so no link of that syn
       const linear = yield* connected;
       let disconnecting: Fiber.Fiber<void> | null = null;
       ws.duringIssues = Effect.gen(function* () {
-        disconnecting = yield* Effect.forkChild(linear.disconnect);
+        // Detached: the fetch runs in a fiber of its own, which ends before the disconnect.
+        disconnecting = yield* Effect.forkDetach(linear.disconnect);
         // A disconnect that does not wait is done within a few turns; one that waits stays blocked.
         for (let turn = 0; turn < 20; turn++) {
           const connections = yield* sql`SELECT 1 FROM integration_connections`.pipe(Effect.orDie);

@@ -13,9 +13,10 @@ import {
   type Weekday,
   weekdayOf,
   weeklyMinutesOf,
+  workdayMinutesOf,
   workdaysOf,
   type TimeOff,
-  type WorkSchedule,
+  WorkSchedule,
 } from "@linday/shared";
 import * as Schema from "effect/Schema";
 import { formatDate } from "./format";
@@ -23,6 +24,10 @@ import { parseDuration } from "./palette";
 import { addDays } from "./time";
 
 /* What the work schedule form computes from typed text, and how a schedule reads. */
+
+/** How long a working day is on `day` under the saved versions, which an estimate of "1d" stands for. */
+export const workdayMinutesOn = (versions: ReadonlyArray<WorkSchedule>, day: string): number =>
+  workdayMinutesOf(scheduleOn(versions, day));
 
 export const WEEKDAY_LABELS: Readonly<Record<Weekday, string>> = {
   mon: "Mon",
@@ -62,7 +67,7 @@ export const parsePercent = (text: string): number | null => {
  * The share `minutes` are of `fullTimeMinutes`, e.g. "80" or "62.5". Three
  * decimals are enough to get the same minutes back from it for any week.
  */
-export const formatPercent = (minutes: number, fullTimeMinutes: number): string =>
+const formatPercent = (minutes: number, fullTimeMinutes: number): string =>
   String(Math.round((minutes / fullTimeMinutes) * 100_000) / 1000);
 
 /** A time of day typed as "HH:mm" or "H:mm", in minutes after midnight. Null for anything else. */
@@ -135,23 +140,46 @@ export const describeSchedule = (schedule: WorkSchedule): string => {
 };
 
 /** The schedule form as typed. */
-export interface ScheduleDraft {
-  readonly effectiveFrom: string;
-  readonly weeklyHours: string;
-  readonly workdays: ReadonlyArray<Weekday>;
+export const ScheduleDraft = Schema.Struct({
+  effectiveFrom: Schema.String,
+  weeklyHours: Schema.String,
+  workdays: Schema.Array(Schema.Literals(WEEKDAYS)),
   /** Hours typed per day instead of an even split of the week. */
-  readonly custom: boolean;
-  readonly dayHours: Readonly<Record<Weekday, string>>;
-  readonly breakText: string;
+  custom: Schema.Boolean,
+  dayHours: Schema.Struct({
+    mon: Schema.String,
+    tue: Schema.String,
+    wed: Schema.String,
+    thu: Schema.String,
+    fri: Schema.String,
+    sat: Schema.String,
+    sun: Schema.String,
+  }),
+  breakText: Schema.String,
   /** When a working day usually starts, "HH:mm"; empty for none. */
-  readonly startText: string;
+  startText: Schema.String,
   /** When the usual break starts, "HH:mm"; empty for none. */
-  readonly breakStartText: string;
+  breakStartText: Schema.String,
   /** The hours as a share of the full-time week, e.g. "80"; empty while the hours are typed as they are. */
-  readonly percentText: string;
+  percentText: Schema.String,
   /** The full-time week the share is of, e.g. "42h". Kept while the share is empty, as the week to take it of next. */
-  readonly fullTimeText: string;
-}
+  fullTimeText: Schema.String,
+});
+export type ScheduleDraft = typeof ScheduleDraft.Type;
+
+/**
+ * The version being added (`original: null`) or changed in the work schedule
+ * form. The earliest version covers every day before the next one, so it has
+ * no start day to pick (`fromStart`); `correctPast` says whether a change to
+ * the version in force also applies to the days that are over.
+ */
+export const ScheduleEditing = Schema.Struct({
+  original: Schema.NullOr(WorkSchedule),
+  fromStart: Schema.Boolean,
+  draft: ScheduleDraft,
+  correctPast: Schema.Boolean,
+});
+export type ScheduleEditing = typeof ScheduleEditing.Type;
 
 export const draftOf = (schedule: WorkSchedule): ScheduleDraft => ({
   effectiveFrom: schedule.effectiveFrom,
@@ -303,7 +331,7 @@ export interface PastDays {
 }
 
 /** The days before `today` that `version` is in force on, or null when it has none. */
-export const pastDaysOf = (
+const pastDaysOf = (
   versions: ReadonlyArray<WorkSchedule>,
   version: WorkSchedule,
   today: string,

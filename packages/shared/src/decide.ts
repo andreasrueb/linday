@@ -529,6 +529,22 @@ const run = (command: Command, draft: Draft): void => {
       draft.emit({ _tag: "InsertLabel", label: { id: command.id, name, nameKey, color: command.color } });
       return;
     }
+    case "AddLabelByName": {
+      draft.task(command.taskId);
+      const name = command.name.trim();
+      const nameKey = labelNameKey(name);
+      let labelId = ctx.labels.find((label) => label.nameKey === nameKey)?.id;
+      if (labelId === undefined) {
+        if (ctx.labels.some((label) => label.id === command.labelId)) reject({ _tag: "IdConflict", id: command.labelId });
+        labelId = command.labelId;
+        draft.emit({ _tag: "InsertLabel", label: { id: labelId, name, nameKey, color: command.color } });
+      }
+      const before = draft.snapshot(command.taskId)?.labelIds ?? [];
+      if (!before.includes(labelId)) {
+        draft.emit({ _tag: "SetTaskLabels", taskId: command.taskId, before, after: [...before, labelId] });
+      }
+      return;
+    }
     case "Start": {
       const task = draft.task(command.taskId);
       if (task.status === "done") reject({ _tag: "TaskIsDone", taskId: task.id });

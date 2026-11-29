@@ -129,11 +129,13 @@ test("the filter offers the labels on backlog tasks, and keeps a selected one wh
 });
 
 test("a task dropped in a filtered list goes after the task shown above it", () => {
-  const filtered = visibleTasks(tasks, keys, view({ labels: [client.id] }), ""); // a, d, e
+  const filtered = visibleTasks(tasks, keys, view({ labels: [client.id] }), "").map((task) => task.id); // a, d, e
   // a dragged down one place: below d, not below b, which sits at that index in the whole backlog.
-  expect(dropAfter(filtered, "a", 1)).toBe("d");
-  expect(dropAfter(filtered, "e", 1)).toBe("a");
-  expect(dropAfter(filtered, "e", 0)).toBe(null);
-  // From a board into the list: the task is not among the shown ones yet.
-  expect(dropAfter(filtered, "x", 3)).toBe("e");
+  expect(dropAfter(filtered, "a", { taskId: "e", lowerHalf: false })).toBe("d");
+  expect(dropAfter(filtered, "e", { taskId: "a", lowerHalf: true })).toBe("a");
+  expect(dropAfter(filtered, "e", { taskId: "a", lowerHalf: false })).toBe(null);
+  // Dropped just above the task below it: after the one above, never after itself.
+  expect(dropAfter(filtered, "d", { taskId: "e", lowerHalf: false })).toBe("a");
+  // From a board into the list, below the rows: the task is not among the shown ones yet.
+  expect(dropAfter(filtered, "x", null)).toBe("e");
 });

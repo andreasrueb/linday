@@ -22,10 +22,12 @@ export default defineConfig({
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
   },
-  webServer: process.env.E2E_BASE_URL
-    ? undefined
+  ...(process.env.E2E_BASE_URL
+    ? {}
     : {
-        command: `bun run build && bun run preview --port ${PORT}`,
-        url: `http://127.0.0.1:${PORT}`,
-      },
+        webServer: {
+          command: `bun run build && bun run preview --port ${PORT}`,
+          url: `http://127.0.0.1:${PORT}`,
+        },
+      }),
 });

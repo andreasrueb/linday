@@ -14,7 +14,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
  * not depend on Linear's response shapes.
  */
 
-export const LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql";
+const LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql";
 
 export interface LinearViewer {
   readonly id: string;
@@ -22,11 +22,8 @@ export interface LinearViewer {
   readonly organizationName: string;
 }
 
-export interface LinearTeam {
-  readonly id: string;
-  readonly key: string;
-  readonly name: string;
-}
+export const LinearTeam = Schema.Struct({ id: Schema.String, key: Schema.String, name: Schema.String });
+export type LinearTeam = typeof LinearTeam.Type;
 
 export interface LinearIssue {
   readonly id: string;
@@ -258,18 +255,18 @@ const ISSUE_FIELDS = `fragment IssueFields on Issue {
   state { id name type } team { id } assignee { id } labels(first: 20) { nodes { name } }
 }`;
 
-export const VIEWER = "query Viewer { viewer { id name } organization { name } }";
+const VIEWER = "query Viewer { viewer { id name } organization { name } }";
 
-export const TEAMS = `query Teams($after: String) {
+const TEAMS = `query Teams($after: String) {
   teams(first: ${PAGE}, after: $after) { ${PAGE_INFO} nodes { id key name } }
 }`;
 
-export const CANDIDATES = `query Candidates($filter: IssueFilter!, $after: String) {
+const CANDIDATES = `query Candidates($filter: IssueFilter!, $after: String) {
   issues(first: ${PAGE}, after: $after, filter: $filter) { ${PAGE_INFO} nodes { ...IssueFields } }
 }
 ${ISSUE_FIELDS}`;
 
-export const ISSUES_BY_ID = `query IssuesById($ids: [ID!]!, $after: String) {
+const ISSUES_BY_ID = `query IssuesById($ids: [ID!]!, $after: String) {
   issues(first: ${PAGE}, after: $after, includeArchived: true, filter: { id: { in: $ids } }) {
     ${PAGE_INFO} nodes { ...IssueFields }
   }

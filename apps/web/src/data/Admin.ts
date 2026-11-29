@@ -15,6 +15,7 @@ import { findAll, run } from "./rows";
 import { baselineBookings } from "@/integrations/everhour/baseline";
 import { TABLES, type TableName } from "./schema";
 import { StorageGuard } from "./StorageGuard";
+import { writeTransaction } from "./transaction";
 
 const TaskLabelRow = Schema.Struct({ taskId: Schema.String, labelId: Schema.String });
 /** The one row of `balance_start`, with its fixed id. */
@@ -87,11 +88,13 @@ const INTEGRATION_TABLES = [
 
 export type TableCounts = Partial<Record<TableName, number>>;
 
-export interface ImportResult {
-  readonly dryRun: boolean;
-  readonly deletedCounts: TableCounts;
-  readonly insertedCounts: TableCounts;
-}
+/** What an import did, or would do (`dryRun`): rows deleted and inserted per table. */
+export const ImportResult = Schema.Struct({
+  dryRun: Schema.Boolean,
+  deletedCounts: Schema.Record(Schema.String, Schema.Int),
+  insertedCounts: Schema.Record(Schema.String, Schema.Int),
+});
+export type ImportResult = typeof ImportResult.Type;
 
 const CountRow = Schema.Struct({ count: Schema.Int });
 const AnyRow = Schema.Record(Schema.String, Schema.Unknown);
@@ -130,11 +133,7 @@ export class Admin extends Context.Service<
       const zone = yield* DateTime.CurrentTimeZone;
 
       /** One transaction; inside it, invalidations wait for the commit. */
-      const transactional = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        sql.withTransaction(effect).pipe(
-          Effect.catchTag("SqlError", Effect.die),
-          Effect.provideService(Reactivity.Reactivity, reactivity),
-        );
+      const transactional = writeTransaction(sql, reactivity);
 
       // Fetched inside the transaction, so the invalidation waits for the commit.
       const invalidateAll = Effect.gen(function* () {
@@ -262,9 +261,7 @@ export class Admin extends Context.Service<
         return yield* replace.pipe(
           // A row the schema refuses is an invalid snapshot too.
           Effect.catchTag("SqlError", (error) => Effect.fail(new SnapshotInvalid({ issues: [error.message] }))),
-          (effect) => sql.withTransaction(effect),
-          Effect.catchTag("SqlError", Effect.die),
-          Effect.provideService(Reactivity.Reactivity, reactivity),
+          transactional,
           Effect.catchTag("DryRun", (dryRun) => Effect.succeed(dryRun.result)),
         );
       });

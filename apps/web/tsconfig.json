@@ -7,5 +7,5 @@
       "@linday/shared": ["../../packages/shared/src/index.ts"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts", "../../packages/shared/src/**/*.ts"]
+  "include": ["src/**/*.ts", "vite.config.ts", "../../packages/shared/src/**/*.ts"]
 }

@@ -1,6 +1,7 @@
 import type { DomainEvent } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 /*
  * The Everhour rules that need no network or database: which Everhour task a
@@ -22,12 +23,13 @@ export const keyOfTaskName = (name: string): string | null => {
   return match?.[1] ?? null;
 };
 
-export interface EverhourTaskRef {
-  readonly id: string;
-  readonly name: string;
+export const EverhourTaskRef = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
   /** Not completed or closed; time on a completed task is locked. */
-  readonly open: boolean;
-}
+  open: Schema.Boolean,
+});
+export type EverhourTaskRef = typeof EverhourTaskRef.Type;
 
 export type KeyMatch =
   | { readonly _tag: "Found"; readonly task: EverhourTaskRef }

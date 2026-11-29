@@ -159,7 +159,8 @@ const unknownBefore = (days: ReadonlyArray<BalanceDay>, knownFrom: string | null
   };
 };
 
-export type Grouping = "week" | "month" | "year";
+export const Grouping = Schema.Literals(["week", "month", "year"]);
+export type Grouping = typeof Grouping.Type;
 
 /** Some counted days added up: a week, a month or a year. */
 export interface Period {
@@ -189,7 +190,7 @@ const keyOf = (day: string, by: Grouping): string =>
   by === "week" ? mondayOf(day) : by === "month" ? `${day.slice(0, 7)}-01` : `${day.slice(0, 4)}-01-01`;
 
 /** "Nov 23 to 29", "Oct 26 to Nov 1", "November", "2026". */
-export const periodLabel = (key: string, by: Grouping): string => {
+const periodLabel = (key: string, by: Grouping): string => {
   if (by === "year") return key.slice(0, 4);
   if (by === "month") return format(key, { month: "long" });
   const sunday = addDays(key, 6);

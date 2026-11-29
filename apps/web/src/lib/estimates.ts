@@ -1,3 +1,6 @@
+import type { WorkSchedule } from "@linday/shared";
+import { workdayMinutesOn } from "./schedule";
+
 export interface EstimateOption {
   readonly label: string;
   readonly value: number | null;
@@ -13,3 +16,7 @@ export const estimateOptions = (workdayMinutes: number): ReadonlyArray<EstimateO
   { label: "4h", value: 240 },
   { label: "1d", value: workdayMinutes },
 ];
+
+/** The estimates offered on `day`, with "1d" as long as a working day under the saved versions. */
+export const estimateOptionsOn = (versions: ReadonlyArray<WorkSchedule>, day: string): ReadonlyArray<EstimateOption> =>
+  estimateOptions(workdayMinutesOn(versions, day));

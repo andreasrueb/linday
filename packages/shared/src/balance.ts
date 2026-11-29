@@ -1,4 +1,5 @@
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import type { BalanceCorrection, BalanceStart, TimeOffEntry, WorkSchedule } from "./model";
 import { scheduledMinutesOn, timeOffMinutesOn } from "./schedule";
 
@@ -10,19 +11,20 @@ import { scheduledMinutesOn, timeOffMinutesOn } from "./schedule";
  */
 
 /** One counted day. */
-export interface BalanceDay {
-  readonly day: string;
+export const BalanceDay = Schema.Struct({
+  day: Schema.String,
   /** The schedule's hours, before time off. */
-  readonly scheduledMinutes: number;
-  readonly offMinutes: number;
+  scheduledMinutes: Schema.Number,
+  offMinutes: Schema.Number,
   /** The hours to work: the schedule's less time off. */
-  readonly targetMinutes: number;
-  readonly workedMinutes: number;
+  targetMinutes: Schema.Number,
+  workedMinutes: Schema.Number,
   /** The corrections on the day, added up. */
-  readonly correctionMinutes: number;
+  correctionMinutes: Schema.Number,
   /** The balance at the end of the day, its corrections included. */
-  readonly balanceMinutes: number;
-}
+  balanceMinutes: Schema.Number,
+});
+export type BalanceDay = typeof BalanceDay.Type;
 
 /** The day after `day` (`YYYY-MM-DD`). */
 export const nextDay = (day: string): string =>
