@@ -23,6 +23,7 @@ const task = (
   createdAtMs: NINE - 86_400_000,
   trackedTotalMs: 0,
   labels: [],
+  presence: "listed",
   plannedDay: options.plannedDay === undefined ? DAY : options.plannedDay,
 });
 

@@ -209,6 +209,22 @@ test("a backup from before the balance imports, and leaves no balance counting",
   expect(result).toEqual({ start: [], corrections: [] });
 });
 
+test("tasks in a backup from before booked tasks import as listed", async () => {
+  const json = await exportedJson();
+  const presences = await runTest(
+    Effect.gen(function* () {
+      // @effect-diagnostics-next-line preferSchemaOverJson:off - the test edits the raw file
+      const backup = JSON.parse(json);
+      backup.tasks = backup.tasks.map(({ presence: _presence, ...task }: Record<string, unknown>) => task);
+      const admin = yield* Admin;
+      // @effect-diagnostics-next-line preferSchemaOverJson:off - the test edits the raw file
+      yield* admin.importSnapshot(yield* admin.parseSnapshot(JSON.stringify(backup)), { dryRun: false });
+      return (yield* admin.exportSnapshot).tasks.map((task) => task.presence);
+    }),
+  );
+  expect(presences).toEqual(["listed", "listed"]);
+});
+
 test("a schedule in a backup from before start and break times and the full-time week imports without them", async () => {
   const json = await exportedJson();
   const schedules = await runTest(

@@ -1,5 +1,5 @@
 import type * as Html from "@effect/ui/html/Html";
-import type { Card } from "@/lib/cards";
+import { type Card, cardBadge } from "@/lib/cards";
 import { formatEstimate, formatMs, formatShortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Icon } from "../ui/Icon";
@@ -9,7 +9,7 @@ import { StatusBadge } from "./StatusBadge";
 
 /**
  * A task on a board or a planning day: its status, ticket key and title, then
- * "Carried over", the estimate (what is left of it, or the day's budget), the
+ * its note ("Booked in Everhour" or "Carried over"), the estimate (what is left of it, or the day's budget), the
  * time tracked on the day, its labels, and when it was created. Returns the
  * card's builder, so the board chains its key, drag and drop, and click.
  */
@@ -26,9 +26,9 @@ export const TaskCard = <M>(
   const { card, issueKey, workdayMinutes } = options;
   const { task } = card.item;
   const active = card.badge === "in_progress";
-  const carried = card.item.kind === "carried";
+  const note = cardBadge(card);
   const hasTime = card.trackedMs >= 1000;
-  const hasMeta = card.minutes !== null || task.labels.length > 0 || hasTime || carried;
+  const hasMeta = card.minutes !== null || task.labels.length > 0 || hasTime || note !== undefined;
 
   return h.div
     .class(
@@ -47,10 +47,10 @@ export const TaskCard = <M>(
       ),
       hasMeta &&
         h.div.class("mt-2 flex items-center gap-2 pl-[22px]").children(
-          carried &&
+          note !== undefined &&
             h.span
               .class("inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground")
-              .children("Carried over"),
+              .children(note),
           card.minutes !== null &&
             h.span
               .class("inline-flex items-center gap-0.5 text-[11px] text-muted-foreground")

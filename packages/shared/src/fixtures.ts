@@ -29,6 +29,7 @@ export const task = (id: string, overrides: Partial<Task> = {}): Task => ({
   doneDay: null,
   createdAtMs: 0,
   updatedAtMs: 0,
+  presence: "listed",
   ...overrides,
 });
 

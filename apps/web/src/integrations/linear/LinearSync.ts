@@ -1,4 +1,4 @@
-import { TaskStatus } from "@linday/shared";
+import { TaskPresence, TaskStatus } from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -17,7 +17,7 @@ import { toTheEnd, writeTransaction } from "@/data/transaction";
 import { SealedSecret, type SecretUnavailable, SecretVault } from "@/data/secrets";
 import { interruptIfReplaced, StorageGuard } from "@/data/StorageGuard";
 import { LinearApi, type LinearError, type LinearKey, type LinearTeam } from "./LinearApi";
-import { LINEAR, type Link, LinkState, type LocalTask, planSync, RemoteSnapshot, type SyncStep, taskIdOf } from "./plan";
+import { LINEAR, type Link, LinkState, type LocalTask, planFollow, planSync, RemoteSnapshot, type SyncStep, taskIdOf } from "./plan";
 
 /** Linear owns the ticket text of the tasks it linked; everything else stays local. */
 export const linearDescriptor: IntegrationDescriptor = {
@@ -72,6 +72,7 @@ const TaskRow = Schema.Struct({
   status: TaskStatus,
   runningSinceMs: Schema.NullOr(Schema.Int),
   entryCount: Schema.Int,
+  presence: TaskPresence,
 });
 
 const Ids = Schema.Array(Schema.String);
@@ -104,6 +105,12 @@ export class LinearSync extends Context.Service<
     link(taskId: string): Effect.Effect<Option.Option<TaskLink>>;
     /** Issue keys (`ENG-58`) of linked tasks, by task id. */
     readonly linkedKeys: Effect.Effect<ReadonlyMap<string, string>>;
+    /**
+     * Takes in the issues with these keys that are not linked yet, as booked
+     * tasks: another integration has time on them. Keys without an issue are
+     * skipped; does nothing when not connected.
+     */
+    follow(identifiers: ReadonlyArray<string>): Effect.Effect<void, LinearError | SecretUnavailable>;
   }
 >()("linday/integrations/LinearSync") {
   static readonly layer = Layer.effect(
@@ -153,7 +160,7 @@ export class LinearSync extends Context.Service<
         Request: Ids,
         Result: TaskRow,
         execute: (ids) =>
-          sql`SELECT id, title, description, status, running_since_ms,
+          sql`SELECT id, title, description, status, running_since_ms, presence,
                      (SELECT COUNT(*) FROM time_entries e WHERE e.task_id = tasks.id) AS entry_count
               FROM tasks WHERE id IN ${sql.in(ids)}`,
       });
@@ -264,6 +271,7 @@ export class LinearSync extends Context.Service<
               status: row.status,
               running: row.runningSinceMs !== null,
               tracked: row.runningSinceMs !== null || row.entryCount > 0,
+              presence: row.presence,
             },
           ]),
         );
@@ -341,6 +349,42 @@ export class LinearSync extends Context.Service<
         return new Map(rows.filter((row) => row.state === "linked").map((row) => [row.taskId, row.remote.identifier]));
       }).pipe(Effect.withSpan("LinearSync.linkedKeys"));
 
+      const follow = Effect.fn("LinearSync.follow")(
+        function* (identifiers: ReadonlyArray<string>) {
+          const current = yield* loadConnection();
+          const secret = yield* loadSecret();
+          if (Option.isNone(current) || Option.isNone(secret)) return;
+          const links: Link[] = [...(yield* loadLinks())];
+          const known = new Set(links.map((link) => link.remote.identifier));
+          const wanted = [...new Set(identifiers)].filter((identifier) => !known.has(identifier));
+          if (wanted.length === 0) return;
+          const key = yield* vault.open(secret.value);
+          const issues = yield* api.issuesByKey(key, wanted);
+          if (issues.length === 0) return;
+          const startedStates = yield* api.startedStates(key, [...new Set(issues.map((issue) => issue.teamId))]);
+          const tasks = new Map<string, LocalTask>(
+            (yield* loadTasks(issues.map((issue) => taskIdOf(issue.id)))).map((row) => [
+              row.id,
+              {
+                title: row.title,
+                description: row.description,
+                status: row.status,
+                running: row.runningSinceMs !== null,
+                tracked: row.runningSinceMs !== null || row.entryCount > 0,
+                presence: row.presence,
+              },
+            ]),
+          );
+          for (const step of planFollow({ issues, startedStates, links, tasks })) {
+            const applied = yield* applyStep(step).pipe(Effect.catchTag("CommandRejected", () => Effect.succeed(true)));
+            if (!applied) break;
+          }
+        },
+        // Never beside a sync, which reads and writes the same links.
+        (effect) => oneAtATime.withPermits(1)(effect),
+        toTheEnd,
+      );
+
       // What talks to Linear and then writes runs to its end, even when the
       // caller is interrupted, so pulled issues are written down (`connect` too).
       return LinearSync.of({
@@ -352,6 +396,7 @@ export class LinearSync extends Context.Service<
         disconnect,
         link,
         linkedKeys,
+        follow,
       });
     }),
   );

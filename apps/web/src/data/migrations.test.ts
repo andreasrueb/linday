@@ -12,6 +12,7 @@ import m0005 from "./migrations/0005_schedule_times";
 import m0006 from "./migrations/0006_schedule_full_time";
 import m0007 from "./migrations/0007_time_off";
 import m0008 from "./migrations/0008_balance";
+import m0009 from "./migrations/0009_everhour_retry";
 import { runUnmigrated } from "./testing";
 
 const MS = 1_793_000_000_000; // November 2026
@@ -61,8 +62,10 @@ test("the schedule table is added to data written before it, and that data is le
       };
     }),
   );
-  expect(result.applied).toEqual([4, 5, 6, 7, 8, 9]);
-  expect(result.unchanged[1]).toEqual(result.unchanged[0]!);
+  expect(result.applied).toEqual([4, 5, 6, 7, 8, 9, 10]);
+  // Left alone: the only difference is the presence every task gets, listed.
+  const [before, after] = result.unchanged as [typeof result.unchanged[0], typeof result.unchanged[0]];
+  expect(after).toEqual({ ...before, tasks: before.tasks.map((task) => ({ ...task, presence: "listed" })) });
   expect(result.unchanged[1]!.entries).toHaveLength(1);
   expect(result.schedules).toEqual([]);
 });
@@ -100,7 +103,7 @@ test("0005 gives a schedule saved before it no start and break time, and keeps i
     }),
   );
   expect(result).toEqual({
-    applied: [5, 6, 7, 8, 9],
+    applied: [5, 6, 7, 8, 9, 10],
     rows: [
       { ...saved, startMinutes: null, breakStartMinutes: null, fullTimeMinutes: null },
       { ...saved, effectiveFrom: "2027-01-04", startMinutes: 480, breakStartMinutes: 720, fullTimeMinutes: null },
@@ -144,7 +147,7 @@ test("0006 gives a schedule saved before it no full-time week, and keeps its hou
     }),
   );
   expect(result).toEqual({
-    applied: [6, 7, 8, 9],
+    applied: [6, 7, 8, 9, 10],
     rows: [
       { ...saved, fullTimeMinutes: null },
       { ...saved, effectiveFrom: "2027-01-04", fullTimeMinutes: 2520 },
@@ -217,7 +220,7 @@ test("0007 adds time off to data written before it, keeps the schedule, and refu
     }),
   );
   expect(result).toEqual({
-    applied: [7, 8, 9],
+    applied: [7, 8, 9, 10],
     schedules: [schedule],
     empty: [],
     refused: ["refused", "refused", "refused", "refused", "accepted"],
@@ -271,7 +274,7 @@ test("0008 fills Everhour's day totals from the records pulled before it, 0 on a
     }),
   );
   expect(result).toEqual({
-    applied: [8, 9],
+    applied: [8, 9, 10],
     days: [
       { day: "2026-11-02", seconds: 5400 },
       { day: "2026-11-03", seconds: 0 },
@@ -331,7 +334,7 @@ test("0009 sends the days Everhour refused before it again at the next sync, and
     }),
   );
   expect(result).toEqual({
-    applied: [9],
+    applied: [9, 10],
     bookings: [
       { taskId: "dirty", bookedS: 600, state: "dirty", note: null, version: 2, refusals: 0, retryAtMs: null },
       {
@@ -345,5 +348,52 @@ test("0009 sends the days Everhour refused before it again at the next sync, and
       },
       { taskId: "synced", bookedS: 600, state: "synced", note: null, version: 2, refusals: 0, retryAtMs: null },
     ],
+  });
+});
+
+test("0010 lists every task, except the ones Everhour made for its timers, which become booked", async () => {
+  const task = (id: string) => ({ id, title: `Task ${id}`, position: 1000, status: "started", createdAtMs: MS, updatedAtMs: MS });
+  const result = await runUnmigrated(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* SqliteMigrator.run({
+        loader: Migrator.fromRecord({
+          "0001_schema": m0001,
+          "0002_integrations": m0002,
+          "0003_everhour": m0003,
+          "0004_work_schedule": m0004,
+          "0005_schedule_times": m0005,
+          "0006_schedule_full_time": m0006,
+          "0007_time_off": m0007,
+          "0008_balance": m0008,
+          "0009_everhour_retry": m0009,
+        }),
+      });
+      // A task of the user's, one Everhour made for its timer, and one the user booked to an Everhour task.
+      yield* sql`INSERT INTO tasks ${sql.insert([task("mine"), task("everhour:ev:ops7"), task("picked")])}`;
+      yield* sql`INSERT INTO everhour_task_links ${sql.insert([
+        { taskId: "everhour:ev:ops7", everhourTaskId: "ev:ops7", everhourTaskName: "Standup [OPS-7]", matchedBy: "picked" },
+        { taskId: "picked", everhourTaskId: "ev:241", everhourTaskName: "Dark mode toggle [WEB-241]", matchedBy: "picked" },
+      ])}`;
+      const applied = yield* SqliteMigrator.run({ loader: migrations });
+      const refused = yield* sql`UPDATE tasks SET presence = 'hidden' WHERE id = 'mine'`.pipe(
+        Effect.as("accepted"),
+        Effect.catchTag("SqlError", () => Effect.succeed("refused")),
+      );
+      return {
+        applied: applied.map(([id]) => id),
+        tasks: yield* sql`SELECT id, presence FROM tasks ORDER BY id`,
+        refused,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    applied: [10],
+    tasks: [
+      { id: "everhour:ev:ops7", presence: "booked" },
+      { id: "mine", presence: "listed" },
+      { id: "picked", presence: "listed" },
+    ],
+    refused: "refused",
   });
 });

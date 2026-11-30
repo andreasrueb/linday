@@ -6,6 +6,7 @@ import {
   Label,
   Minutes,
   TaskDay,
+  TaskPresence,
   TaskStatus,
   TimeEntry,
   TimeOff,
@@ -41,6 +42,8 @@ export const TaskSummary = Schema.Struct({
   /** Closed time tracked on the task, on all days. */
   trackedTotalMs: Schema.Int,
   labels: Schema.Array(Label),
+  /** `booked`: time from an integration on work outside the list; it shows only on days with time. */
+  presence: TaskPresence,
 });
 export type TaskSummary = typeof TaskSummary.Type;
 
@@ -186,6 +189,7 @@ const toSummary = (row: typeof SummaryRow.Type): TaskSummary => ({
   createdAtMs: row.createdAtMs,
   trackedTotalMs: row.trackedTotalMs,
   labels: [...row.labels].sort(byNameKey),
+  presence: row.presence,
 });
 
 const toPlanItem = (row: typeof PlanRow.Type): PlanItem => ({
@@ -243,7 +247,7 @@ export class Reads extends Context.Service<
 
       const summaryColumns = sql`
         t.id, t.title, t.description, t.estimate_minutes, t.position, t.status, t.running_since_ms, t.done_day,
-        t.created_at_ms,
+        t.created_at_ms, t.presence,
         COALESCE((SELECT SUM(e.duration_ms) FROM time_entries e WHERE e.task_id = t.id), 0) AS tracked_total_ms,
         (SELECT json_group_array(json_object('id', l.id, 'name', l.name, 'nameKey', l.name_key, 'color', l.color))
            FROM task_labels tl JOIN labels l ON l.id = tl.label_id WHERE tl.task_id = t.id) AS labels`;
@@ -280,7 +284,7 @@ export class Reads extends Context.Service<
       });
       /** The tasks of the backlog on `today`, for the list and its count alike. */
       const inBacklog = (today: string) => sql`
-        t.status != 'done'
+        t.status != 'done' AND t.presence = 'listed'
         AND NOT EXISTS (SELECT 1 FROM task_days d
                         WHERE d.task_id = t.id AND d.day >= ${today} AND d.kind != 'unplanned')`;
       const backlogRows = findAll({

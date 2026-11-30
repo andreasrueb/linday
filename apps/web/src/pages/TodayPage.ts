@@ -211,7 +211,9 @@ const DayHeader = (
   const runningSinceMs =
     day === today ? (items.find((item) => item.task.runningSinceMs !== null)?.task.runningSinceMs ?? null) : null;
   const work = workSpans(items.flatMap((item) => item.entries), runningSinceMs, nowMs, localZone);
-  const done = cards.filter((card) => card.column === "done").length;
+  // Booked time is not a task of the day's list.
+  const listed = cards.filter((card) => card.item.task.presence === "listed");
+  const done = listed.filter((card) => card.column === "done").length;
   const arrow = "rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground";
 
   return h.div.class("flex items-center justify-between border-b px-4 py-2.5").children(
@@ -242,7 +244,7 @@ const DayHeader = (
         }),
     ),
     h.div.class("flex items-center gap-4 text-[11px] text-muted-foreground").children(
-      h.span(`${done}/${cards.length} done`),
+      h.span(`${done}/${listed.length} done`),
       h.span(`${formatMs(plannedMinutes * 60_000)} planned`),
       h.span
         .class("tabular-nums")

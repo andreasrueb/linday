@@ -54,6 +54,7 @@ export const touches = (change: Change): ReadonlyArray<Target> => {
       return [entry(change.entry.id)];
     case "InsertTask":
     case "SetTaskPosition":
+    case "SetTaskPresence":
     case "AppendTransition":
     case "StartTimer":
     case "StopTimer":

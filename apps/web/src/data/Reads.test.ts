@@ -99,6 +99,7 @@ const summary = (id: string, title: string, overrides: Record<string, unknown> =
   createdAtMs: ms("2026-11-02T08:00"),
   trackedTotalMs: 0,
   labels: [],
+  presence: "listed",
   ...overrides,
 });
 

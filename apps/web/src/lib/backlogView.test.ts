@@ -27,6 +27,7 @@ const task = (id: string, title: string, overrides: Partial<TaskSummary> = {}): 
   createdAtMs: 0,
   trackedTotalMs: 0,
   labels: [],
+  presence: "listed",
   ...overrides,
 });
 

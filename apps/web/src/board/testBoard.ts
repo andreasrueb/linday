@@ -29,6 +29,7 @@ export const boardItem = (
       createdAtMs: NINE - 86_400_000,
       trackedTotalMs: 0,
       labels: [],
+      presence: "listed",
     },
     day,
     kind: "planned",

@@ -35,6 +35,7 @@ const toTask = ({ task }: BoardItem): Task => ({
   doneAtMs: task.status === "done" ? task.createdAtMs : null,
   doneDay: task.doneDay,
   createdAtMs: task.createdAtMs,
+  presence: task.presence,
   updatedAtMs: task.createdAtMs,
 });
 
@@ -103,6 +104,8 @@ const applyChange = (items: ReadonlyArray<BoardItem>, change: Change, day: strin
       return updateTask(items, change.taskId, (item) => ({ ...item, task: { ...item.task, ...change.after } }));
     case "SetTaskPosition":
       return updateTask(items, change.taskId, (item) => ({ ...item, task: { ...item.task, position: change.position } }));
+    case "SetTaskPresence":
+      return updateTask(items, change.taskId, (item) => ({ ...item, task: { ...item.task, presence: change.to } }));
     case "DeleteTask":
       return items.filter((item) => item.task.id !== change.task.id);
     case "SetStatus":

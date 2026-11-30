@@ -4,6 +4,7 @@ import type {
   Label,
   Task,
   TaskDay,
+  TaskPresence,
   TaskStatus,
   TimeEntry,
   TimeOff,
@@ -33,6 +34,7 @@ export type Change =
       readonly updatedAtMs: number;
     }
   | { readonly _tag: "SetTaskPosition"; readonly taskId: string; readonly position: number }
+  | { readonly _tag: "SetTaskPresence"; readonly taskId: string; readonly from: TaskPresence; readonly to: TaskPresence }
   /** Deletes the task; its rows go with it. Lists what goes so it can be reported. */
   | {
       readonly _tag: "DeleteTask";

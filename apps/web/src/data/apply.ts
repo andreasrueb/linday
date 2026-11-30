@@ -14,6 +14,8 @@ export const makeApply = (sql: SqlClient.SqlClient) =>
                           WHERE id = ${change.taskId}`;
       case "SetTaskPosition":
         return yield* sql`UPDATE tasks SET position = ${change.position} WHERE id = ${change.taskId}`;
+      case "SetTaskPresence":
+        return yield* sql`UPDATE tasks SET presence = ${change.to} WHERE id = ${change.taskId}`;
       case "DeleteTask":
         return yield* sql`DELETE FROM tasks WHERE id = ${change.task.id}`;
       case "SetStatus":
@@ -102,6 +104,7 @@ const tablesOf = (change: Change): ReadonlyArray<TableName> => {
     case "InsertTask":
     case "UpdateTaskContent":
     case "SetTaskPosition":
+    case "SetTaskPresence":
     case "SetStatus":
     case "StartTimer":
     case "StopTimer":

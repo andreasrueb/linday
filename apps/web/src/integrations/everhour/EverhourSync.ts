@@ -1,4 +1,4 @@
-import { type Command, type DomainEvent, dayOf, nextDay, type Origin, runningMs, TaskStatus } from "@linday/shared";
+import { type Command, type DomainEvent, dayOf, nextDay, type Origin, runningMs, TaskPresence, TaskStatus } from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -13,7 +13,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Commands } from "@/data/Commands";
-import type { IntegrationDescriptor } from "@/data/integrations";
+import { type IntegrationDescriptor, IssueFollower } from "@/data/integrations";
 import { findAll, findOne, run } from "@/data/rows";
 import type { TableName } from "@/data/schema";
 import { toTheEnd, writeTransaction } from "@/data/transaction";
@@ -257,7 +257,7 @@ const KeyRow = Schema.Struct({ key: Schema.NullOr(Schema.String) });
 const TaskIdRow = Schema.Struct({ taskId: Schema.String });
 const BookedRow = Schema.Struct({ taskId: Schema.String, day: Schema.String, bookedS: Schema.Int });
 const PulledRow = Schema.Struct({ id: Schema.String, taskId: Schema.String, day: Schema.String, durationMs: Schema.Int });
-const LinkedTaskRow = Schema.Struct({ taskId: Schema.String, everhourTaskId: Schema.String });
+const LinkedTaskRow = Schema.Struct({ taskId: Schema.String, everhourTaskId: Schema.String, presence: TaskPresence });
 const Range = Schema.Struct({ from: Schema.String, to: Schema.String });
 
 /** Everhour only runs in the desktop app, which keeps its key in the macOS Keychain. */
@@ -328,6 +328,49 @@ const runShares = (runs: ReadonlyArray<RunRow>) => {
   return { busy, early };
 };
 
+/**
+ * Everhour's time on work outside the list, per Everhour task and day
+ * (`task|day`): on an Everhour task with no linday task or a booked one, the
+ * part linday holds nowhere else that day. That is Everhour's time less what
+ * linday booked to it and the time beyond that on listed tasks, so time a task
+ * booked before it moved to another Everhour task, or was set not to be
+ * booked, never shows twice. Shared out in Everhour's order; less than a
+ * minute is rounding, not work.
+ */
+export const outsideShares = (
+  records: ReadonlyArray<{ readonly taskId: string; readonly day: string; readonly seconds: number }>,
+  tasksOf: ReadonlyMap<string, ReadonlyArray<{ readonly taskId: string; readonly presence: TaskPresence }>>,
+  booked: ReadonlyArray<{ readonly taskId: string; readonly day: string; readonly bookedS: number }>,
+): Map<string, number> => {
+  const bookedOf = new Map(booked.map((row) => [`${row.taskId}|${row.day}`, row.bookedS]));
+  const left = new Map<string, number>();
+  const take = (day: string, seconds: number) => left.set(day, (left.get(day) ?? 0) - seconds);
+  for (const record of records) take(record.day, -record.seconds);
+  for (const row of booked) take(row.day, row.bookedS);
+  const listed = (tasks: ReadonlyArray<{ readonly presence: TaskPresence }>) =>
+    tasks.length > 1 || (tasks.length === 1 && tasks[0]!.presence === "listed");
+  for (const record of records) {
+    const tasks = tasksOf.get(record.taskId) ?? [];
+    if (tasks.length === 1 && tasks[0]!.presence === "listed") {
+      take(record.day, Math.max(0, record.seconds - (bookedOf.get(`${tasks[0]!.taskId}|${record.day}`) ?? 0)));
+    }
+  }
+  const shares = new Map<string, number>();
+  for (const record of records) {
+    const tasks = tasksOf.get(record.taskId) ?? [];
+    if (listed(tasks)) continue;
+    const own = tasks.length === 1 ? (bookedOf.get(`${tasks[0]!.taskId}|${record.day}`) ?? 0) : 0;
+    const share = Math.max(0, Math.min(record.seconds - own, left.get(record.day) ?? 0));
+    if (share < 60) {
+      shares.set(`${record.taskId}|${record.day}`, 0);
+      continue;
+    }
+    take(record.day, share);
+    shares.set(`${record.taskId}|${record.day}`, share);
+  }
+  return shares;
+};
+
 /** The days `from` to `to` cut at the end of each calendar month, earliest first. */
 export const monthsOf = (from: string, to: string): Array<{ readonly from: string; readonly to: string }> => {
   const months: Array<{ from: string; to: string }> = [];
@@ -390,6 +433,7 @@ export class EverhourSync extends Context.Service<
       const vault = yield* SecretVault;
       const commands = yield* Commands;
       const { replaced } = yield* StorageGuard;
+      const follower = yield* Effect.serviceOption(IssueFollower);
       const reactivity = yield* Reactivity.Reactivity;
       const zone = yield* DateTime.CurrentTimeZone;
       const scope = yield* Effect.scope;
@@ -581,7 +625,7 @@ export class EverhourSync extends Context.Service<
         Request: Schema.Void,
         Result: LinkedTaskRow,
         execute: () => sql`
-          SELECT l.task_id, l.everhour_task_id FROM everhour_task_links l JOIN tasks t ON t.id = l.task_id
+          SELECT l.task_id, l.everhour_task_id, t.presence FROM everhour_task_links l JOIN tasks t ON t.id = l.task_id
           WHERE l.everhour_task_id IS NOT NULL`,
       });
       const loadBooked = findAll({
@@ -1061,17 +1105,70 @@ export class EverhourSync extends Context.Service<
        */
       const lindayTaskFor = Effect.fnUntraced(function* (everhourTaskId: string, everhourTaskName: string | null) {
         const linked = yield* loadTasksOf(everhourTaskId);
-        if (linked.length > 0) return linked.length === 1 ? linked[0]!.taskId : null;
         const key = everhourTaskName === null ? null : keyOfTaskName(everhourTaskName);
-        if (key === null || everhourTaskName === null) return null;
-        const byKey = yield* loadTaskByKey(key);
-        if (byKey.length !== 1) return null;
+        const byKey = key === null ? [] : yield* loadTaskByKey(key);
+        // A booked task gives way once Linear lists its issue: the Everhour task books to the listed task from now on.
+        if (linked.length === 1 && isFollowedTask(linked[0]!.taskId) && byKey.length === 1 && everhourTaskName !== null) {
+          const booked = linked[0]!.taskId;
+          const listed = byKey[0]!.taskId;
+          yield* Effect.gen(function* () {
+            yield* run(sql`DELETE FROM everhour_task_links WHERE task_id = ${booked}`);
+            yield* run(sql`
+              INSERT INTO everhour_task_links (task_id, everhour_task_id, everhour_task_name, matched_by)
+              VALUES (${listed}, ${everhourTaskId}, ${everhourTaskName}, 'key')`);
+            yield* invalidate(LINKS);
+          }).pipe(transactional);
+          return listed;
+        }
+        if (linked.length > 0) return linked.length === 1 ? linked[0]!.taskId : null;
+        if (byKey.length !== 1 || everhourTaskName === null) return null;
         const taskId = byKey[0]!.taskId;
         yield* Effect.gen(function* () {
           yield* run(sql`
             INSERT INTO everhour_task_links (task_id, everhour_task_id, everhour_task_name, matched_by)
             VALUES (${taskId}, ${everhourTaskId}, ${everhourTaskName}, 'key')
             ON CONFLICT (task_id) DO NOTHING`);
+          yield* invalidate(LINKS);
+        }).pipe(transactional);
+        return taskId;
+      });
+
+      /**
+       * Asks Linear for the issues of Everhour tasks with time that have no
+       * linday task, or only one booked under Everhour's name.
+       */
+      const followKeys = Effect.fnUntraced(function* (
+        records: ReadonlyArray<{ readonly taskId: string; readonly taskName: string | null; readonly seconds: number }>,
+      ) {
+        if (Option.isNone(follower)) return;
+        const keys = new Set<string>();
+        for (const record of records) {
+          const key = record.seconds > 0 && record.taskName !== null ? keyOfTaskName(record.taskName) : null;
+          if (key === null || keys.has(key)) continue;
+          // linday has the issue already: the key matches it without asking.
+          if ((yield* loadTaskByKey(key)).length > 0) continue;
+          const linked = yield* loadTasksOf(record.taskId);
+          if (linked.length === 0 || (linked.length === 1 && isFollowedTask(linked[0]!.taskId))) keys.add(key);
+        }
+        if (keys.size > 0) yield* follower.value.follow([...keys]);
+      });
+
+      /**
+       * A booked task for time on an Everhour task the list holds none for (a
+       * planning issue nobody is assigned to, an internal task): it shows on
+       * the days with time only. `null` when the user unlinked it before.
+       */
+      const bookedTaskFor = Effect.fnUntraced(function* (everhourTaskId: string, everhourTaskName: string | null) {
+        const taskId = followedTaskId(everhourTaskId);
+        if (Option.isSome(yield* loadStatus(taskId))) return null;
+        const name = everhourTaskName?.trim() || everhourTaskId;
+        yield* Effect.gen(function* () {
+          yield* commands.execute({ _tag: "CreateTask", id: taskId, title: name, presence: "booked" }, origin);
+          yield* run(sql`
+            INSERT INTO everhour_task_links (task_id, everhour_task_id, everhour_task_name, matched_by)
+            VALUES (${taskId}, ${everhourTaskId}, ${name}, 'picked')
+            ON CONFLICT (task_id) DO UPDATE SET everhour_task_id = excluded.everhour_task_id,
+              everhour_task_name = excluded.everhour_task_name, matched_by = excluded.matched_by`);
           yield* invalidate(LINKS);
         }).pipe(transactional);
         return taskId;
@@ -1092,6 +1189,7 @@ export class EverhourSync extends Context.Service<
         const timer = current.value;
         const startedAtMs = parseEverhourStamp(timer.startedAt);
         if (startedAtMs === null) return;
+        yield* followKeys([{ taskId: timer.taskId, taskName: timer.taskName, seconds: 1 }]);
         const known = yield* lindayTaskFor(timer.taskId, timer.taskName);
         if (known === null && (yield* loadTasksOf(timer.taskId)).length > 0) return;
         const taskId = known ?? followedTaskId(timer.taskId);
@@ -1101,7 +1199,7 @@ export class EverhourSync extends Context.Service<
         yield* Effect.gen(function* () {
           if (known === null) {
             const name = timer.taskName?.trim() || timer.taskId;
-            yield* commands.execute({ _tag: "CreateTask", id: taskId, title: name }, origin);
+            yield* commands.execute({ _tag: "CreateTask", id: taskId, title: name, presence: "booked" }, origin);
             yield* run(sql`
               INSERT INTO everhour_task_links (task_id, everhour_task_id, everhour_task_name, matched_by)
               VALUES (${taskId}, ${timer.taskId}, ${name}, 'picked')
@@ -1229,28 +1327,48 @@ export class EverhourSync extends Context.Service<
           yield* invalidate(RECORDS);
         }).pipe(transactional);
 
-        // Everhour tasks with time but no linday task yet: match Linear tasks by key.
-        const known = new Set((yield* loadLinked()).map((link) => link.everhourTaskId));
-        for (const record of records) {
-          if (record.seconds > 0 && !known.has(record.taskId)) {
-            known.add(record.taskId);
-            yield* lindayTaskFor(record.taskId, record.taskName);
+        // Everhour tasks with time: matched to a task by key first.
+        const withTime = [...new Map(records.filter((record) => record.seconds > 0).map((r) => [r.taskId, r])).values()];
+        for (const record of withTime) yield* lindayTaskFor(record.taskId, record.taskName);
+        const booked = yield* loadBooked(range);
+        const tasksByEverhourTask = Effect.fnUntraced(function* () {
+          const tasksOf = new Map<string, Array<{ taskId: string; presence: TaskPresence }>>();
+          for (const link of yield* loadLinked()) {
+            tasksOf.set(link.everhourTaskId, [...(tasksOf.get(link.everhourTaskId) ?? []), link]);
+          }
+          return tasksOf;
+        });
+
+        // Time outside the list that linday holds nowhere else: Linear takes in
+        // the issue as a booked task, else it is booked under Everhour's name;
+        // such a task gives way once Linear has the issue.
+        const first = outsideShares(records, yield* tasksByEverhourTask(), booked);
+        const outside = withTime.filter((record) =>
+          records.some((other) => other.taskId === record.taskId && (first.get(`${other.taskId}|${other.day}`) ?? 0) > 0),
+        );
+        yield* followKeys(outside);
+        for (const record of outside) {
+          const taskId = yield* lindayTaskFor(record.taskId, record.taskName);
+          if (taskId === null && (yield* loadTasksOf(record.taskId)).length === 0) {
+            yield* bookedTaskFor(record.taskId, record.taskName).pipe(
+              Effect.catchTag("CommandRejected", () => Effect.succeed(null)),
+            );
           }
         }
 
-        const tasksOf = new Map<string, string[]>();
-        for (const link of yield* loadLinked()) {
-          tasksOf.set(link.everhourTaskId, [...(tasksOf.get(link.everhourTaskId) ?? []), link.taskId]);
-        }
-        const booked = new Map((yield* loadBooked(range)).map((row) => [`${row.taskId}|${row.day}`, row.bookedS]));
-
+        const tasksOf = yield* tasksByEverhourTask();
+        const shares = outsideShares(records, tasksOf, booked);
+        const bookedOf = new Map(booked.map((row) => [`${row.taskId}|${row.day}`, row.bookedS]));
         const wanted = new Map<string, { taskId: string; day: string; ms: number }>();
         for (const record of records) {
-          const taskIds = tasksOf.get(record.taskId) ?? [];
-          if (taskIds.length !== 1) continue;
-          const taskId = taskIds[0]!;
-          const beyond = record.seconds - (booked.get(`${taskId}|${record.day}`) ?? 0);
-          wanted.set(pulledEntryId(taskId, record.day), { taskId, day: record.day, ms: Math.max(0, beyond) * 1000 });
+          const tasks = tasksOf.get(record.taskId) ?? [];
+          if (tasks.length !== 1) continue;
+          const { taskId, presence } = tasks[0]!;
+          const seconds =
+            presence === "listed"
+              ? Math.max(0, record.seconds - (bookedOf.get(`${taskId}|${record.day}`) ?? 0))
+              : (shares.get(`${record.taskId}|${record.day}`) ?? 0);
+          wanted.set(pulledEntryId(taskId, record.day), { taskId, day: record.day, ms: seconds * 1000 });
         }
 
         const execute = (command: Command) =>

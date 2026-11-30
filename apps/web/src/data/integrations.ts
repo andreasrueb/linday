@@ -115,3 +115,17 @@ export class IntegrationHooks extends Context.Service<
     }),
   );
 }
+
+/**
+ * Lets the time integration ask the ticket integration for issues by key:
+ * Everhour has time on `WEB-2`, Linear takes the issue in as a booked task, so
+ * the time lands on a task with the issue's title and link. Optional: without
+ * it (or without Linear connected) the time is booked under Everhour's name.
+ */
+export class IssueFollower extends Context.Service<
+  IssueFollower,
+  {
+    /** Takes in the issues with these keys that are not linked yet; never fails. */
+    follow(identifiers: ReadonlyArray<string>): Effect.Effect<void>;
+  }
+>()("linday/data/IssueFollower") {}

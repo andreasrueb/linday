@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { BalanceCorrection, BalanceStart, Day, Millis, Minutes, TimeOffEntry, Title, WorkSchedule } from "./model";
+import { BalanceCorrection, BalanceStart, Day, Millis, Minutes, TaskPresence, TimeOffEntry, Title, WorkSchedule } from "./model";
 
 /** Who issued a command: the user, or an integration applying remote changes. */
 export const Origin = Schema.Union([
@@ -19,7 +19,11 @@ export const CreateTask = Schema.TaggedStruct("CreateTask", {
   title: Title,
   description: Schema.optionalKey(Schema.NullOr(Schema.String)),
   estimateMinutes: Schema.optionalKey(Schema.NullOr(Minutes)),
+  /** `booked` is for integrations only; a task is listed otherwise. */
+  presence: Schema.optionalKey(TaskPresence),
 });
+/** Puts a task into the user's list or takes it out (integrations only: the list is theirs to say). */
+export const SetPresence = Schema.TaggedStruct("SetPresence", { taskId: Schema.String, presence: TaskPresence });
 export const UpdateTask = Schema.TaggedStruct("UpdateTask", {
   taskId: Schema.String,
   title: Schema.optionalKey(Title),
@@ -164,5 +168,6 @@ export const Command = Schema.Union([
   SaveBalanceCorrection,
   DeleteBalanceCorrection,
   SetDayChecked,
+  SetPresence,
 ]);
 export type Command = typeof Command.Type;

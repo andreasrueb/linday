@@ -842,3 +842,42 @@ describe("balance", () => {
     ]).toEqual([[{ _tag: "InsertCheckedDay", day: "2026-11-05" }], [], [{ _tag: "DeleteCheckedDay", day: "2026-11-06" }], []]);
   });
 });
+
+describe("booked tasks", () => {
+  const everhourOrigin = { _tag: "Integration", integrationId: "everhour" } as const;
+
+  test("a booked task worked on yesterday is not carried to today; a listed one beside it is", () => {
+    const yesterday = "2026-11-02";
+    const ctx = context([
+      snapshot(task("planning", { status: "started", presence: "booked" }), { days: [row("planning", yesterday, { kind: "worked" })] }),
+      snapshot(task("issue", { status: "started" }), { days: [row("issue", yesterday, { kind: "worked", position: 2000 })] }),
+    ]);
+    expect(changes({ _tag: "DayChange" }, ctx, env("2026-11-03T08:00"))).toEqual([
+      { _tag: "InsertDay", row: row("issue", TODAY, { kind: "carried", createdAtMs: at("2026-11-03T08:00") }) },
+    ]);
+  });
+
+  test("only an integration creates a booked task", () => {
+    const created = changes(
+      { _tag: "CreateTask", id: "everhour:ev1", title: "Planning [WEB-2]", presence: "booked" },
+      context([]),
+      env(NOW, everhourOrigin),
+    );
+    expect([
+      created.map((change) => (change._tag === "InsertTask" ? change.task.presence : change._tag)),
+      rejection({ _tag: "CreateTask", id: "x", title: "Mine", presence: "booked" }, context([]), env(NOW)),
+      changes({ _tag: "CreateTask", id: "y", title: "Mine" }, context([]), env(NOW)).map((change) =>
+        change._tag === "InsertTask" ? change.task.presence : change._tag,
+      ),
+    ]).toEqual([["booked"], { _tag: "IntegrationOnly" }, ["listed"]]);
+  });
+
+  test("only an integration moves a task into the list or out of it, and nothing is written when it is there already", () => {
+    const booked = context([snapshot(task("a", { presence: "booked" }))]);
+    expect([
+      rejection({ _tag: "SetPresence", taskId: "a", presence: "listed" }, booked, env(NOW)),
+      changes({ _tag: "SetPresence", taskId: "a", presence: "listed" }, booked, env(NOW, everhourOrigin)),
+      changes({ _tag: "SetPresence", taskId: "a", presence: "booked" }, booked, env(NOW, everhourOrigin)),
+    ]).toEqual([{ _tag: "IntegrationOnly" }, [{ _tag: "SetTaskPresence", taskId: "a", from: "booked", to: "listed" }], []]);
+  });
+});

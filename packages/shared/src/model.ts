@@ -36,6 +36,16 @@ export const Title = Schema.String.check(
 export const TaskStatus = Schema.Literals(["ready", "started", "done"]);
 export type TaskStatus = typeof TaskStatus.Type;
 
+/**
+ * Whether a task is in the user's list. `listed`: in the backlog until planned,
+ * and carried over until done. `booked`: time an integration has on work the
+ * user's list does not hold (a planning issue nobody is assigned to, an
+ * internal task); it shows only on the days with time and is never carried
+ * over. A row or backup without it is listed.
+ */
+export const TaskPresence = Schema.Literals(["listed", "booked"]);
+export type TaskPresence = typeof TaskPresence.Type;
+
 export const Task = Schema.Struct({
   id: Schema.String,
   title: Title,
@@ -48,6 +58,7 @@ export const Task = Schema.Struct({
   doneDay: Schema.NullOr(Day),
   createdAtMs: Millis,
   updatedAtMs: Millis,
+  presence: TaskPresence.pipe(Schema.withDecodingDefaultKey(Effect.succeed("listed" as const))),
 });
 export type Task = typeof Task.Type;
 

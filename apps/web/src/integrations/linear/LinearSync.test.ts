@@ -98,6 +98,10 @@ const fakeLinear = (ws: Workspace) => {
         if (during !== null) yield* during;
         return ws.issues.filter((i) => ids.includes(i.id));
       }),
+      issuesByKey: Effect.fn("fake.issuesByKey")(function* (key: LinearKey, identifiers: ReadonlyArray<string>) {
+        yield* check("issuesByKey", key);
+        return ws.issues.filter((i) => identifiers.includes(i.identifier));
+      }),
       startedStates: Effect.fn("fake.startedStates")(function* (key: LinearKey, teamIds: ReadonlyArray<string>) {
         yield* check("startedStates", key);
         return STARTED_STATES.filter((state) => teamIds.includes(state.teamId));
@@ -270,7 +274,7 @@ test("a rejected key or a failed request writes nothing and shows as the last er
   });
 });
 
-test("unticking a team or losing an issue clears the tasks without time; tasks with time stay linked", async () => {
+test("unticking a team or losing an issue clears the tasks without time; tasks with time stay linked, booked", async () => {
   const WEB_DEV = { id: "web-dev", name: "In Progress", type: "started" };
   const ws = workspace([
     issue(1),
@@ -303,10 +307,13 @@ test("unticking a team or losing an issue clears the tasks without time; tasks w
         commands.execute({ _tag: "UpdateTask", taskId: "linear:issue-4", title: "Renamed locally" }),
       );
 
+      const presence = sql`SELECT presence FROM tasks WHERE id = 'linear:issue-4'`;
+      const bookedWhileOut = yield* presence;
       yield* linear.setUnassignedTeams(["web"]);
       yield* linear.sync;
       return {
         after,
+        presence: [bookedWhileOut, yield* presence],
         titleEdit: titleEdit.reason._tag,
         trackedMs: yield* sql`SELECT SUM(duration_ms) AS ms FROM time_entries WHERE task_id = 'linear:issue-4'`,
         tickedAgain: (yield* state).tasks.map((task) => task.id),
@@ -326,6 +333,8 @@ test("unticking a team or losing an issue clears the tasks without time; tasks w
       ],
     },
     titleEdit: "OwnedByIntegration",
+    // Out of scope it shows only on its days; back in scope it is in the list again.
+    presence: [[{ presence: "booked" }], [{ presence: "listed" }]],
     trackedMs: [{ ms: 30 * 60_000 }],
     // Issue 3 is back in scope and comes back; issue 2 stays Alex's.
     tickedAgain: ["linear:issue-1", "linear:issue-3", "linear:issue-4"],
@@ -506,5 +515,46 @@ test("in the desktop app the key is stored encrypted and decrypted for every syn
         lastError: "Could not read the key from the macOS Keychain.",
       }),
     },
+  });
+});
+
+test("an issue asked for by its key comes in booked, once, and joins the list when it is in scope", async () => {
+  // ENG-5 is in Linear's backlog status: assigned to me, but not in the list.
+  const BACKLOG = { id: "eng-backlog", name: "General", type: "backlog" };
+  const ws = workspace([issue(5, { state: BACKLOG, title: "Mock backend" }), issue(6, { state: S.testing, assigneeId: null })]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      yield* linear.sync;
+      const before = (yield* state).tasks;
+      // Everhour has time on both, and on a key Linear does not know.
+      yield* linear.follow(["ENG-5", "ENG-6", "ENG-404"]);
+      yield* linear.follow(["ENG-5"]);
+      yield* linear.sync;
+      const tasks = sql`SELECT id, title, status, presence FROM tasks ORDER BY id`;
+      const followed = yield* tasks;
+      yield* move(ws, 5, { state: S.ready });
+      yield* linear.sync;
+      return { before, followed, links: (yield* state).links, inScope: yield* tasks };
+    }),
+  );
+  expect(result).toEqual({
+    before: [],
+    followed: [
+      { id: "linear:issue-5", title: "Mock backend", status: "ready", presence: "booked" },
+      // In the hand-off state already: done, and booked.
+      { id: "linear:issue-6", title: "Issue 6", status: "done", presence: "booked" },
+    ],
+    links: [
+      { taskId: "linear:issue-5", state: "linked" },
+      { taskId: "linear:issue-6", state: "linked" },
+    ],
+    inScope: [
+      { id: "linear:issue-5", title: "Mock backend", status: "ready", presence: "listed" },
+      { id: "linear:issue-6", title: "Issue 6", status: "done", presence: "booked" },
+    ],
   });
 });

@@ -32,6 +32,7 @@ const shown: PaletteTask = {
   createdAtMs: NINE - 86_400_000,
   trackedTotalMs: 0,
   labels: [],
+  presence: "listed",
   plannedDay: null,
 };
 

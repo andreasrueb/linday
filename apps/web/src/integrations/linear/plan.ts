@@ -1,4 +1,4 @@
-import type { Command, TaskStatus } from "@linday/shared";
+import type { Command, TaskPresence, TaskStatus } from "@linday/shared";
 import * as Schema from "effect/Schema";
 import type { LinearIssue, LinearStartedState } from "./LinearApi";
 
@@ -14,10 +14,16 @@ import type { LinearIssue, LinearStartedState } from "./LinearApi";
  *   about the timer.
  * - Remote changes count only against the stored snapshot, so a local Finish
  *   stays while the issue has not moved in Linear.
+ * - Linear decides what is in the list: a linked issue in scope (mine or
+ *   unassigned in a picked team, unstarted or started) is listed; an open
+ *   issue out of scope is booked, so it shows only on the days with time. A
+ *   finished one keeps what it was.
  * - An issue that is no longer mine (someone else's, unassigned in a team not
- *   picked, archived or deleted) takes its task along if no time was tracked
- *   on it. A task with time stays, still linked, so it keeps following the
- *   issue and Everhour still finds it by its key.
+ *   picked, archived or deleted) takes its listed task along if no time was
+ *   tracked on it. A task with time stays, still linked and booked, so it
+ *   keeps following the issue and Everhour still finds it by its key.
+ * - An issue out of scope that Everhour has time on is followed by its key
+ *   (`planFollow`): its task is booked from the start.
  */
 
 export const LINEAR = "linear";
@@ -57,6 +63,7 @@ export interface LocalTask {
   readonly running: boolean;
   /** Time was tracked on it, or its timer runs. */
   readonly tracked: boolean;
+  readonly presence: TaskPresence;
 }
 
 /** Write the link with what linday saw of the issue, or remove it with its task. */
@@ -99,7 +106,7 @@ export const handOffStateIds = (states: ReadonlyArray<LinearStartedState>): Read
 };
 
 /** Mine: assigned to me, or unassigned in a picked team; never when archived. Any state. */
-const isMine = (issue: LinearIssue, viewerId: string, unassignedTeamIds: ReadonlySet<string>): boolean =>
+export const isMine = (issue: LinearIssue, viewerId: string, unassignedTeamIds: ReadonlySet<string>): boolean =>
   !issue.archived &&
   (issue.assigneeId === viewerId || (issue.assigneeId === null && unassignedTeamIds.has(issue.teamId)));
 
@@ -149,8 +156,9 @@ export const planSync = (input: SyncInput): SyncStep[] => {
   const candidateIds = new Set(
     input.candidates.filter((issue) => phaseOf(issue, handOff) === "open").map((issue) => issue.id),
   );
+  const inScope = new Set(input.candidates.map((issue) => issue.id));
   const issues = new Map<string, LinearIssue>();
-  for (const issue of [...input.candidates, ...input.linkedIssues]) issues.set(issue.id, issue);
+  for (const issue of [...input.linkedIssues, ...input.candidates]) issues.set(issue.id, issue);
 
   const steps: SyncStep[] = [];
   for (const issue of issues.values()) {
@@ -180,12 +188,17 @@ export const planSync = (input: SyncInput): SyncStep[] => {
     if (task === undefined) continue;
 
     // No longer mine and never worked on: it leaves the backlog, and comes back if it is mine again.
-    if (!task.tracked && !isMine(issue, input.viewerId, unassignedTeamIds)) {
+    // A booked task stays: it is there for Everhour's time, which may still be on its way.
+    if (!task.tracked && task.presence === "listed" && !isMine(issue, input.viewerId, unassignedTeamIds)) {
       step([{ _tag: "DeleteTask", taskId }], { _tag: "Remove" });
       continue;
     }
 
     const commands = contentUpdate(taskId, task, issue);
+    // In scope: listed. Open but out of scope (someone else's, a backlog status): booked. A finished
+    // issue keeps what it was, so its days do not turn into booked time afterwards.
+    const presence: TaskPresence | null = inScope.has(issue.id) ? "listed" : phase === "open" && task.status !== "done" ? "booked" : null;
+    if (presence !== null && presence !== task.presence) commands.push({ _tag: "SetPresence", taskId, presence });
     let seenPhase = phase;
     if (phase !== link.remote.phase) {
       if (phase === "handedOff" && task.status !== "done") {
@@ -201,11 +214,23 @@ export const planSync = (input: SyncInput): SyncStep[] => {
     step(commands, link.state === "linked" && sameSnapshot(remote, link.remote) ? null : put(remote));
   }
 
-  // Deleted in Linear, or out of reach: a task never worked on goes; one with time stays as it is.
+  // Deleted in Linear, or out of reach: a task never worked on goes; one with time stays, booked.
   for (const link of input.links) {
     if (issues.has(link.externalId)) continue;
     const task = input.tasks.get(link.taskId);
-    if (task === undefined || task.tracked) continue;
+    if (task === undefined) continue;
+    if (task.tracked) {
+      if (task.presence === "listed" && task.status !== "done") {
+        steps.push({
+          issueId: link.externalId,
+          identifier: link.remote.identifier,
+          taskId: link.taskId,
+          commands: [{ _tag: "SetPresence", taskId: link.taskId, presence: "booked" }],
+          link: null,
+        });
+      }
+      continue;
+    }
     steps.push({
       issueId: link.externalId,
       identifier: link.remote.identifier,
@@ -215,4 +240,38 @@ export const planSync = (input: SyncInput): SyncStep[] => {
     });
   }
   return steps;
+};
+
+export interface FollowInput {
+  /** The issues Everhour has time on, fetched by their keys. */
+  readonly issues: ReadonlyArray<LinearIssue>;
+  readonly startedStates: ReadonlyArray<LinearStartedState>;
+  readonly links: ReadonlyArray<Link>;
+  /** Local tasks by id, for every issue's task id. */
+  readonly tasks: ReadonlyMap<string, LocalTask>;
+}
+
+/**
+ * Takes in issues outside the list that Everhour has time on, so that time
+ * lands on a task with the issue's title and key. Each task is booked: it
+ * shows only on the days with time until a sync finds the issue in scope.
+ * Issues linked already are left to the sync.
+ */
+export const planFollow = (input: FollowInput): SyncStep[] => {
+  const handOff = handOffStateIds(input.startedStates);
+  const linked = new Set(input.links.map((link) => link.externalId));
+  return input.issues.flatMap((issue): SyncStep[] => {
+    if (linked.has(issue.id)) return [];
+    const taskId = taskIdOf(issue.id);
+    const task = input.tasks.get(taskId);
+    const phase = phaseOf(issue, handOff);
+    const commands: Command[] =
+      task === undefined
+        ? [
+            { _tag: "CreateTask", id: taskId, title: titleOf(issue), description: issue.description, presence: "booked" },
+            ...(phase === "handedOff" ? [{ _tag: "Finish", taskId } as const] : []),
+          ]
+        : contentUpdate(taskId, task, issue);
+    return [{ issueId: issue.id, identifier: issue.identifier, taskId, commands, link: { _tag: "Put", remote: snapshotOf(issue, phase) } }];
+  });
 };

@@ -22,7 +22,8 @@ export const toCard = <I extends PlanItem>(item: I, day: string, today: string, 
     today,
   );
   const running = item.task.runningSinceMs !== null;
-  const column = boardColumn(status, running, day, today);
+  // Booked time is done for its day: it is not work to pick up.
+  const column = item.task.presence === "booked" && !running ? "done" : boardColumn(status, running, day, today);
   const runningOnDay = runningMsOn(item.task.runningSinceMs, day, now, localZone);
   const runningTotal = runningMs(item.task.runningSinceMs, now, localZone);
   const estimate = item.task.estimateMinutes;
@@ -37,3 +38,6 @@ export const toCard = <I extends PlanItem>(item: I, day: string, today: string, 
   };
 };
 
+/** The note on a card: time booked outside the list, or a task carried over from an earlier day. */
+export const cardBadge = (card: Card): string | undefined =>
+  card.item.task.presence === "booked" ? "Booked in Everhour" : card.item.kind === "carried" ? "Carried over" : undefined;

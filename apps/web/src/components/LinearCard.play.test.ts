@@ -35,6 +35,9 @@ const fakeLinear = (state: { down: boolean; asked: number }) => {
       issues: Effect.fn("fake.issues")(function* () {
         return [];
       }),
+      issuesByKey: Effect.fn("fake.issuesByKey")(function* () {
+        return [];
+      }),
       startedStates: Effect.fn("fake.startedStates")(function* () {
         return [];
       }),

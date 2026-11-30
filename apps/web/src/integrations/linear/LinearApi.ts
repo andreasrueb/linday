@@ -73,6 +73,8 @@ export class LinearApi extends Context.Service<
     candidates(key: LinearKey, unassignedTeamIds: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<LinearIssue>, LinearError>;
     /** The issues with these ids, archived ones included; issues that no longer exist are missing. */
     issues(key: LinearKey, ids: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<LinearIssue>, LinearError>;
+    /** The issues with these keys (`WEB-2`), archived ones included; keys without an issue are missing. */
+    issuesByKey(key: LinearKey, identifiers: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<LinearIssue>, LinearError>;
     startedStates(key: LinearKey, teamIds: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<LinearStartedState>, LinearError>;
   }
 >()("linday/integrations/LinearApi") {
@@ -166,6 +168,20 @@ export class LinearApi extends Context.Service<
           const issues: LinearIssue[] = [];
           for (let i = 0; i < ids.length; i += PAGE) {
             const nodes = yield* allPages(key, ISSUES_BY_ID, { ids: ids.slice(i, i + PAGE) }, "issues", IssueNode);
+            issues.push(...nodes.map(normalizeIssue));
+          }
+          return issues;
+        }),
+        issuesByKey: Effect.fn("LinearApi.issuesByKey")(function* (key: LinearKey, identifiers: ReadonlyArray<string>) {
+          // A key is a team key and a number; Linear filters by both, not by the key itself.
+          const keys = identifiers.flatMap((identifier) => {
+            const match = /^([A-Za-z][A-Za-z0-9_]*)-(\d+)$/.exec(identifier);
+            return match === null ? [] : [{ team: { key: { eq: match[1]!.toUpperCase() } }, number: { eq: Number(match[2]) } }];
+          });
+          const issues: LinearIssue[] = [];
+          for (let i = 0; i < keys.length; i += PAGE) {
+            const filter = { or: keys.slice(i, i + PAGE) };
+            const nodes = yield* allPages(key, ISSUES_BY_KEY, { filter }, "issues", IssueNode);
             issues.push(...nodes.map(normalizeIssue));
           }
           return issues;
@@ -270,6 +286,11 @@ const ISSUES_BY_ID = `query IssuesById($ids: [ID!]!, $after: String) {
   issues(first: ${PAGE}, after: $after, includeArchived: true, filter: { id: { in: $ids } }) {
     ${PAGE_INFO} nodes { ...IssueFields }
   }
+}
+${ISSUE_FIELDS}`;
+
+export const ISSUES_BY_KEY = `query IssuesByKey($filter: IssueFilter!, $after: String) {
+  issues(first: ${PAGE}, after: $after, includeArchived: true, filter: $filter) { ${PAGE_INFO} nodes { ...IssueFields } }
 }
 ${ISSUE_FIELDS}`;
 

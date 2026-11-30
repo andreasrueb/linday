@@ -71,6 +71,21 @@ test("scene: each card shows in its column with its key, a drop below the middle
     }),
   ));
 
+test("scene: time booked in Everhour on work outside the list shows as done with its note, and is no task of the day's list", () =>
+  run(
+    Effect.gen(function* () {
+      const planning = boardItem("p", 5, { status: "started" });
+      const booked: BoardItem = { ...planning, kind: "worked", trackedOnDayMs: 3_600_000, task: { ...planning.task, title: "Planning", presence: "booked" } };
+      const s = yield* page(DAY, [...board, booked]);
+      s.expect(Locator.inside(column("Done"), Locator.text("Planning")))
+        .toExist()
+        .expect(Locator.inside(column("Done"), Locator.text("Booked in Everhour")))
+        .toExist()
+        .expect(Locator.text("1/4 done"))
+        .toExist();
+    }),
+  ));
+
 test("scene: a gap opens where a dragged card would land, never right by itself, follows the drag and goes with the drop", () =>
   run(
     Effect.gen(function* () {

@@ -12,13 +12,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { Admin } from "@/data/Admin";
 import { Commands } from "@/data/Commands";
 import { Reads } from "@/data/Reads";
-import { IntegrationHooks } from "@/data/integrations";
+import { IntegrationHooks, IssueFollower } from "@/data/integrations";
 import { SecretVault } from "@/data/secrets";
 import { StorageGuard } from "@/data/StorageGuard";
 import { installedIntegrations } from "@/data/services";
 import { setLocalTime, type TestServices, testLayer } from "@/data/testing";
 import { EverhourApi, EverhourError, type EverhourKey, type TimeRecord } from "./EverhourApi";
-import { EverhourSync, monthsOf } from "./EverhourSync";
+import { EverhourSync, monthsOf, outsideShares } from "./EverhourSync";
 import { type EverhourTaskRef, everhourStamp } from "./plan";
 
 const KEY = "everhour_test_key";
@@ -29,6 +29,7 @@ const TASKS: EverhourTaskRef[] = [
   { id: "ev:241", name: "Dark mode toggle [WEB-241]", open: true },
   { id: "ev:24", name: "Set up the content model [WEB-24 > WEB-21]", open: false },
   { id: "ev:ops7", name: "Standup [OPS-7]", open: true },
+  { id: "ev:web2", name: "Planning [WEB-2]", open: true },
 ];
 
 type Call =
@@ -259,11 +260,13 @@ const run = <A, E>(
   ev: Everhour,
   effect: Effect.Effect<A, E, EverhourSync | TestServices>,
   vault: Layer.Layer<SecretVault> = keychain,
+  follower: Layer.Layer<never, never, TestServices> = Layer.empty,
 ): Promise<A> =>
   Effect.runPromise(
     effect.pipe(
       Effect.provide(
         EverhourSync.layer.pipe(
+          Layer.provide(follower),
           Layer.provideMerge(testLayer({ hooks: IntegrationHooks.fromLinks.pipe(Layer.provide(installedIntegrations)) })),
           Layer.provide(Layer.mergeAll(fakeEverhour(ev), vault)),
         ),
@@ -683,7 +686,7 @@ test("a timer started in Everhour runs in linday from its start, and pausing in 
   expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 1_800 }]);
 });
 
-test("a timer started in Everhour on a task linday has none for shows as a task of its own, also after it was finished", async () => {
+test("a timer started in Everhour on a task linday has none for runs on a booked task, also after it was finished", async () => {
   const ev = everhour();
   const NEXT = "2026-11-13";
   const result = await run(
@@ -695,7 +698,7 @@ test("a timer started in Everhour on a task linday has none for shows as a task 
       yield* at(`${DAY}T09:10`);
       yield* sync.sync;
       const sql = yield* SqlClient.SqlClient;
-      const tasks = sql`SELECT id, title, status, running_since_ms FROM tasks`;
+      const tasks = sql`SELECT id, title, status, running_since_ms, presence FROM tasks`;
       const firstDay = yield* tasks;
       const onBoard = yield* sql`SELECT task_id, day FROM task_days`;
       yield* at(`${DAY}T09:30`);
@@ -712,11 +715,15 @@ test("a timer started in Everhour on a task linday has none for shows as a task 
     }),
   );
   expect(result).toEqual({
-    firstDay: [{ id: "everhour:ev:ops7", title: "Standup [OPS-7]", status: "started", runningSinceMs: ms(`${DAY}T09:00`) }],
+    firstDay: [
+      { id: "everhour:ev:ops7", title: "Standup [OPS-7]", status: "started", runningSinceMs: ms(`${DAY}T09:00`), presence: "booked" },
+    ],
     onBoard: [{ taskId: "everhour:ev:ops7", day: DAY }],
     // Everhour's booking of the run is linday's own entry, not pulled again.
     entries: [{ durationMs: 1_800_000, source: "timer" }],
-    nextDay: [{ id: "everhour:ev:ops7", title: "Standup [OPS-7]", status: "started", runningSinceMs: ms(`${NEXT}T10:00`) }],
+    nextDay: [
+      { id: "everhour:ev:ops7", title: "Standup [OPS-7]", status: "started", runningSinceMs: ms(`${NEXT}T10:00`), presence: "booked" },
+    ],
     elsewhere: [],
   });
   expect(ev.calls).toEqual([{ call: "stop" }]);
@@ -1898,4 +1905,199 @@ test("a range is cut at the end of each month", () => {
     [{ from: "2026-05-04", to: "2026-05-04" }],
     [],
   ]);
+});
+
+test("work outside the list gets only the Everhour time linday holds nowhere else that day", () => {
+  // Layouts is listed: 3h booked by linday, 30m more in Everhour. "a" booked 1h to
+  // ev:old before it moved to another Everhour task. Planning was booked in Everhour only.
+  const day = (taskId: string, seconds: number) => ({ taskId, day: DAY, seconds });
+  const shares = outsideShares(
+    [day("ev:layouts", 12_600), day("ev:planning", 7_200), day("ev:old", 3_600), day("ev:noise", 30)],
+    new Map([["ev:layouts", [{ taskId: "layouts", presence: "listed" as const }]]]),
+    [
+      { taskId: "layouts", day: DAY, bookedS: 10_800 },
+      { taskId: "a", day: DAY, bookedS: 3_600 },
+    ],
+  );
+  expect(shares).toEqual(
+    new Map([
+      [`ev:planning|${DAY}`, 7_200],
+      [`ev:old|${DAY}`, 0],
+      [`ev:noise|${DAY}`, 0],
+    ]),
+  );
+});
+
+const boardTitles = Effect.fnUntraced(function* (day: string) {
+  return (yield* (yield* Reads).board(day)).map((item) => item.task.title);
+});
+
+test("time booked in Everhour on work outside the list shows on its day only: not in the backlog, not carried over", async () => {
+  const ev = everhour();
+  const NEXT = "2026-11-13";
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      addInEverhour(ev, "ev:web2", DAY, 3.5 * 3600, ms(`${DAY}T12:00`));
+      addInEverhour(ev, "ev:241", DAY, 600, ms(`${DAY}T12:00`));
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      const tasks = yield* sql`SELECT id, title, presence FROM tasks ORDER BY id`;
+      const entries = yield* entriesOf("everhour:ev:web2");
+      const board = yield* boardTitles(DAY);
+      yield* at(`${NEXT}T08:00`);
+      yield* exec({ _tag: "DayChange" });
+      // Unfinished and on no later day, it would be backlog work if it were listed.
+      const backlog = (yield* (yield* Reads).backlog(NEXT)).map((task) => task.title);
+      return { tasks, entries, board, backlog, nextDay: yield* boardTitles(NEXT), elsewhere: (yield* sync.attention).elsewhere };
+    }),
+  );
+  expect(result).toEqual({
+    tasks: [
+      { id: "a", title: "Issue WEB-241", presence: "listed" },
+      { id: "everhour:ev:web2", title: "Planning [WEB-2]", presence: "booked" },
+    ],
+    entries: [{ id: `everhour:everhour:ev:web2:${DAY}`, durationMs: 3.5 * 3_600_000, source: "integration" }],
+    board: ["Planning [WEB-2]", "Issue WEB-241"],
+    backlog: [],
+    // The listed task is carried; the booked one stays on its day.
+    nextDay: ["Issue WEB-241"],
+    elsewhere: [],
+  });
+  // Nothing goes back to Everhour: the booked time is Everhour's own.
+  expect(ev.calls).toEqual([]);
+});
+
+test("a booked task gives way once Linear lists its issue: Everhour's recent time and new time go to the listed task", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      const sync = yield* connect;
+      addInEverhour(ev, "ev:web2", DAY, 3600, ms(`${DAY}T12:00`));
+      yield* sync.sync;
+      // WEB-2 is assigned to the user and comes in from Linear.
+      yield* linearTask("t1", "WEB-2");
+      addInEverhour(ev, "ev:web2", DAY, 1800, ms(`${DAY}T12:00`));
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      return {
+        links: yield* sql`SELECT task_id, everhour_task_id, matched_by FROM everhour_task_links ORDER BY task_id`,
+        listed: yield* entriesOf("t1"),
+        booked: yield* entriesOf("everhour:ev:web2"),
+      };
+    }),
+  );
+  expect(result).toEqual({
+    links: [{ taskId: "t1", everhourTaskId: "ev:web2", matchedBy: "key" }],
+    listed: [{ id: `everhour:t1:${DAY}`, durationMs: 5_400_000, source: "integration" }],
+    booked: [],
+  });
+  expect(ev.calls).toEqual([]);
+});
+
+/**
+ * Linear as `LinearSync.follow` treats it: an issue asked for by its key that
+ * Linear has (here WEB-2) comes in as a booked task, linked under its key.
+ */
+const fakeFollower = (asked: string[][]) =>
+  Layer.effect(
+    IssueFollower,
+    Effect.gen(function* () {
+      const commands = yield* Commands;
+      const sql = yield* SqlClient.SqlClient;
+      const linear = { _tag: "Integration", integrationId: "linear" } as const;
+      return IssueFollower.of({
+        follow: Effect.fn("fake.follow")(
+          function* (identifiers: ReadonlyArray<string>) {
+            asked.push([...identifiers]);
+            if (!identifiers.includes("WEB-2")) return;
+            yield* commands.execute({ _tag: "CreateTask", id: "linear:web2", title: "Planning", presence: "booked" }, linear);
+            yield* sql`INSERT INTO integration_task_links (integration_id, task_id, external_id, remote, state)
+                       VALUES ('linear', 'linear:web2', 'issue-web2', '{"identifier":"WEB-2"}', 'linked')
+                       ON CONFLICT DO NOTHING`;
+          },
+          Effect.orDie,
+        ),
+      });
+    }),
+  );
+
+test("time on an issue outside the list lands on the Linear issue, taken in by its key as a booked task", async () => {
+  const ev = everhour();
+  const asked: string[][] = [];
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      addInEverhour(ev, "ev:web2", DAY, 3.5 * 3600, ms(`${DAY}T12:00`));
+      addInEverhour(ev, "ev:241", DAY, 600, ms(`${DAY}T12:00`));
+      // An Everhour task without a key: nothing to ask Linear for.
+      addInEverhour(ev, "ev:internal", DAY, 900, ms(`${DAY}T12:00`));
+      yield* sync.sync;
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      return {
+        tasks: yield* sql`SELECT id, title, presence FROM tasks ORDER BY id`,
+        links: yield* sql`SELECT task_id, everhour_task_id, matched_by FROM everhour_task_links ORDER BY task_id`,
+        entries: yield* entriesOf("linear:web2"),
+      };
+    }),
+    keychain,
+    fakeFollower(asked),
+  );
+  expect(result).toEqual({
+    tasks: [
+      { id: "a", title: "Issue WEB-241", presence: "listed" },
+      { id: "everhour:ev:internal", title: "ev:internal", presence: "booked" },
+      { id: "linear:web2", title: "Planning", presence: "booked" },
+    ],
+    links: [
+      { taskId: "a", everhourTaskId: "ev:241", matchedBy: "key" },
+      { taskId: "everhour:ev:internal", everhourTaskId: "ev:internal", matchedBy: "picked" },
+      { taskId: "linear:web2", everhourTaskId: "ev:web2", matchedBy: "key" },
+    ],
+    entries: [{ id: `everhour:linear:web2:${DAY}`, durationMs: 3.5 * 3_600_000, source: "integration" }],
+  });
+  // Asked once: after that WEB-2 has its task, and WEB-241 never needed asking.
+  expect(asked).toEqual([["WEB-2"]]);
+});
+
+test("time a task booked before it moved to another Everhour task is not taken in again as work outside the list", async () => {
+  const ev = everhour();
+  const asked: string[][] = [];
+  const tasks = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* exec({ _tag: "CreateTask", id: "a", title: "Sprint planning" });
+      const sync = yield* connect;
+      yield* sync.chooseTask("a", TASKS[3]!);
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      yield* sync.chooseTask("a", TASKS[2]!);
+      yield* sync.sync;
+      yield* at(`${DAY}T10:00`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.sync;
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql`SELECT id, presence FROM tasks ORDER BY id`;
+    }),
+    keychain,
+    fakeFollower(asked),
+  );
+  // Everhour holds the first half hour on WEB-2, and it is linday's own: no booked WEB-2, and Linear is not asked.
+  expect(timesheet(ev)).toEqual([
+    { task: "ev:web2", day: DAY, seconds: 1_800 },
+    { task: "ev:ops7", day: DAY, seconds: 1_800 },
+  ]);
+  expect({ tasks, asked }).toEqual({ tasks: [{ id: "a", presence: "listed" }], asked: [] });
 });

@@ -17,6 +17,7 @@ const task = (id: string, title: string, overrides: Partial<PaletteTask> = {}): 
   trackedTotalMs: 0,
   labels: [],
   plannedDay: null,
+  presence: "listed",
   ...overrides,
 });
 

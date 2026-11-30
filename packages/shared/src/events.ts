@@ -138,6 +138,7 @@ export const eventsOf = (changes: ReadonlyArray<Change>): DomainEvent[] =>
         return wasPlan(change.row.kind) ? [{ _tag: "DayUnplanned", taskId: change.row.taskId, day: change.row.day }] : [];
       case "AppendTransition":
       case "SetTaskPosition":
+      case "SetTaskPresence":
       case "InsertLabel":
       case "PutWorkSchedule":
       case "DeleteWorkSchedule":

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { TaskStatus } from "@linday/shared";
 import type { LinearIssue, LinearStartedState } from "./LinearApi";
-import { handOffStateIds, type Link, type LocalTask, type Phase, planSync, type RemoteSnapshot, taskIdOf } from "./plan";
+import { handOffStateIds, isMine, type Link, type LocalTask, type Phase, planSync, type RemoteSnapshot, taskIdOf } from "./plan";
 
 const ME = "user-me";
 
@@ -59,8 +59,15 @@ const link = (n: number, phase: Phase, state: Link["state"] = "linked"): Link =>
 
 const local = (n: number, status: TaskStatus, overrides: Partial<LocalTask> = {}): [string, LocalTask] => [
   taskIdOf(`issue-${n}`),
-  { title: `Issue ${n}`, description: null, status, running: false, tracked: status !== "ready", ...overrides },
+  { title: `Issue ${n}`, description: null, status, running: false, tracked: status !== "ready", presence: "listed", ...overrides },
 ];
+
+/** What the candidates query returns of `issues`: mine or unassigned in a picked team, unstarted or started. */
+const inScope = (issues: ReadonlyArray<LinearIssue>, unassignedTeamIds: ReadonlyArray<string>) =>
+  issues.filter(
+    (i) =>
+      isMine(i, ME, new Set(unassignedTeamIds)) && (i.state.type === "unstarted" || i.state.type === "started"),
+  );
 
 const plan = (input: {
   candidates?: LinearIssue[];
@@ -72,7 +79,8 @@ const plan = (input: {
   planSync({
     viewerId: ME,
     unassignedTeamIds: input.unassignedTeamIds ?? [],
-    candidates: input.candidates ?? [],
+    // Linear answers the candidates query with every issue in scope, linked or not.
+    candidates: input.candidates ?? inScope(input.linkedIssues ?? [], input.unassignedTeamIds ?? []),
     linkedIssues: input.linkedIssues ?? [],
     startedStates,
     links: input.links ?? [],
@@ -164,7 +172,7 @@ test("title and description follow Linear field by field, and an unchanged issue
   ]);
 });
 
-test("an issue no longer mine takes its task along only when no time was tracked on it", () => {
+test("an issue no longer mine takes its task along when no time was tracked on it, and is booked when there was", () => {
   const WEB = { teamId: "web", assigneeId: null };
   const cases: Array<[LinearIssue, boolean]> = [
     [issue(1, { assigneeId: "user-other" }), false],
@@ -195,10 +203,21 @@ test("an issue no longer mine takes its task along only when no time was tracked
     commands: [{ _tag: "DeleteTask", taskId: `linear:issue-${n}` }],
     link: { _tag: "Remove" },
   });
+  // With time it stays linked, out of the list: booked, so it shows only on the days with time.
+  const booked = (n: number) => ({
+    issueId: `issue-${n}`,
+    identifier: `ENG-${n}`,
+    taskId: `linear:issue-${n}`,
+    commands: [{ _tag: "SetPresence", taskId: `linear:issue-${n}`, presence: "booked" }],
+    link: null,
+  });
   expect(steps).toEqual([
     removed(1),
+    booked(2),
     removed(3),
+    booked(4),
     removed(5),
+    booked(6),
     {
       issueId: "issue-8",
       identifier: "ENG-8",
@@ -207,6 +226,7 @@ test("an issue no longer mine takes its task along only when no time was tracked
       link: { _tag: "Put", remote: snapshot(8, "handedOff", { stateName: S.live.name }) },
     },
     removed(9),
+    booked(10),
   ]);
 });
 
@@ -226,7 +246,11 @@ test("a link detached by an earlier version follows its issue again", () => {
       issueId: "issue-1",
       identifier: "ENG-1",
       taskId: "linear:issue-1",
-      commands: [{ _tag: "UpdateTask", taskId: "linear:issue-1", title: "Renamed in Linear" }],
+      commands: [
+        { _tag: "UpdateTask", taskId: "linear:issue-1", title: "Renamed in Linear" },
+        // Someone else's now, with time: out of the list.
+        { _tag: "SetPresence", taskId: "linear:issue-1", presence: "booked" },
+      ],
       link: { _tag: "Put", remote: snapshot(1, "open", { title: "Renamed in Linear" }) },
     },
     {
@@ -244,4 +268,13 @@ test("a link detached by an earlier version follows its issue again", () => {
       link: { _tag: "Put", remote: snapshot(3, "open") },
     },
   ]);
+});
+
+test("a booked task stays while its issue is not mine, even before Everhour's time has arrived on it", () => {
+  const steps = plan({
+    linkedIssues: [issue(1, { assigneeId: null, teamId: "web" })],
+    links: [link(1, "open")],
+    tasks: [local(1, "ready", { tracked: false, presence: "booked" })],
+  });
+  expect(steps).toEqual([]);
 });

@@ -10,6 +10,7 @@ import type {
   Label,
   Task,
   TaskDay,
+  TaskPresence,
   TaskStatus,
   TimeEntry,
   TimeOff,
@@ -184,6 +185,12 @@ class Draft {
     this.emit({ _tag: "AppendTransition", taskId, from: task.status, to, atMs: this.now, day: this.today });
     this.transitionDays.get(taskId)?.add(this.today) ?? this.transitionDays.set(taskId, new Set([this.today]));
     this.update({ ...task, status: to, doneAtMs, doneDay });
+  }
+
+  setPresence(taskId: string, to: TaskPresence) {
+    const task = this.task(taskId);
+    this.emit({ _tag: "SetTaskPresence", taskId, from: task.presence, to });
+    this.update({ ...task, presence: to });
   }
 
   /** Starts `taskId`'s timer now, pausing the running task first. */
@@ -454,6 +461,8 @@ const run = (command: Command, draft: Draft): void => {
         description: command.description ?? null,
         estimateMinutes: command.estimateMinutes ?? null,
       };
+      const presence = command.presence ?? "listed";
+      if (presence === "booked" && env.origin._tag === "User") reject({ _tag: "IntegrationOnly" });
       const existing = draft.findTask(command.id);
       if (existing !== undefined) {
         if (!sameContent(contentOf(existing), content)) reject({ _tag: "IdConflict", id: command.id });
@@ -472,6 +481,7 @@ const run = (command: Command, draft: Draft): void => {
           doneDay: null,
           createdAtMs: draft.now,
           updatedAtMs: draft.now,
+          presence,
         },
       });
       return;
@@ -736,6 +746,12 @@ const run = (command: Command, draft: Draft): void => {
       if (correction !== undefined) draft.emit({ _tag: "DeleteBalanceCorrection", correction });
       return;
     }
+    case "SetPresence": {
+      if (env.origin._tag === "User") reject({ _tag: "IntegrationOnly" });
+      const task = draft.task(command.taskId);
+      if (task.presence !== command.presence) draft.setPresence(task.id, command.presence);
+      return;
+    }
     case "SetDayChecked": {
       const saved = ctx.checkedDays.includes(command.day);
       if (command.checked && !saved) draft.emit({ _tag: "InsertCheckedDay", day: command.day });
@@ -871,7 +887,8 @@ const stopAtMidnight = (draft: Draft, command: Command) => {
 const dayChange = (draft: Draft) => {
   const carried: Array<{ taskId: string; position: number }> = [];
   for (const task of draft.allTasks()) {
-    if (task.status === "done" || draft.row(task.id, draft.today) !== undefined) continue;
+    // A booked task shows only on the days with time, so it is never carried.
+    if (task.status === "done" || task.presence === "booked" || draft.row(task.id, draft.today) !== undefined) continue;
     const latest = draft
       .rowsOf(task.id)
       .filter((row) => row.day < draft.today)

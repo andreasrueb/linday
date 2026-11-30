@@ -76,6 +76,17 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   `testing.ts` (in-memory database, `TestClock`, fixed time zone, `countStatements`).
 - `apps/web/src/io`: the screens' queries and commands over those services (see "Effect UI").
 
+- A task's `presence`: `listed` tasks are the user's list (backlog, carried over until done);
+  `booked` tasks hold an integration's time on work outside that list and show only on days with
+  time (never in the backlog, never carried, shown as done with "Booked in Everhour"). Linear
+  decides what is listed: every sync lists linked issues in scope and books open ones out of it
+  (`linear/plan.ts`). For Everhour time on an issue linday has no task for, the pull asks Linear
+  through `IssueFollower` to take the issue in by its key as a booked task (`LinearSync.follow`);
+  Everhour tasks without a key, or issues Linear lacks, get a booked task under Everhour's name
+  (`everhour:<id>`), which hands its link over once Linear has the issue. A booked task gets only the day's Everhour
+  time linday holds nowhere else (`outsideShares`), so time a task booked before it moved to another
+  Everhour task never shows twice.
+
 - The overtime balance: `balance.ts` in `@linday/shared` counts each day from the start
   (`BalanceStart`: a first day and the balance before it) up to yesterday as worked less target,
   plus dated `BalanceCorrection`s (payouts, caps); today joins at midnight. With Everhour connected,
