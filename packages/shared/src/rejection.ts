@@ -32,6 +32,8 @@ export const RejectionReason = Schema.Union([
   /** Only an integration may write duration-only entries. */
   Schema.TaggedStruct("IntegrationOnly", {}),
   Schema.TaggedStruct("OwnedByIntegration", { target: Target, integrationId: Schema.String }),
+  /** A new task from the user while an integration's items are the tasks (Linear's issues). */
+  Schema.TaggedStruct("TasksFromIntegration", { integrationId: Schema.String }),
   /** A work schedule whose times do not fit together, e.g. a break before the day starts. */
   Schema.TaggedStruct("InvalidSchedule", { message: Schema.String }),
   /** Time off that does not fit together, e.g. ending before it starts. */

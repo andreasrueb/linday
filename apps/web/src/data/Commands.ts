@@ -69,6 +69,7 @@ export class Commands extends Context.Service<
           const nowMs = yield* Clock.currentTimeMillis;
           const loaded = yield* loadContext(command, nowMs, zone);
           const ownership = yield* hooks.ownership({
+            createsTasks: command._tag === "CreateTask",
             taskIds: [...loaded.tasks.keys()],
             entryIds: [
               ...new Set([

@@ -15,6 +15,7 @@ const REFUSALS: Texts = {
   InvalidInterval: "That time is not valid.",
   CrossesMidnight: "That would reach into yesterday. Add it on the task's page.",
   OwnedByIntegration: "This is managed by an integration.",
+  TasksFromIntegration: "While Linear is connected, tasks come from Linear. Create the issue there.",
   InvalidInput: "That is not valid.",
   StorageReplaced: "The data was replaced. Reload the app first.",
 };

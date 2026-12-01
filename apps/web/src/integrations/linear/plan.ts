@@ -6,8 +6,12 @@ import type { LinearIssue, LinearStartedState } from "./LinearApi";
  * What one sync does, as pure data: which tasks to create, update, finish,
  * reopen or delete, and which links to write or remove. Read-only towards Linear.
  *
- * - The hand-off state of a team is its last `started` state by position
- *   ("Testing" in ENG and WEB). From there on the developer's work is done.
+ * - The hand-off state of a team is where the developer's work is done: from
+ *   it on (by position) an issue counts as finished. Automatic: the last
+ *   `started` state of a team with two or more ("Testing" in ENG and WEB); a
+ *   team with one ("In Progress") has none. The user may pick none or another
+ *   started state per team (`HandOffChoices`); a pick whose state is gone
+ *   counts as automatic.
  * - Only completion is synced: an issue reaching the hand-off state (or a
  *   completed, canceled or duplicate state) finishes the task; moving back
  *   before it reopens a finished task. Linear's "in progress" says nothing
@@ -87,6 +91,7 @@ export interface SyncInput {
   /** The issues of links with a task, as they are now; missing ones no longer exist or are out of reach. */
   readonly linkedIssues: ReadonlyArray<LinearIssue>;
   readonly startedStates: ReadonlyArray<LinearStartedState>;
+  readonly handOff: HandOffChoices;
   readonly links: ReadonlyArray<Link>;
   /** Local tasks by id, for every link and every candidate's task id. */
   readonly tasks: ReadonlyMap<string, LocalTask>;
@@ -95,14 +100,44 @@ export interface SyncInput {
 /** The task a newly imported issue becomes; stable, so a repeated sync cannot duplicate it. */
 export const taskIdOf = (issueId: string): string => `${LINEAR}:${issueId}`;
 
-/** The last `started` state of each team. */
-export const handOffStateIds = (states: ReadonlyArray<LinearStartedState>): ReadonlySet<string> => {
-  const last = new Map<string, LinearStartedState>();
-  for (const state of states) {
-    const current = last.get(state.teamId);
-    if (current === undefined || state.position > current.position) last.set(state.teamId, state);
+/** A team's hand-off: no state, or one of its `started` states. A team without a choice is automatic. */
+export const HandOffChoice = Schema.Union([Schema.Literal("none"), Schema.Struct({ stateId: Schema.String })]);
+export type HandOffChoice = typeof HandOffChoice.Type;
+
+/** The hand-off chosen per team id; teams not in it are automatic. */
+export const HandOffChoices = Schema.Record(Schema.String, HandOffChoice);
+export type HandOffChoices = typeof HandOffChoices.Type;
+
+/** The automatic hand-off of a team with these started states: the last one, if it has two or more. */
+export const automaticHandOff = (teamStates: ReadonlyArray<LinearStartedState>): LinearStartedState | null =>
+  teamStates.length < 2
+    ? null
+    : teamStates.reduce((last, state) => (state.position > last.position ? state : last));
+
+/** A team's hand-off state under `choice`; a chosen state the team no longer has counts as automatic. */
+export const handOffState = (
+  teamStates: ReadonlyArray<LinearStartedState>,
+  choice: HandOffChoice | undefined,
+): LinearStartedState | null => {
+  if (choice === "none") return null;
+  const chosen = choice === undefined ? undefined : teamStates.find((state) => state.id === choice.stateId);
+  return chosen ?? automaticHandOff(teamStates);
+};
+
+/** The started states that count as handed off: each team's hand-off state and those after it. */
+export const handOffStateIds = (
+  states: ReadonlyArray<LinearStartedState>,
+  choices: HandOffChoices = {},
+): ReadonlySet<string> => {
+  const byTeam = new Map<string, LinearStartedState[]>();
+  for (const state of states) byTeam.set(state.teamId, [...(byTeam.get(state.teamId) ?? []), state]);
+  const ids = new Set<string>();
+  for (const [teamId, teamStates] of byTeam) {
+    const handOff = handOffState(teamStates, choices[teamId]);
+    if (handOff === null) continue;
+    for (const state of teamStates) if (state.position >= handOff.position) ids.add(state.id);
   }
-  return new Set([...last.values()].map((state) => state.id));
+  return ids;
 };
 
 /** Mine: assigned to me, or unassigned in a picked team; never when archived. Any state. */
@@ -150,7 +185,7 @@ const contentUpdate = (taskId: string, task: LocalTask, issue: LinearIssue): Com
 };
 
 export const planSync = (input: SyncInput): SyncStep[] => {
-  const handOff = handOffStateIds(input.startedStates);
+  const handOff = handOffStateIds(input.startedStates, input.handOff);
   const unassignedTeamIds = new Set(input.unassignedTeamIds);
   const linkByIssue = new Map(input.links.map((link) => [link.externalId, link]));
   const candidateIds = new Set(
@@ -246,6 +281,7 @@ export interface FollowInput {
   /** The issues Everhour has time on, fetched by their keys. */
   readonly issues: ReadonlyArray<LinearIssue>;
   readonly startedStates: ReadonlyArray<LinearStartedState>;
+  readonly handOff: HandOffChoices;
   readonly links: ReadonlyArray<Link>;
   /** Local tasks by id, for every issue's task id. */
   readonly tasks: ReadonlyMap<string, LocalTask>;
@@ -258,7 +294,7 @@ export interface FollowInput {
  * Issues linked already are left to the sync.
  */
 export const planFollow = (input: FollowInput): SyncStep[] => {
-  const handOff = handOffStateIds(input.startedStates);
+  const handOff = handOffStateIds(input.startedStates, input.handOff);
   const linked = new Set(input.links.map((link) => link.externalId));
   return input.issues.flatMap((issue): SyncStep[] => {
     if (linked.has(issue.id)) return [];

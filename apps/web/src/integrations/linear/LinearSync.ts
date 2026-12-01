@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Reactivity from "effect/reactivity/Reactivity";
@@ -16,15 +17,38 @@ import type { TableName } from "@/data/schema";
 import { toTheEnd, writeTransaction } from "@/data/transaction";
 import { SealedSecret, type SecretUnavailable, SecretVault } from "@/data/secrets";
 import { interruptIfReplaced, StorageGuard } from "@/data/StorageGuard";
-import { LinearApi, type LinearError, type LinearKey, type LinearTeam } from "./LinearApi";
-import { LINEAR, type Link, LinkState, type LocalTask, planFollow, planSync, RemoteSnapshot, type SyncStep, taskIdOf } from "./plan";
+import {
+  LinearApi,
+  type LinearError,
+  type LinearKey,
+  LinearStartedState,
+  LinearTeam,
+  RATE_LIMIT_BACKOFF_MS,
+} from "./LinearApi";
+import {
+  type HandOffChoice,
+  HandOffChoices,
+  LINEAR,
+  type Link,
+  LinkState,
+  type LocalTask,
+  planFollow,
+  planSync,
+  RemoteSnapshot,
+  type SyncStep,
+  taskIdOf,
+} from "./plan";
 
-/** Linear owns the ticket text of the tasks it linked; everything else stays local. */
+/**
+ * Linear owns the ticket text of the tasks it linked and, while connected, which
+ * tasks there are: the user creates none. Everything else stays local.
+ */
 export const linearDescriptor: IntegrationDescriptor = {
   id: LINEAR,
   displayName: "Linear",
   ownedTaskFields: { title: "locked", description: "locked" },
   ownsPulledTime: false,
+  ownsNewTasks: true,
 };
 
 const origin = { _tag: "Integration", integrationId: LINEAR } as const;
@@ -35,6 +59,8 @@ const LinearSettings = Schema.Struct({
   organizationName: Schema.String,
   /** Teams whose unassigned issues count as mine. */
   unassignedTeamIds: Schema.Array(Schema.String),
+  /** The hand-off chosen per team; missing in settings saved before it, and for teams left automatic. */
+  handOff: Schema.optionalKey(HandOffChoices),
 });
 type LinearSettings = typeof LinearSettings.Type;
 const SettingsJson = Schema.fromJsonString(LinearSettings);
@@ -53,6 +79,10 @@ export const LinearConnection = Schema.Struct({
   lastError: Schema.NullOr(Schema.String),
 });
 export type LinearConnection = typeof LinearConnection.Type;
+
+/** A team with its `started` states in order, for choosing where work ends. */
+export const LinearTeamStates = Schema.Struct({ ...LinearTeam.fields, startedStates: Schema.Array(LinearStartedState) });
+export type LinearTeamStates = typeof LinearTeamStates.Type;
 
 const LinkRow = Schema.Struct({
   taskId: Schema.String,
@@ -90,13 +120,16 @@ export class LinearSync extends Context.Service<
     readonly connection: Effect.Effect<Option.Option<LinearConnection>>;
     /** Checks the key with Linear, then stores it through the `SecretVault`. */
     connect(apiKey: string): Effect.Effect<void, LinearError | SecretUnavailable>;
-    /** The teams the stored key can see. */
-    readonly teams: Effect.Effect<ReadonlyArray<LinearTeam>, LinearError | SecretUnavailable>;
+    /** The teams the stored key can see, with their started states. */
+    readonly teams: Effect.Effect<ReadonlyArray<LinearTeamStates>, LinearError | SecretUnavailable>;
     setUnassignedTeams(teamIds: ReadonlyArray<string>): Effect.Effect<void>;
+    /** Where work ends in a team: a choice, or `null` for automatic. */
+    setHandOff(teamId: string, choice: HandOffChoice | null): Effect.Effect<void>;
     /**
      * Pulls issues and applies them. Never fails: problems are stored as the
      * connection's last error. Does nothing when not connected or while
-     * another sync runs; stops applying once the connection is gone. After an
+     * another sync runs, or while Linear asked to wait after a rate limit;
+     * stops applying once the connection is gone. After an
      * import or reset it is interrupted and writes nothing.
      */
     readonly sync: Effect.Effect<void>;
@@ -123,6 +156,18 @@ export class LinearSync extends Context.Service<
       const reactivity = yield* Reactivity.Reactivity;
       const { replaced } = yield* StorageGuard;
       const oneAtATime = yield* Semaphore.make(1);
+      /** Until when Linear asked to be left alone after a rate limit, in ms. */
+      const quietUntil = yield* Ref.make(0);
+      const backingOff = Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        Effect.map(Ref.get(quietUntil), (until) => now < until),
+      );
+      /** Notes a rate limit, so no request goes out before Linear's wait is over. */
+      const noteLimit = (error: LinearError | SecretUnavailable) =>
+        error._tag === "LinearError" && error.reason === "rateLimited"
+          ? Effect.flatMap(Clock.currentTimeMillis, (now) =>
+              Ref.set(quietUntil, now + (error.retryAfterMs ?? RATE_LIMIT_BACKOFF_MS)),
+            )
+          : Effect.void;
 
       const write = writeTransaction(sql, reactivity);
       /** One transaction, refused after an import or reset; inside it, invalidations wait for the commit. */
@@ -183,7 +228,13 @@ export class LinearSync extends Context.Service<
           viewerId: viewer.id,
           viewerName: viewer.name,
           organizationName: viewer.organizationName,
-          unassignedTeamIds: Option.match(previous, { onNone: () => [], onSome: (row) => row.settings.unassignedTeamIds }),
+          ...Option.match(previous, {
+            onNone: () => ({ unassignedTeamIds: [] }),
+            onSome: ({ settings }) => ({
+              unassignedTeamIds: settings.unassignedTeamIds,
+              ...(settings.handOff === undefined ? {} : { handOff: settings.handOff }),
+            }),
+          }),
         });
         yield* Effect.gen(function* () {
           yield* run(sql`
@@ -200,9 +251,30 @@ export class LinearSync extends Context.Service<
       const teams = Effect.gen(function* () {
         const secret = yield* loadSecret();
         if (Option.isNone(secret)) return [];
-        const all = yield* api.teams(yield* vault.open(secret.value));
-        return [...all].sort((a, b) => a.key.localeCompare(b.key));
+        const key = yield* vault.open(secret.value);
+        const all = yield* api.teams(key);
+        const states = all.length === 0 ? [] : yield* api.startedStates(key, all.map((team) => team.id));
+        return [...all]
+          .sort((a, b) => a.key.localeCompare(b.key))
+          .map(
+            (team): LinearTeamStates => ({
+              ...team,
+              startedStates: states.filter((state) => state.teamId === team.id).sort((a, b) => a.position - b.position),
+            }),
+          );
       }).pipe(Effect.withSpan("LinearSync.teams"));
+
+      const setHandOff = Effect.fn("LinearSync.setHandOff")(function* (teamId: string, choice: HandOffChoice | null) {
+        const current = yield* loadConnection();
+        if (Option.isNone(current)) return;
+        const { [teamId]: _previous, ...others } = current.value.settings.handOff ?? {};
+        const handOff = choice === null ? others : { ...others, [teamId]: choice };
+        const settings = yield* encodeSettings({ ...current.value.settings, handOff });
+        yield* Effect.gen(function* () {
+          yield* run(sql`UPDATE integration_connections SET settings = ${settings} WHERE integration_id = ${LINEAR}`);
+          yield* invalidate(CONNECTIONS);
+        }).pipe(transactional);
+      });
 
       const setUnassignedTeams = Effect.fn("LinearSync.setUnassignedTeams")(function* (teamIds: ReadonlyArray<string>) {
         const current = yield* loadConnection();
@@ -290,6 +362,7 @@ export class LinearSync extends Context.Service<
           candidates,
           linkedIssues,
           startedStates,
+          handOff: settings.handOff ?? {},
           links,
           tasks,
         });
@@ -312,10 +385,13 @@ export class LinearSync extends Context.Service<
         const current = yield* loadConnection();
         const secret = yield* loadSecret();
         if (Option.isNone(current) || Option.isNone(secret)) return;
+        // The last error still says when it tries again.
+        if (yield* backingOff) return;
         yield* vault.open(secret.value).pipe(
           Effect.flatMap((key) => pull(current.value.settings, key)),
           Effect.matchEffect({
-            onFailure: (error) => recordOutcome({ syncedAtMs: null, error: error.message }),
+            onFailure: (error) =>
+              Effect.andThen(noteLimit(error), recordOutcome({ syncedAtMs: null, error: error.message })),
             onSuccess: (refused) =>
               Effect.flatMap(Clock.currentTimeMillis, (now) =>
                 recordOutcome({
@@ -354,14 +430,18 @@ export class LinearSync extends Context.Service<
           const current = yield* loadConnection();
           const secret = yield* loadSecret();
           if (Option.isNone(current) || Option.isNone(secret)) return;
+          // Not now: the time stays under Everhour's name until a later pull asks again.
+          if (yield* backingOff) return;
           const links: Link[] = [...(yield* loadLinks())];
           const known = new Set(links.map((link) => link.remote.identifier));
           const wanted = [...new Set(identifiers)].filter((identifier) => !known.has(identifier));
           if (wanted.length === 0) return;
           const key = yield* vault.open(secret.value);
-          const issues = yield* api.issuesByKey(key, wanted);
+          const issues = yield* api.issuesByKey(key, wanted).pipe(Effect.tapError(noteLimit));
           if (issues.length === 0) return;
-          const startedStates = yield* api.startedStates(key, [...new Set(issues.map((issue) => issue.teamId))]);
+          const startedStates = yield* api
+            .startedStates(key, [...new Set(issues.map((issue) => issue.teamId))])
+            .pipe(Effect.tapError(noteLimit));
           const tasks = new Map<string, LocalTask>(
             (yield* loadTasks(issues.map((issue) => taskIdOf(issue.id)))).map((row) => [
               row.id,
@@ -375,7 +455,8 @@ export class LinearSync extends Context.Service<
               },
             ]),
           );
-          for (const step of planFollow({ issues, startedStates, links, tasks })) {
+          const handOff = current.value.settings.handOff ?? {};
+          for (const step of planFollow({ issues, startedStates, handOff, links, tasks })) {
             const applied = yield* applyStep(step).pipe(Effect.catchTag("CommandRejected", () => Effect.succeed(true)));
             if (!applied) break;
           }
@@ -392,6 +473,7 @@ export class LinearSync extends Context.Service<
         connect,
         teams,
         setUnassignedTeams,
+        setHandOff,
         sync: toTheEnd(sync),
         disconnect,
         link,

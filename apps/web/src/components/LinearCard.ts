@@ -12,17 +12,20 @@ import {
   GetLinearConnection,
   GetLinearTeams,
   ReloadLinearTeams,
+  SetLinearHandOff,
   SetLinearTeams,
   SyncLinear,
 } from "../io/linear";
-import { LinearConnection } from "@/integrations/linear/LinearSync";
+import { LinearConnection, type LinearTeamStates } from "@/integrations/linear/LinearSync";
+import { handOffChoiceOf, handOffOptions, handOffSummary, handOffValue } from "@/lib/handOff";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { ApiKeyForm, linearMessage } from "./ApiKeyForm";
 import { ConnectionHeader, DisconnectButton } from "./ConnectionHeader";
 
 // ---------------------------------------------------------------------------
-// Connected: sync, the teams whose unassigned issues are mine, disconnect.
+// Connected: sync, the teams whose unassigned issues are mine, where work
+// ends in each team, disconnect.
 // ---------------------------------------------------------------------------
 
 export const LinearConnectedMessage = UiSchema.TaggedEnum({
@@ -32,6 +35,8 @@ export const LinearConnectedMessage = UiSchema.TaggedEnum({
   UpdatedFilter: { value: Schema.String },
   ToggledTeam: { teamId: Schema.String },
   SavedTeams: {},
+  ChoseHandOff: { teamId: Schema.String, value: Schema.String },
+  SavedHandOff: { teamId: Schema.String },
 });
 export type LinearConnectedMessage = typeof LinearConnectedMessage.Type;
 
@@ -42,14 +47,16 @@ const LinearConnectedDef = Html.component({
     filter: Schema.String,
     /** The teams as just chosen; shown at once, until the saved choice replaces it. */
     pending: Schema.NullOr(Schema.Array(Schema.String)),
+    /** Hand-off values just chosen, by team; shown at once, until the saved choice replaces them. */
+    pendingHandOff: Schema.Record(Schema.String, Schema.String),
   }),
   message: LinearConnectedMessage,
   queries: { teams: { query: GetLinearTeams, args: () => ({}) } },
-  restore: (model) => ({ ...model, pending: null }),
+  restore: (model) => ({ ...model, pending: null, pendingHandOff: {} }),
 });
 
 const LinearConnectedNoDeps = LinearConnectedDef.make({
-  init: () => ({ filter: "", pending: null }),
+  init: () => ({ filter: "", pending: null, pendingHandOff: {} }),
   update: {
     // A sync is a try with Linear too: teams that failed to load are asked for again.
     ClickedSync: ($) =>
@@ -68,8 +75,19 @@ const LinearConnectedNoDeps = LinearConnectedDef.make({
     },
     // Synced right away, so issues of an unticked team leave the backlog now.
     SavedTeams: ($) => $.evolve({ pending: null }).run(SyncLinear.make()),
+    ChoseHandOff: ($, { teamId, value }) =>
+      $.evolve({ pendingHandOff: { ...$.model.pendingHandOff, [teamId]: value } }).run(
+        SetLinearHandOff.make({ teamId, choice: handOffChoiceOf(value) }).pipe(
+          Command.map(() => LinearConnectedMessage.SavedHandOff({ teamId })),
+        ),
+      ),
+    // Synced right away, so issues past the new hand-off finish and those before it come in now.
+    SavedHandOff: ($, { teamId }) => {
+      const { [teamId]: _saved, ...others } = $.model.pendingHandOff;
+      return $.evolve({ pendingHandOff: others }).run(SyncLinear.make());
+    },
   },
-  view: (h, { filter, pending }) => {
+  view: (h, { filter, pending, pendingHandOff }) => {
     const { connection } = h.props;
     const chosen = new Set(pending ?? connection.unassignedTeamIds);
     return h.div.class("mt-3 flex flex-col gap-4").children(
@@ -131,16 +149,63 @@ const LinearConnectedNoDeps = LinearConnectedDef.make({
           },
         }),
       ),
+      AsyncResult.isSuccess(h.queries.teams) &&
+        HandOffFieldset(h, {
+          teams: h.queries.teams.value.filter(
+            (team) => filter.trim() === "" || `${team.key} ${team.name}`.toLowerCase().includes(filter.trim().toLowerCase()),
+          ),
+          values: (team) => pendingHandOff[team.id] ?? handOffValue(team, connection.handOff?.[team.id]),
+        }),
       DisconnectButton(h, LinearConnectedMessage.ClickedDisconnect()),
     );
   },
 });
+
+/** Per team, the state from which on an issue's task is done, and what that means in words. */
+const HandOffFieldset = (
+  h: Html.H<LinearConnectedMessage>,
+  options: { readonly teams: ReadonlyArray<LinearTeamStates>; readonly values: (team: LinearTeamStates) => string },
+) =>
+  h.fieldset.class("flex flex-col gap-2").children(
+    h.legend.class("text-[12px] font-medium text-foreground").children("Work ends at"),
+    h.p
+      .class("text-[11px] text-muted-foreground")
+      .children(
+        "A task is done when its issue reaches this state or a later one, or is completed or canceled. Automatic picks the last started state of a team with two or more, and none in a team with one.",
+      ),
+    h.div.class("max-h-56 overflow-y-auto rounded border").children(
+      options.teams.map((team) => {
+        const value = options.values(team);
+        return h.div
+          .key(team.id)
+          .class("flex flex-col gap-1 border-b border-border/50 px-2 py-1.5 text-[12px] last:border-b-0")
+          .children(
+            h.div.class("flex items-center gap-2").children(
+              h.span.class("w-12 shrink-0 font-mono text-[11px] text-muted-foreground").children(team.key),
+              h.span.class("min-w-0 flex-1 truncate").children(team.name),
+              h.select
+                .attr("aria-label", `Work ends in ${team.key}`)
+                .class("h-7 rounded border border-input bg-background px-2 text-[12px] text-foreground")
+                .value(value)
+                .on("change", ({ value }) => LinearConnectedMessage.ChoseHandOff({ teamId: team.id, value }))
+                .children(
+                  handOffOptions(team).map((option) =>
+                    h.option.key(option.value).attr("value", option.value).children(option.label),
+                  ),
+                ),
+            ),
+            h.p.class("text-[11px] text-muted-foreground").children(handOffSummary(team, handOffChoiceOf(value) ?? undefined)),
+          );
+      }),
+    ),
+  );
 
 const LinearConnected = LinearConnectedNoDeps.pipe(
   Component.provide([
     GetLinearTeams.layer,
     ReloadLinearTeams.layer,
     SetLinearTeams.layer,
+    SetLinearHandOff.layer,
     SyncLinear.layer,
     DisconnectLinear.layer,
   ]),

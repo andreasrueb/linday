@@ -1,6 +1,9 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -43,21 +46,49 @@ export interface LinearIssue {
 }
 
 /** A workflow state of type `started`, with its order within the team. */
-export interface LinearStartedState {
-  readonly id: string;
-  readonly teamId: string;
-  readonly position: number;
-}
+export const LinearStartedState = Schema.Struct({
+  id: Schema.String,
+  teamId: Schema.String,
+  name: Schema.String,
+  position: Schema.Number,
+});
+export type LinearStartedState = typeof LinearStartedState.Type;
 
 /**
- * `unauthorized`: the key is wrong or revoked. `unavailable`: network, rate
- * limit or server trouble, worth retrying later. `invalidResponse`: Linear
- * answered with something this client does not understand.
+ * `unauthorized` (401): the key is wrong or revoked. `forbidden` (403): the
+ * key lacks a permission or access to a team. `rateLimited` (429): Linear asks
+ * to wait `retryAfterMs` if it said how long. `unavailable`: network or server
+ * trouble, worth retrying later. `invalidResponse`: Linear answered with
+ * something this client does not understand.
  */
 export class LinearError extends Schema.TaggedError<LinearError>()("LinearError", {
-  reason: Schema.Literals(["unauthorized", "unavailable", "invalidResponse"]),
+  reason: Schema.Literals(["unauthorized", "forbidden", "rateLimited", "unavailable", "invalidResponse"]),
   message: Schema.String,
+  retryAfterMs: Schema.optionalKey(Schema.Number),
 }) {}
+
+const KEY_PLACE = "Linear under Settings, Security & access";
+
+/** What a refused or limited request says, so the user knows what to do. */
+export const linearErrorMessages = {
+  unauthorized: `Linear did not accept the API key. It may be mistyped or revoked: create a new one in ${KEY_PLACE}.`,
+  forbidden: `The API key may not read this. Give it the Read permission and access to your teams in ${KEY_PLACE}.`,
+  rateLimited: (retryAfterMs: number) =>
+    `Linear asks linday to slow down. It tries again in ${Math.max(1, Math.ceil(retryAfterMs / 60_000))} min.`,
+} as const;
+
+/**
+ * How long Linear asks to wait, from a `Retry-After` header in seconds or as
+ * an HTTP date (against `nowMs`); `undefined` when it does not say.
+ */
+export const retryAfterMs = (header: string | undefined, nowMs: number): number | undefined => {
+  if (header === undefined || header.trim() === "") return undefined;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  return Option.getOrUndefined(
+    Option.map(DateTime.make(header), (at) => Math.max(0, DateTime.toEpochMillis(at) - nowMs)),
+  );
+};
 
 export type LinearKey = Redacted.Redacted<string>;
 
@@ -101,10 +132,21 @@ export class LinearApi extends Context.Service<
         );
         const errors = body.errors ?? [];
         const codes = errors.map((error) => error.extensions?.code);
-        if (response.status === 401 || response.status === 403 || codes.includes("AUTHENTICATION_ERROR")) {
-          return yield* new LinearError({ reason: "unauthorized", message: "Linear did not accept the API key." });
+        if (response.status === 401 || codes.includes("AUTHENTICATION_ERROR")) {
+          return yield* new LinearError({ reason: "unauthorized", message: linearErrorMessages.unauthorized });
         }
-        if (response.status === 429 || response.status >= 500 || codes.includes("RATELIMITED")) {
+        if (response.status === 403 || codes.includes("FORBIDDEN")) {
+          return yield* new LinearError({ reason: "forbidden", message: linearErrorMessages.forbidden });
+        }
+        if (response.status === 429 || codes.includes("RATELIMITED")) {
+          const wait = retryAfterMs(response.headers["retry-after"], yield* Clock.currentTimeMillis);
+          return yield* new LinearError({
+            reason: "rateLimited",
+            message: linearErrorMessages.rateLimited(wait ?? RATE_LIMIT_BACKOFF_MS),
+            ...(wait === undefined ? {} : { retryAfterMs: wait }),
+          });
+        }
+        if (response.status >= 500) {
           return yield* new LinearError({ reason: "unavailable", message: `Linear is not available (${response.status}).` });
         }
         if (errors.length > 0 || response.status >= 400) {
@@ -189,7 +231,7 @@ export class LinearApi extends Context.Service<
         startedStates: Effect.fn("LinearApi.startedStates")(function* (key: LinearKey, teamIds: ReadonlyArray<string>) {
           if (teamIds.length === 0) return [];
           const nodes = yield* allPages(key, STARTED_STATES, { teamIds }, "workflowStates", StateNode);
-          return nodes.map((state) => ({ id: state.id, teamId: state.team.id, position: state.position }));
+          return nodes.map((state) => ({ id: state.id, teamId: state.team.id, name: state.name, position: state.position }));
         }),
       });
     }),
@@ -198,6 +240,9 @@ export class LinearApi extends Context.Service<
   /** The API over the browser's `fetch`. */
   static readonly live = LinearApi.layer.pipe(Layer.provide(FetchHttpClient.layer));
 }
+
+/** How long to wait after a rate limit when Linear does not say. */
+export const RATE_LIMIT_BACKOFF_MS = 5 * 60_000;
 
 /** Page size; Linear allows up to 250. */
 const PAGE = 100;
@@ -231,6 +276,7 @@ const TeamNode = Schema.Struct({ id: Schema.String, key: Schema.String, name: Sc
 
 const StateNode = Schema.Struct({
   id: Schema.String,
+  name: Schema.String,
   position: Schema.Number,
   team: Schema.Struct({ id: Schema.String }),
 });
@@ -296,6 +342,6 @@ ${ISSUE_FIELDS}`;
 
 export const STARTED_STATES = `query StartedStates($teamIds: [ID!]!, $after: String) {
   workflowStates(first: ${PAGE}, after: $after, filter: { type: { eq: "started" }, team: { id: { in: $teamIds } } }) {
-    ${PAGE_INFO} nodes { id position team { id } }
+    ${PAGE_INFO} nodes { id name position team { id } }
   }
 }`;

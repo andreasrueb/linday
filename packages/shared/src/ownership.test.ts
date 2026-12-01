@@ -96,3 +96,21 @@ test("time owned by an integration cannot be edited or deleted with its task by 
     "DeleteEntry",
   ]);
 });
+
+test("while Linear owns new tasks, the user cannot create one; integrations can, and existing tasks stay usable", () => {
+  const ctx = context([snapshot(task("a"))], { ownership: owning({ newTasks: "linear" }) });
+  const create = { _tag: "CreateTask", id: "b", title: "Write the release notes" } as const;
+  const refused = { _tag: "TasksFromIntegration", integrationId: "linear" };
+  expect(rejection(create, ctx, env(NOW))).toEqual(refused);
+  // Linear's sync, and Everhour's booked task for time on work linday has no task for.
+  expect(changes(create, ctx, env(NOW, linear)).map((c) => c._tag)).toEqual(["InsertTask"]);
+  expect(changes({ ...create, presence: "booked" }, ctx, env(NOW, everhour)).map((c) => c._tag)).toEqual(["InsertTask"]);
+  // A task made before Linear came is still the user's to edit, start and delete.
+  expect(changes({ _tag: "UpdateTask", taskId: "a", title: "Renamed" }, ctx, env(NOW)).map((c) => c._tag)).toEqual([
+    "UpdateTaskContent",
+  ]);
+  expect(changes({ _tag: "Start", taskId: "a" }, ctx, env(NOW)).map((c) => c._tag)).toContain("StartTimer");
+  expect(changes({ _tag: "DeleteTask", taskId: "a" }, ctx, env(NOW)).map((c) => c._tag)).toEqual(["DeleteTask"]);
+  // Without the owner the same create goes through.
+  expect(changes(create, context([snapshot(task("a"))]), env(NOW)).map((c) => c._tag)).toEqual(["InsertTask"]);
+});

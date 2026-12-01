@@ -5,8 +5,9 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { SecretUnavailable } from "@/data/secrets";
 import { LinearSync } from "@/data/services";
-import { LinearError, LinearTeam } from "@/integrations/linear/LinearApi";
-import { LinearConnection, TaskLink } from "@/integrations/linear/LinearSync";
+import { LinearError } from "@/integrations/linear/LinearApi";
+import { LinearConnection, LinearTeamStates, TaskLink } from "@/integrations/linear/LinearSync";
+import { HandOffChoice } from "@/integrations/linear/plan";
 import { liveRead } from "./live";
 
 /** Why Linear could not be reached with the key: a Linear error, or the Keychain refused the key. */
@@ -25,13 +26,13 @@ export class GetLinearConnection extends Query.StreamService<GetLinearConnection
 }
 
 /**
- * The teams the stored key can see, asked of Linear once: again only when the
+ * The teams the stored key can see, with their started states, asked of Linear once: again only when the
  * key changes (`ConnectLinear`, `DisconnectLinear`) or after a failed read
  * (`ReloadLinearTeams`), not with every write to the connection, which the
  * syncs make every minute.
  */
 export class GetLinearTeams extends Query.Service<GetLinearTeams>()("data/GetLinearTeams", {
-  success: Schema.Array(LinearTeam),
+  success: Schema.Array(LinearTeamStates),
   error: LinearFailure,
   staleTime: "Infinity",
 }) {
@@ -102,6 +103,19 @@ export class SetLinearTeams extends Command.Service<SetLinearTeams>()("data/SetL
       (linear) =>
         ({ teamIds }: { readonly teamIds: ReadonlyArray<string> }) =>
           linear.setUnassignedTeams(teamIds),
+    ),
+  );
+}
+
+/** Where work ends in a team: a choice, or `null` for automatic. */
+export class SetLinearHandOff extends Command.Service<SetLinearHandOff>()("data/SetLinearHandOff", {
+  args: { teamId: Schema.String, choice: Schema.NullOr(HandOffChoice) },
+}) {
+  static readonly layer = this.toLayer(
+    LinearSync.useSync(
+      (linear) =>
+        ({ teamId, choice }: { readonly teamId: string; readonly choice: HandOffChoice | null }) =>
+          linear.setHandOff(teamId, choice),
     ),
   );
 }

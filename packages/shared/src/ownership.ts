@@ -21,6 +21,12 @@ export interface Owner {
 export interface Ownership {
   readonly taskFields: ReadonlyMap<string, Partial<Record<OwnedField, Owner>>>;
   readonly entries: ReadonlyMap<string, Owner>;
+  /**
+   * The integration owning the existence of new tasks: while it is connected,
+   * only integrations create tasks (its own sync, and others' booked tasks),
+   * never the user. Tasks that exist stay as they are.
+   */
+  readonly newTasks?: string;
 }
 
 export const nothingOwned: Ownership = { taskFields: new Map(), entries: new Map() };
@@ -89,6 +95,9 @@ export const ownershipViolation = (
   ownership: Ownership,
   origin: Origin,
 ): RejectionReason | undefined => {
+  if (ownership.newTasks !== undefined && origin._tag === "User" && changes.some((c) => c._tag === "InsertTask")) {
+    return { _tag: "TasksFromIntegration", integrationId: ownership.newTasks };
+  }
   for (const change of changes) {
     for (const target of touches(change)) {
       const owner = ownerOf(ownership, target);

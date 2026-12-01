@@ -88,6 +88,17 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   time linday holds nowhere else (`outsideShares`), so time a task booked before it moved to another
   Everhour task never shows twice.
 
+- Linear's issue states (`linear/plan.ts`): a task is done when its issue is completed, canceled or a
+  duplicate, or reaches its team's hand-off state or a later started one; such issues are not taken
+  in. Automatic: the last `started` state of a team with two or more, none in a team with one. Per
+  team the user picks automatic, none or a started state (`handOff` in the connection's settings
+  JSON; a pick whose state is gone counts as automatic). While Linear is connected the user creates
+  no task: `decide` refuses `CreateTask` from the user (`TasksFromIntegration`, `Ownership.newTasks`
+  from a connected descriptor with `ownsNewTasks`); integrations still create theirs, and tasks that
+  exist stay the user's. `LinearApi` tells a wrong key (401), a key without access (403) and a rate
+  limit (429, `Retry-After` or 5 minutes, during which `LinearSync` asks nothing) apart; a failed
+  fetch changes nothing.
+
 - The overtime balance: `balance.ts` in `@linday/shared` counts each day from the start
   (`BalanceStart`: a first day and the balance before it) up to yesterday as worked less target,
   plus dated `BalanceCorrection`s (payouts, caps); today joins at midnight. With Everhour connected,

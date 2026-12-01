@@ -3,6 +3,7 @@ import { expect, test } from "./fixtures";
 
 const ENG = states("eng");
 const WEB = states("web");
+const OPS = states("ops");
 
 test("Linear issues become tasks and finish when they reach Testing", async ({ page }) => {
   const issues: FakeIssue[] = [
@@ -11,6 +12,8 @@ test("Linear issues become tasks and finish when they reach Testing", async ({ p
     { id: "i-248", identifier: "WEB-248", title: "Waiting in testing", state: WEB.testing, team: "web", assignee: null },
     { id: "i-61", identifier: "ENG-61", title: "Unassigned in a team not picked", state: ENG.dev, team: "eng", assignee: null },
     { id: "i-62", identifier: "ENG-62", title: "Someone else's", state: ENG.dev, team: "eng", assignee: "user-other" },
+    // OPS has only one started state, so In Progress is not a hand-off there.
+    { id: "i-7", identifier: "OPS-7", title: "Rotate the backup keys", state: OPS.dev, team: "ops", assignee: ME },
   ];
   const linear = fakeLinear(issues);
   await linear.install(page);
@@ -22,7 +25,7 @@ test("Linear issues become tasks and finish when they reach Testing", async ({ p
   // A wrong key is refused and nothing is stored.
   await keyInput.fill("lin_api_wrong");
   await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Linear did not accept the API key.");
+  await expect(page.getByRole("alert")).toHaveText(/^Linear did not accept the API key\./);
 
   await keyInput.fill(KEY);
   await page.getByRole("button", { name: "Connect" }).click();
@@ -37,7 +40,8 @@ test("Linear issues become tasks and finish when they reach Testing", async ({ p
   await expect(main.getByText(issues[0]!.title)).toBeVisible();
   await expect(main.getByText("ENG-58")).toBeVisible();
   await expect(main.getByText(issues[1]!.title)).toBeVisible();
-  for (const skipped of issues.slice(2)) await expect(main.getByText(skipped.title)).toBeHidden();
+  await expect(main.getByText(issues[5]!.title)).toBeVisible();
+  for (const skipped of issues.slice(2, 5)) await expect(main.getByText(skipped.title)).toBeHidden();
 
   // With Linear connected, tasks come from Linear: no New task anywhere, and C opens nothing. Had C opened the
   // palette's create page, ⌘K would close it; instead ⌘K opens the search.
@@ -70,5 +74,8 @@ test("Linear issues become tasks and finish when they reach Testing", async ({ p
   await page.reload();
   await expect(main.getByText("1/1 done")).toBeVisible();
   await expect(main.getByText(issues[0]!.title)).toBeVisible();
+  // The OPS issue still in progress stayed through the syncs.
+  await page.goto("/backlog");
+  await expect(main.getByText(issues[5]!.title)).toBeVisible();
   expect(linear.mutations).toEqual([]);
 });

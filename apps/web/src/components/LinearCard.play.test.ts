@@ -5,15 +5,32 @@ import * as Locator from "@effect/ui/testing/Locator";
 import * as TestHost from "@effect/ui/testing/TestHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { SecretVault } from "@/data/secrets";
 import { testLayer } from "@/data/testing";
 import { EverhourApi } from "@/integrations/everhour/EverhourApi";
 import { EverhourSync } from "@/integrations/everhour/EverhourSync";
-import { LinearApi, LinearError, type LinearTeam } from "@/integrations/linear/LinearApi";
+import {
+  LinearApi,
+  LinearError,
+  type LinearKey,
+  type LinearStartedState,
+  type LinearTeam,
+} from "@/integrations/linear/LinearApi";
 import { LinearSync } from "@/integrations/linear/LinearSync";
 import { LinearCard } from "./LinearCard";
 
 const TEAM: LinearTeam = { id: "eng", key: "ENG", name: "Engineering" };
+const OPS: LinearTeam = { id: "ops", key: "OPS", name: "Operations" };
+const TEAM_ROW = HtmlLocator.role("checkbox", { name: /Engineering/ });
+
+/** ENG works in two started states, OPS in Linear's default one. */
+const STARTED: ReadonlyArray<LinearStartedState> = [
+  { id: "eng-dev", teamId: "eng", name: "In Progress", position: 1 },
+  { id: "eng-review", teamId: "eng", name: "Code Review", position: 2 },
+  { id: "eng-testing", teamId: "eng", name: "Testing", position: 3 },
+  { id: "ops-dev", teamId: "ops", name: "In Progress", position: 1 },
+];
 
 /** Linear, whose team list is down while `down` holds; it counts how often it was asked. */
 const fakeLinear = (state: { down: boolean; asked: number }) => {
@@ -27,7 +44,7 @@ const fakeLinear = (state: { down: boolean; asked: number }) => {
       teams: Effect.fn("fake.teams")(function* () {
         state.asked += 1;
         if (state.down) return yield* unavailable;
-        return [TEAM];
+        return [TEAM, OPS];
       }),
       candidates: Effect.fn("fake.candidates")(function* () {
         return [];
@@ -38,8 +55,8 @@ const fakeLinear = (state: { down: boolean; asked: number }) => {
       issuesByKey: Effect.fn("fake.issuesByKey")(function* () {
         return [];
       }),
-      startedStates: Effect.fn("fake.startedStates")(function* () {
-        return [];
+      startedStates: Effect.fn("fake.startedStates")(function* (_key: LinearKey, teamIds: ReadonlyArray<string>) {
+        return STARTED.filter((state) => teamIds.includes(state.teamId));
       }),
     }),
   );
@@ -52,7 +69,7 @@ type CardPlay = Effect.Success<typeof showCard>;
  * Connects Linear through `linear`, whose teams fail to load at first, and shows the card on the test database;
  * then Linear is back and `body` runs.
  */
-const withCard = (linear: { down: boolean; asked: number }, body: (play: CardPlay) => Effect.Effect<void, unknown>) =>
+const withCard = (linear: { down: boolean; asked: number }, body: (play: CardPlay) => Effect.Effect<void, unknown, LinearSync>) =>
   Effect.runPromise(
     Effect.gen(function* () {
       yield* (yield* LinearSync).connect("lin_api_key");
@@ -61,7 +78,7 @@ const withCard = (linear: { down: boolean; asked: number }, body: (play: CardPla
       expect(linear.asked).toBe(1);
       // Nothing asks Linear again on its own.
       linear.down = false;
-      yield* play.expect(Locator.text("Engineering")).toHaveCount(0);
+      yield* play.expect(TEAM_ROW).toHaveCount(0);
       yield* body(play);
     }).pipe(
       Effect.provide(
@@ -81,7 +98,7 @@ test("play: teams that failed to load come back with Retry", () => {
   return withCard(linear, (play) =>
     Effect.gen(function* () {
       yield* play.click(HtmlLocator.role("button", { name: "Retry" }));
-      yield* play.expect(Locator.text("Engineering")).toHaveCount(1);
+      yield* play.expect(TEAM_ROW).toHaveCount(1);
       yield* play.expect(Locator.text("Linear is not available (503).")).toHaveCount(0);
       expect(linear.asked).toBe(2);
     }),
@@ -93,11 +110,43 @@ test("play: Sync now asks for the teams again only while they failed to load", (
   return withCard(linear, (play) =>
     Effect.gen(function* () {
       yield* play.click(HtmlLocator.role("button", { name: "Sync now" }));
-      yield* play.expect(Locator.text("Engineering")).toHaveCount(1);
+      yield* play.expect(TEAM_ROW).toHaveCount(1);
       expect(linear.asked).toBe(2);
       yield* play.click(HtmlLocator.role("button", { name: "Sync now" }));
-      yield* play.expect(Locator.text("Engineering")).toHaveCount(1);
+      yield* play.expect(TEAM_ROW).toHaveCount(1);
       expect(linear.asked).toBe(2);
+    }),
+  );
+});
+
+test("play: each team shows where work ends; a choice is saved, and one pointing to a gone state shows as automatic", () => {
+  const linear = { down: true, asked: 0 };
+  return withCard(linear, (play) =>
+    Effect.gen(function* () {
+      yield* play.click(HtmlLocator.role("button", { name: "Retry" }));
+      const eng = HtmlLocator.label("Work ends in ENG");
+      const ops = HtmlLocator.label("Work ends in OPS");
+      yield* play.expect(eng).toHaveValue("automatic");
+      yield* play.expect(Locator.text("Automatic (Testing)")).toHaveCount(1);
+      yield* play.expect(Locator.text("Automatic (no state)")).toHaveCount(1);
+      yield* play.expect(Locator.text("A task is done when its issue reaches Testing or a later state.")).toHaveCount(1);
+      yield* play.expect(Locator.text("A task is done when its issue is completed or canceled.")).toHaveCount(1);
+
+      yield* play.change(eng, "eng-review");
+      yield* play.expect(Locator.text("A task is done when its issue reaches Code Review or a later state.")).toHaveCount(1);
+      const sync = yield* LinearSync;
+      yield* play.expect(eng).toHaveValue("eng-review");
+      expect(Option.map(yield* sync.connection, (c) => c.handOff)).toEqual(Option.some({ eng: { stateId: "eng-review" } }));
+
+      yield* play.change(eng, "automatic");
+      yield* play.change(ops, "none");
+      yield* play.expect(ops).toHaveValue("none");
+      expect(Option.map(yield* sync.connection, (c) => c.handOff)).toEqual(Option.some({ ops: "none" }));
+
+      // A state removed in Linear after it was chosen: the sync treats the team as automatic, and so does the card.
+      yield* sync.setHandOff("eng", { stateId: "eng-removed" });
+      yield* play.expect(eng).toHaveValue("automatic");
+      yield* play.expect(Locator.text("A task is done when its issue reaches Testing or a later state.")).toHaveCount(1);
     }),
   );
 });

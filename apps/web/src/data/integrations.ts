@@ -17,6 +17,8 @@ import { findAll } from "./rows";
 export interface OwnershipScope {
   readonly taskIds: ReadonlyArray<string>;
   readonly entryIds: ReadonlyArray<string>;
+  /** The command may create a task, so who owns new tasks matters. */
+  readonly createsTasks: boolean;
 }
 
 /** What an integration declares about itself. */
@@ -27,6 +29,8 @@ export interface IntegrationDescriptor {
   readonly ownedTaskFields: Partial<Record<OwnedField, OwnershipMode>>;
   /** Whether it owns the time entries it pulls. */
   readonly ownsPulledTime: boolean;
+  /** Whether, while connected, its items are the tasks: the user creates none (`Ownership.newTasks`). */
+  readonly ownsNewTasks?: boolean;
   /**
    * Sees every command's events inside its transaction, to note what to send
    * later. Must not do network I/O; a failure rolls the command back.
@@ -49,6 +53,7 @@ export class Integrations extends Context.Service<Integrations, ReadonlyArray<In
 }
 
 const LinkedRow = Schema.Struct({ integrationId: Schema.String, taskId: Schema.String });
+const ConnectedRow = Schema.Struct({ integrationId: Schema.String });
 
 export class IntegrationHooks extends Context.Service<
   IntegrationHooks,
@@ -73,7 +78,9 @@ export class IntegrationHooks extends Context.Service<
   /**
    * Ownership from `integration_task_links`: a linked task's fields belong to
    * the integration that linked it, as its descriptor declares. Detached links
-   * own nothing. Changes go to every descriptor's `onChange`, in order.
+   * own nothing. New tasks belong to the first connected integration (a row in
+   * `integration_connections`) that declares `ownsNewTasks`. Changes go to
+   * every descriptor's `onChange`, in order.
    */
   static readonly fromLinks = Layer.effect(
     IntegrationHooks,
@@ -88,10 +95,22 @@ export class IntegrationHooks extends Context.Service<
           SELECT integration_id, task_id FROM integration_task_links
           WHERE state = 'linked' AND task_id IN ${sql.in(taskIds)}`,
       });
+      const creators = installed.filter((descriptor) => descriptor.ownsNewTasks === true).map((descriptor) => descriptor.id);
+      const connected = findAll({
+        Request: Schema.Array(Schema.String),
+        Result: ConnectedRow,
+        execute: (ids) => sql`SELECT integration_id FROM integration_connections WHERE integration_id IN ${sql.in(ids)}`,
+      });
 
       return IntegrationHooks.of({
         ownership: Effect.fn("IntegrationHooks.ownership")(function* (scope: OwnershipScope) {
-          if (scope.taskIds.length === 0) return nothingOwned;
+          const connectedIds =
+            scope.createsTasks && creators.length > 0
+              ? new Set((yield* connected(creators)).map((row) => row.integrationId))
+              : new Set<string>();
+          const newTasks = creators.find((id) => connectedIds.has(id));
+          const owningNew = newTasks === undefined ? {} : { newTasks };
+          if (scope.taskIds.length === 0) return { ...nothingOwned, ...owningNew };
           const taskFields = new Map<string, Partial<Record<OwnedField, Owner>>>();
           for (const { integrationId, taskId } of yield* linkedTasks(scope.taskIds)) {
             const fields = descriptors.get(integrationId)?.ownedTaskFields ?? {};
@@ -101,7 +120,7 @@ export class IntegrationHooks extends Context.Service<
             }
             taskFields.set(taskId, owned);
           }
-          return { taskFields, entries: new Map() };
+          return { taskFields, entries: new Map(), ...owningNew };
         }),
         onChange: Effect.fn("IntegrationHooks.onChange")(function* (events: ReadonlyArray<DomainEvent>, origin: Origin) {
           if (events.length === 0) return;

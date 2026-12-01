@@ -26,10 +26,10 @@ const S = {
 } as const;
 
 const STARTED_STATES: LinearStartedState[] = [
-  { id: S.dev.id, teamId: "eng", position: 1 },
-  { id: S.testing.id, teamId: "eng", position: 3 },
-  { id: "web-dev", teamId: "web", position: 1 },
-  { id: "web-testing", teamId: "web", position: 3 },
+  { id: S.dev.id, teamId: "eng", name: S.dev.name, position: 1 },
+  { id: S.testing.id, teamId: "eng", name: S.testing.name, position: 3 },
+  { id: "web-dev", teamId: "web", name: "In Progress", position: 1 },
+  { id: "web-testing", teamId: "web", name: "Testing", position: 3 },
 ];
 
 const issue = (n: number, overrides: Partial<LinearIssue> = {}): LinearIssue => ({
@@ -54,9 +54,19 @@ interface Workspace {
   unavailable: ReadonlyArray<keyof LinearApi["Service"]>;
   /** Runs inside the next `issues` call, while the sync's fetch is pending: the user acts meanwhile. */
   duringIssues: Effect.Effect<void> | null;
+  /** Calls answered with a rate limit, with Linear's wait if it gives one. */
+  limited: { readonly calls: ReadonlyArray<keyof LinearApi["Service"]>; readonly retryAfterMs?: number };
+  /** Every call asked, by name. */
+  asked: Array<keyof LinearApi["Service"]>;
 }
 
-const workspace = (issues: LinearIssue[]): Workspace => ({ issues, unavailable: [], duringIssues: null });
+const workspace = (issues: LinearIssue[]): Workspace => ({
+  issues,
+  unavailable: [],
+  duringIssues: null,
+  limited: { calls: [] },
+  asked: [],
+});
 
 const move = (ws: Workspace, n: number, overrides: Partial<LinearIssue>) =>
   Effect.sync(() => {
@@ -66,11 +76,20 @@ const move = (ws: Workspace, n: number, overrides: Partial<LinearIssue>) =>
 /** Answers like Linear does, filtering candidates the way the real query asks for. */
 const fakeLinear = (ws: Workspace) => {
   const check = (call: keyof LinearApi["Service"], key: LinearKey) =>
+    Effect.sync(() => ws.asked.push(call)).pipe(Effect.andThen(
     ws.unavailable.includes(call)
       ? Effect.fail(new LinearError({ reason: "unavailable", message: "Linear is not available (503)." }))
+      : ws.limited.calls.includes(call)
+        ? Effect.fail(
+            new LinearError({
+              reason: "rateLimited",
+              message: "Slow down.",
+              ...(ws.limited.retryAfterMs === undefined ? {} : { retryAfterMs: ws.limited.retryAfterMs }),
+            }),
+          )
       : Redacted.value(key) === KEY
         ? Effect.void
-        : Effect.fail(new LinearError({ reason: "unauthorized", message: "Linear did not accept the API key." }));
+        : Effect.fail(new LinearError({ reason: "unauthorized", message: "Linear did not accept the API key." }))));
   return Layer.succeed(
     LinearApi,
     LinearApi.of({
@@ -556,5 +575,125 @@ test("an issue asked for by its key comes in booked, once, and joins the list wh
       { id: "linear:issue-5", title: "Mock backend", status: "ready", presence: "listed" },
       { id: "linear:issue-6", title: "Issue 6", status: "done", presence: "booked" },
     ],
+  });
+});
+
+test("hand-off choices: none saved before reads as automatic; a choice steers the sync and survives a reconnect", async () => {
+  // ENG has two started states, so automatically an issue in Testing is handed off and not imported.
+  const ws = workspace([issue(1), issue(5, { state: S.testing })]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      // Settings as an earlier version saved them, without hand-off choices.
+      const before = `{"viewerId":"${ME}","viewerName":"Test User","organizationName":"Acme","unassignedTeamIds":[]}`;
+      yield* sql`UPDATE integration_connections SET settings = ${before} WHERE integration_id = 'linear'`;
+      yield* linear.sync;
+      const automatic = (yield* state).tasks.map((task) => task.id);
+      yield* linear.setHandOff("eng", "none");
+      yield* linear.sync;
+      const none = (yield* state).tasks.map((task) => task.id);
+      yield* linear.connect(KEY);
+      const reconnected = Option.map(yield* linear.connection, (connection) => connection.handOff);
+      yield* linear.setHandOff("eng", null);
+      const reset = Option.map(yield* linear.connection, (connection) => connection.handOff);
+      return { automatic, none, reconnected, reset };
+    }),
+  );
+  expect(result).toEqual({
+    automatic: ["linear:issue-1"],
+    none: ["linear:issue-1", "linear:issue-5"],
+    reconnected: Option.some({ eng: "none" }),
+    reset: Option.some({}),
+  });
+});
+
+test("after a rate limit no request goes to Linear until its wait is over, and nothing is removed", async () => {
+  const ws = workspace([issue(1)]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      yield* linear.sync;
+      ws.limited = { calls: ["issues"], retryAfterMs: 120_000 };
+      yield* linear.sync;
+      const limited = { tasks: (yield* state).tasks.length, error: Option.map(yield* linear.connection, (c) => c.lastError) };
+      ws.limited = { calls: [] };
+      ws.asked = [];
+      yield* at("2026-11-03T09:01");
+      yield* linear.sync;
+      yield* linear.follow(["ENG-9"]);
+      const askedWhileWaiting = [...ws.asked];
+      // Linear's two minutes are over, well before linday's own five.
+      yield* at("2026-11-03T09:03");
+      yield* linear.sync;
+      const askedAfterWait = ws.asked.includes("candidates");
+      // Without Linear's wait: five minutes.
+      ws.limited = { calls: ["candidates"] };
+      yield* at("2026-11-03T10:00");
+      yield* linear.sync;
+      ws.limited = { calls: [] };
+      ws.asked = [];
+      yield* at("2026-11-03T10:04");
+      yield* linear.sync;
+      const askedAfterFour = ws.asked.length;
+      yield* at("2026-11-03T10:05");
+      yield* linear.sync;
+      return {
+        limited,
+        askedWhileWaiting,
+        askedAfterWait,
+        askedAfterFour,
+        askedAfterFive: ws.asked.length > 0,
+        recovered: Option.map(yield* linear.connection, (c) => c.lastError),
+        tasks: (yield* state).tasks.length,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    limited: { tasks: 1, error: Option.some("Slow down.") },
+    askedWhileWaiting: [],
+    askedAfterWait: true,
+    askedAfterFour: 0,
+    askedAfterFive: true,
+    recovered: Option.some(null),
+    tasks: 1,
+  });
+});
+
+test("while Linear is connected the user's new task is refused, again on retry; integrations still create theirs", async () => {
+  const ws = workspace([issue(1)]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const commands = yield* Commands;
+      yield* at("2026-11-03T09:00");
+      const create = { _tag: "CreateTask", id: "local-1", title: "Write the release notes" } as const;
+      // A task made before connecting stays the user's.
+      yield* commands.execute({ _tag: "CreateTask", id: "before", title: "Made before Linear" });
+      const linear = yield* connected;
+      yield* linear.sync;
+      const refused = yield* Effect.flip(commands.execute(create));
+      const retried = yield* Effect.flip(commands.execute(create));
+      yield* commands.execute({ _tag: "UpdateTask", taskId: "before", title: "Still mine" });
+      yield* commands.execute(
+        { _tag: "CreateTask", id: "everhour:42", title: "Weekly meeting", presence: "booked" },
+        { _tag: "Integration", integrationId: "everhour" },
+      );
+      const whileConnected = (yield* state).tasks.map((task) => task.id);
+      yield* linear.disconnect;
+      yield* commands.execute(create);
+      return { refused: refused.reason, retried: retried.reason, whileConnected, after: (yield* state).tasks.map((task) => task.id) };
+    }),
+  );
+  const reason = { _tag: "TasksFromIntegration", integrationId: "linear" };
+  expect(result).toEqual({
+    refused: reason,
+    retried: reason,
+    whileConnected: ["before", "everhour:42", "linear:issue-1"],
+    after: ["before", "everhour:42", "linear:issue-1", "local-1"],
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { TaskStatus } from "@linday/shared";
 import type { LinearIssue, LinearStartedState } from "./LinearApi";
-import { handOffStateIds, isMine, type Link, type LocalTask, type Phase, planSync, type RemoteSnapshot, taskIdOf } from "./plan";
+import { type HandOffChoices, handOffStateIds, isMine, type Link, type LocalTask, type Phase, planFollow, planSync, type RemoteSnapshot, taskIdOf } from "./plan";
 
 const ME = "user-me";
 
@@ -17,11 +17,14 @@ const S = {
   duplicate: { id: "eng-duplicate", name: "Duplicate", type: "duplicate" },
 } as const;
 
-const startedStates: LinearStartedState[] = [
-  { id: S.testing.id, teamId: "eng", position: 3 },
-  { id: S.dev.id, teamId: "eng", position: 1 },
-  { id: S.review.id, teamId: "eng", position: 2 },
-];
+const started = (state: { id: string; name: string }, teamId: string, position: number): LinearStartedState => ({
+  id: state.id,
+  teamId,
+  name: state.name,
+  position,
+});
+
+const startedStates: LinearStartedState[] = [started(S.testing, "eng", 3), started(S.dev, "eng", 1), started(S.review, "eng", 2)];
 
 const issue = (n: number, overrides: Partial<LinearIssue> = {}): LinearIssue => ({
   id: `issue-${n}`,
@@ -75,6 +78,8 @@ const plan = (input: {
   links?: Link[];
   tasks?: Array<[string, LocalTask]>;
   unassignedTeamIds?: string[];
+  startedStates?: LinearStartedState[];
+  handOff?: HandOffChoices;
 }) =>
   planSync({
     viewerId: ME,
@@ -82,18 +87,19 @@ const plan = (input: {
     // Linear answers the candidates query with every issue in scope, linked or not.
     candidates: input.candidates ?? inScope(input.linkedIssues ?? [], input.unassignedTeamIds ?? []),
     linkedIssues: input.linkedIssues ?? [],
-    startedStates,
+    startedStates: input.startedStates ?? startedStates,
+    handOff: input.handOff ?? {},
     links: input.links ?? [],
     tasks: new Map(input.tasks ?? []),
   });
 
 test("the hand-off state is each team's last started state by position", () => {
   const states: LinearStartedState[] = [
-    { id: "eng-dev", teamId: "eng", position: 10 },
-    { id: "web-testing", teamId: "web", position: 4 },
-    { id: "eng-testing", teamId: "eng", position: 30 },
-    { id: "web-dev", teamId: "web", position: 2 },
-    { id: "eng-review", teamId: "eng", position: 20 },
+    { id: "eng-dev", teamId: "eng", name: "In Progress", position: 10 },
+    { id: "web-testing", teamId: "web", name: "Testing", position: 4 },
+    { id: "eng-testing", teamId: "eng", name: "Testing", position: 30 },
+    { id: "web-dev", teamId: "web", name: "In Progress", position: 2 },
+    { id: "eng-review", teamId: "eng", name: "Code Review", position: 20 },
   ];
   expect([...handOffStateIds(states)].sort()).toEqual(["eng-testing", "web-testing"]);
 });
@@ -277,4 +283,95 @@ test("a booked task stays while its issue is not mine, even before Everhour's ti
     tasks: [local(1, "ready", { tracked: false, presence: "booked" })],
   });
   expect(steps).toEqual([]);
+});
+
+
+describe("where work ends in a team", () => {
+  // OPS has Linear's default workflow: one started state.
+  const OPS = {
+    ready: { id: "ops-ready", name: "Todo", type: "unstarted" },
+    dev: { id: "ops-dev", name: "In Progress", type: "started" },
+    done: { id: "ops-done", name: "Done", type: "completed" },
+  } as const;
+  const opsIssue = (n: number, state: LinearIssue["state"]) =>
+    issue(n, { identifier: `OPS-${n}`, url: `https://linear.app/acme/issue/OPS-${n}`, teamId: "ops", state });
+  const opsStates = [started(OPS.dev, "ops", 1)];
+  const both = [...startedStates, ...opsStates];
+  const imported = (steps: ReturnType<typeof plan>) =>
+    steps.filter((step) => step.commands.some((command) => command._tag === "CreateTask")).map((step) => step.identifier);
+
+  test("each team's started state from which on an issue is handed off, per choice", () => {
+    const web = [started({ id: "web-dev", name: "In Progress" }, "web", 1), started({ id: "web-testing", name: "Testing" }, "web", 2)];
+    const all = [...both, ...web];
+    const ids = (choices: HandOffChoices, states = all) => [...handOffStateIds(states, choices)].sort();
+    // Automatic: the last of two or more; a team with one has none.
+    expect(ids({})).toEqual(["eng-testing", "web-testing"]);
+    // None in ENG; WEB stays automatic.
+    expect(ids({ eng: "none" })).toEqual(["web-testing"]);
+    // A middle state: it and every started state after it.
+    expect(ids({ eng: { stateId: S.review.id } })).toEqual(["eng-review", "eng-testing", "web-testing"]);
+    // A team's only started state, when chosen.
+    expect(ids({ ops: { stateId: OPS.dev.id } })).toEqual(["eng-testing", "ops-dev", "web-testing"]);
+    // A chosen state that is gone, or of another team, counts as automatic.
+    expect(ids({ eng: { stateId: "eng-deleted" }, web: { stateId: S.review.id } })).toEqual(["eng-testing", "web-testing"]);
+    // No started state at all: nothing.
+    expect(ids({}, [])).toEqual([]);
+  });
+
+  test("a team with one started state imports its issues in progress and finishes them only when completed", () => {
+    expect(imported(plan({ candidates: [opsIssue(1, OPS.ready), opsIssue(2, OPS.dev)], startedStates: both }))).toEqual([
+      "OPS-1",
+      "OPS-2",
+    ]);
+    const seen = { ...link(2, "open"), remote: { ...snapshot(2, "open"), identifier: "OPS-2", url: opsIssue(2, OPS.dev).url } };
+    const commands = (now: LinearIssue["state"]) =>
+      plan({ linkedIssues: [opsIssue(2, now)], links: [seen], tasks: [local(2, "started")], startedStates: both }).flatMap(
+        (step) => step.commands.map((command) => command._tag),
+      );
+    expect(commands(OPS.dev)).toEqual([]);
+    expect(commands(OPS.done)).toEqual(["Finish"]);
+  });
+
+  test("with none chosen, only completed, canceled and duplicate issues finish a task", () => {
+    const handOff: HandOffChoices = { eng: "none" };
+    expect(imported(plan({ candidates: [issue(3, { state: S.testing })], handOff }))).toEqual(["ENG-3"]);
+    const commands = (now: LinearIssue["state"]) =>
+      plan({ linkedIssues: [issue(1, { state: now })], links: [link(1, "open")], tasks: [local(1, "started")], handOff }).flatMap(
+        (step) => step.commands.map((command) => command._tag),
+      );
+    expect(commands(S.testing)).toEqual([]);
+    expect(commands(S.discarded)).toEqual(["Finish"]);
+  });
+
+  test("with a middle state chosen, an issue moving into it finishes the task and moving out reopens it", () => {
+    const handOff: HandOffChoices = { eng: { stateId: S.review.id } };
+    expect(imported(plan({ candidates: [issue(1, { state: S.dev }), issue(2, { state: S.review })], handOff }))).toEqual([
+      "ENG-1",
+    ]);
+    const commands = (seen: Phase, now: LinearIssue["state"], status: TaskStatus) =>
+      plan({ linkedIssues: [issue(1, { state: now })], links: [link(1, seen)], tasks: [local(1, status)], handOff }).flatMap(
+        (step) => step.commands.map((command) => command._tag),
+      );
+    expect(commands("open", S.review, "started")).toEqual(["Finish"]);
+    expect(commands("open", S.testing, "started")).toEqual(["Finish"]);
+    expect(commands("handedOff", S.dev, "done")).toEqual(["Reopen"]);
+  });
+
+  test("two teams with different choices are judged each by its own", () => {
+    const steps = plan({
+      candidates: [issue(1, { state: S.testing }), opsIssue(2, OPS.dev)],
+      startedStates: both,
+      handOff: { eng: "none", ops: { stateId: OPS.dev.id } },
+    });
+    expect(imported(steps)).toEqual(["ENG-1"]);
+  });
+
+  test("an issue Everhour has time on is finished at once only when past its team's hand-off", () => {
+    const follow = (state: LinearIssue["state"], handOff: HandOffChoices = {}) =>
+      planFollow({ issues: [opsIssue(4, state)], startedStates: both, handOff, links: [], tasks: new Map() }).flatMap(
+        (step) => step.commands.map((command) => command._tag),
+      );
+    expect(follow(OPS.dev)).toEqual(["CreateTask"]);
+    expect(follow(OPS.dev, { ops: { stateId: OPS.dev.id } })).toEqual(["CreateTask", "Finish"]);
+  });
 });

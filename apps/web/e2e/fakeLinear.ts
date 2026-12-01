@@ -19,6 +19,9 @@ export interface FakeIssue {
   assignee: string | null;
 }
 
+/** OPS keeps Linear's default workflow: one started state. */
+export const ONE_STARTED_STATE = "ops";
+
 export const states = (team: string) => ({
   ready: { id: `${team}-ready`, name: "Ready", type: "unstarted" },
   dev: { id: `${team}-dev`, name: "In Progress", type: "started" },
@@ -92,6 +95,7 @@ export function fakeLinear(issues: FakeIssue[]) {
             teams: page_([
               { id: "web", key: "WEB", name: "Website" },
               { id: "eng", key: "ENG", name: "Engineering" },
+              { id: ONE_STARTED_STATE, key: "OPS", name: "Operations" },
             ]),
           };
         case "Candidates":
@@ -103,10 +107,10 @@ export function fakeLinear(issues: FakeIssue[]) {
             workflowStates: page_(
               (variables.teamIds as string[]).flatMap((team) => {
                 const s = states(team);
-                return [
-                  { id: s.dev.id, position: 1, team: { id: team } },
-                  { id: s.testing.id, position: 3, team: { id: team } },
-                ];
+                const dev = { id: s.dev.id, name: s.dev.name, position: 1, team: { id: team } };
+                return team === ONE_STARTED_STATE
+                  ? [dev]
+                  : [dev, { id: s.testing.id, name: s.testing.name, position: 3, team: { id: team } }];
               }),
             ),
           };
