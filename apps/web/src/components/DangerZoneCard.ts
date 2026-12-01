@@ -91,7 +91,7 @@ const DangerZoneCardNoDeps = DangerZoneCardDef.make({
               .children(Icon(h, Check, "size-3.5"), "All data has been deleted."),
             Button(h, { variant: "outline", size: "sm", className: "w-fit text-[12px]" })
               .on("click", DangerZoneCardMessage.ClickedReload())
-              .children("Reload Page"),
+              .children("Reload"),
           ),
       ),
     ),

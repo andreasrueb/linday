@@ -51,7 +51,7 @@ test("scene: a first day before linday knows any time warns, and starting fresh 
       const s = yield* form();
       s.type(firstDay, "2026-10-26")
         .expect(alert)
-        .toHaveText("linday knows no time of yours yet. The 5 working days before would count as −40h short.")
+        .toHaveText("Linday knows no time of yours yet. The 5 working days before would count as −40h short.")
         .click(HtmlLocator.role("radio", { name: /^Start fresh today/ }))
         .expect(alert)
         .toBeAbsent()

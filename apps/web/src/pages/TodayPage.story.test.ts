@@ -13,7 +13,7 @@ const run = (body: Effect.Effect<void, never, Scope.Scope>) => Effect.runPromise
 
 /** The page on `initialDay`'s board, loaded at 09:00 with `items`. */
 const page = (initialDay: string, items: typeof board) =>
-  Effect.map(Story.make(TodayPageNoDeps, { initialDay, today: DAY }), (s) =>
+  Effect.map(Story.make(TodayPageNoDeps, { initialDay, today: DAY, canCreate: true }), (s) =>
     s
       .loaded("board", items)
       .loaded("keys", new Map())

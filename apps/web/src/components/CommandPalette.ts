@@ -58,6 +58,7 @@ import { AppRoute, openTask } from "../app/routes";
 import { PORTAL } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
 import * as Icons from "../ui/icons";
+import { Kbd } from "../ui/Kbd";
 import { StatusBadge } from "./StatusBadge";
 
 const PLACEHOLDERS: Record<PaletteState["page"]["_tag"], string> = {
@@ -79,6 +80,9 @@ const EMPTY: Record<PaletteState["page"]["_tag"], string> = {
   label: "No labels. Create one on the task's page.",
   time: "Type how long you worked, e.g. 45m or 1h30. It ends now.",
 };
+
+/** The root page's text when a search finds nothing and no task can be created (Linear connected). */
+const NO_MATCH = "No task matches. Tasks come from Linear.";
 
 const CHIPS: Partial<Record<PaletteState["page"]["_tag"], string>> = {
   plan: "Plan for",
@@ -156,6 +160,8 @@ const BodyProps = Schema.Struct({
   opened: Schema.Literals(["search", "create"]),
   today: Schema.String,
   route: AppRoute,
+  /** Offer to create tasks: not while Linear is connected (`createsTasks`). */
+  canCreate: Schema.Boolean,
 });
 type BodyProps = typeof BodyProps.Type;
 
@@ -218,6 +224,7 @@ const inputOf = (props: BodyProps, state: PaletteInput["state"], queries: BodyQu
     workdayMinutes,
     onBacklog: props.route._tag === "Backlog",
     shownTaskId: props.route._tag === "Task" ? props.route.params.id : null,
+    canCreate: props.canCreate,
   };
 };
 
@@ -348,13 +355,6 @@ const runRow = ($: BodyUpdate, row: PaletteRow, modifiers: PaletteModifiers) => 
       );
   }
 };
-
-const Kbd = <M>(h: Html.H<M>, key: string) =>
-  h.kbd
-    .class(
-      "inline-grid h-[18px] min-w-[18px] place-items-center rounded border bg-muted px-1 font-sans text-[11px] text-muted-foreground",
-    )
-    .children(key);
 
 /** `text` with the words of `query` in bold. */
 const Marked = <M>(h: Html.H<M>, text: string, query: string): View.Children<M, never> =>
@@ -498,7 +498,9 @@ const paletteBodyView = PaletteBodyDef.view((h, model) => {
                 ? "Loading…"
                 : "taskId" in page && task === undefined
                   ? "This task no longer exists."
-                  : EMPTY[page._tag],
+                  : page._tag === "root" && !h.props.canCreate
+                    ? NO_MATCH
+                    : EMPTY[page._tag],
             ),
         rows.map((row, i) =>
           h.div
@@ -620,7 +622,12 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({ RequestedToggleBacklog
 
 const CommandPaletteDef = Html.component({
   name: "CommandPalette",
-  props: Schema.Struct({ today: Schema.String, route: AppRoute }),
+  props: Schema.Struct({
+    today: Schema.String,
+    route: AppRoute,
+    /** C and the create page: not while Linear is connected (`createsTasks`). */
+    canCreate: Schema.Boolean,
+  }),
   model: Schema.Struct({ mode: Mode }),
   message: CommandPaletteMessage,
   events: CommandPaletteEvents,
@@ -652,7 +659,12 @@ const commandPaletteView = CommandPaletteDef.view((h, model) =>
               dialog.title(h.h2.class("sr-only")).children("Command palette"),
               model.mode !== "closed" &&
                 PaletteBody(h, {
-                  props: { opened: model.mode, today: h.props.today, route: h.props.route },
+                  props: {
+                    opened: model.mode,
+                    today: h.props.today,
+                    route: h.props.route,
+                    canCreate: h.props.canCreate,
+                  },
                   onEmit: {
                     Close: () => CommandPaletteMessage.ClosedBody(),
                     RequestedToggleBacklog: () => CommandPaletteMessage.RequestedToggleBacklogFromBody(),
@@ -665,8 +677,9 @@ const commandPaletteView = CommandPaletteDef.view((h, model) =>
 
 /**
  * The command palette. ⌘K (or Ctrl+K) opens it on the search and closes it
- * again, C on the title of a new task, unless typed into a field or with a
- * dialog or menu open. Mounted once, by the root.
+ * again, C on the title of a new task (not while Linear is connected),
+ * unless typed into a field or with a dialog or menu open. Mounted once, by
+ * the root.
  */
 export const CommandPaletteNoDeps = CommandPaletteDef.make({
   init: () => ({ mode: "closed" as const }),
@@ -678,7 +691,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     ClosedBody: ($) => $.evolve({ mode: "closed" }),
     RequestedToggleBacklogFromBody: ($) => $.emit(CommandPaletteEvents.RequestedToggleBacklog()),
   },
-  subscriptions: () => [
+  subscriptions: ({ props }) => [
     HtmlSubscription.onDocument(
       "keydown",
       ({ key, meta, ctrl, alt, shift, editable, modal }) => {
@@ -689,7 +702,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         );
         return action === "toggle"
           ? CommandPaletteMessage.PressedToggle()
-          : action === "create"
+          : action === "create" && props.canCreate
             ? CommandPaletteMessage.PressedCreate()
             : undefined;
       },

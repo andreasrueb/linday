@@ -9,9 +9,9 @@ test("time on a task's page is added from the palette, corrected and added by ha
   const selected = palette.getByRole("option", { selected: true });
 
   await page.getByRole("button", { name: "Add task" }).click();
-  const dialog = page.getByRole("dialog", { name: "New issue" });
-  await dialog.getByPlaceholder("Issue title").fill("Review the offer");
-  await dialog.getByRole("button", { name: "Create issue" }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByPlaceholder("Task title").fill("Review the offer");
+  await dialog.getByRole("button", { name: "Create task" }).click();
   await main.getByText("Review the offer").click();
   await expect(page).toHaveURL(/\/todo\/[0-9a-f-]+$/);
   await expect(main.getByText("No time entries yet")).toBeVisible();

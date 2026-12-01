@@ -43,6 +43,7 @@ const input = (tasks: ReadonlyArray<PaletteTask>, page: PalettePage, overrides: 
   workdayMinutes: 480,
   onBacklog: false,
   shownTaskId: null,
+  canCreate: true,
   ...overrides,
 });
 
@@ -119,4 +120,25 @@ test("a timer started at 23:00 and seen at 02:00 counts 1h, to the midnight it s
     ["pause", [{ _tag: "Text", text: "1h" }]],
     ["task:r", [{ _tag: "Text", text: "1h 30m" }]],
   ]);
+});
+
+test("with Linear connected the palette offers no New task and no Create task, but finds and acts on a task as before", () => {
+  const ids = (rows: ReturnType<typeof paletteRows>) => rows.map((row) => row.id);
+  const root: PalettePage = { _tag: "root" };
+  const typed = (page: PalettePage, query: string) => ({ ...initialPalette("search"), page, query });
+  const tasks = [task("a")];
+
+  expect(ids(paletteRows(input(tasks, root))).filter((id) => id === "new")).toEqual(["new"]);
+  expect(ids(paletteRows(input(tasks, root, { canCreate: false }))).filter((id) => id === "new")).toEqual([]);
+
+  // A search finds the task, and Create task only follows it while tasks can be created.
+  expect(ids(paletteRows(input(tasks, root, { state: typed(root, "Task a") })))).toEqual(["task:a", "new", "create"]);
+  expect(ids(paletteRows(input(tasks, root, { state: typed(root, "Task a"), canCreate: false })))).toEqual(["task:a"]);
+  expect(
+    paletteRows(input(tasks, { _tag: "create" }, { state: typed({ _tag: "create" }, "Write report"), canCreate: false })),
+  ).toEqual([]);
+
+  // A task that exists keeps all its actions.
+  const actions: PalettePage = { _tag: "task", taskId: "a" };
+  expect(paletteRows(input(tasks, actions, { canCreate: false }))).toEqual(paletteRows(input(tasks, actions)));
 });

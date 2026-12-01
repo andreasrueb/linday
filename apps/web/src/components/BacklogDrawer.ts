@@ -93,7 +93,12 @@ export const BacklogDrawerEvents = UiSchema.TaggedEnum({ RequestedView: { view: 
 
 const BacklogDrawerDef = Html.component({
   name: "BacklogDrawer",
-  props: Schema.Struct({ today: Schema.String, view: BacklogView }),
+  props: Schema.Struct({
+    today: Schema.String,
+    view: BacklogView,
+    /** Offer to create tasks ("+", a search's "Create"): not while Linear is connected (`createsTasks`). */
+    canCreate: Schema.Boolean,
+  }),
   model: Schema.Struct({
     /** The search text: for the moment, so the next time the drawer opens it shows everything the filters allow. */
     query: Schema.String,
@@ -177,11 +182,12 @@ const backlogDrawerView = BacklogDrawerDef.view((h, model) => {
         })
         .class("rounded p-1 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")
         .children(Icon(h, Maximize2, "size-3.5")),
-      h.button
-        .attrs({ type: "button", "aria-label": "Add task" })
-        .class("rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")
-        .on("click", BacklogDrawerMessage.ClickedAddTask())
-        .children(Icon(h, Plus, "size-4")),
+      h.props.canCreate &&
+        h.button
+          .attrs({ type: "button", "aria-label": "Add task" })
+          .class("rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")
+          .on("click", BacklogDrawerMessage.ClickedAddTask())
+          .children(Icon(h, Plus, "size-4")),
     ),
     model.error !== null &&
       h.p.attr("role", "alert").class("px-3 py-1.5 text-[12px] text-destructive").children(model.error),
@@ -196,14 +202,18 @@ const backlogDrawerView = BacklogDrawerDef.view((h, model) => {
           !over &&
           h.p
             .class("px-2 py-6 text-center text-[12px] text-muted-foreground")
-            .children("Nothing in the backlog. Drop a task here to unplan it."),
+            .children(
+              h.props.canCreate
+                ? "Nothing in the backlog. Add a task with +, or drop one here from a day to unplan it."
+                : "Nothing in the backlog. Your Linear issues appear here after the next sync; drop a task here from a day to unplan it.",
+            ),
         all.length > 0 &&
           visible.length === 0 &&
           !over &&
           BacklogNoMatch(h, {
             query: model.query,
             view,
-            onCreate: (title) => BacklogDrawerMessage.ClickedCreateFromSearch({ title }),
+            onCreate: h.props.canCreate ? (title) => BacklogDrawerMessage.ClickedCreateFromSearch({ title }) : null,
             creating: model.searchCreate._tag === "Creating",
             onClearFilters: BacklogDrawerMessage.ClickedClearFilters(),
             className: "py-6",

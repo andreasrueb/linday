@@ -100,13 +100,18 @@ export const BacklogPageEvents = UiSchema.TaggedEnum({ RequestedView: { view: Ba
 
 const BacklogPageDef = Html.component({
   name: "BacklogPage",
-  props: Schema.Struct({ today: Schema.String, view: BacklogView }),
+  props: Schema.Struct({
+    today: Schema.String,
+    view: BacklogView,
+    /** Offer to create tasks (the header's and groups' "+", a search's "Create"): not while Linear is connected (`createsTasks`). */
+    canCreate: Schema.Boolean,
+  }),
   model: Schema.Struct({
     /** The search text, for as long as the page is shown. */
     query: Schema.String,
     /** The groups folded away, by id. */
     collapsed: Schema.Array(Schema.String),
-    /** The "New issue" dialog while open, with the label of the group it was opened from. */
+    /** The "New task" dialog while open, with the label of the group it was opened from. */
     creating: Schema.NullOr(Schema.Struct({ labelId: Schema.NullOr(Schema.String) })),
     /** A drag over the groups: the group lit, where the row would land, the row dragged. */
     drag: DragState,
@@ -157,14 +162,19 @@ type Draw = Html.H<BacklogPageMessage>;
 
 const GroupHeader = (
   h: Draw,
-  options: { readonly group: LabelGroup; readonly collapsed: boolean },
+  options: { readonly group: LabelGroup; readonly collapsed: boolean; readonly canCreate: boolean },
 ) => {
-  const { group, collapsed } = options;
+  const { group, collapsed, canCreate } = options;
   const { label } = group;
+  const name = label?.name ?? "No Label";
   const control = "rounded p-0.5 text-muted-foreground hover:bg-accent/60 hover:text-foreground";
   return h.div.class("group/header flex h-9 items-center gap-1.5 bg-muted/30 px-2").children(
     h.button
-      .attr("type", "button")
+      .attrs({
+        type: "button",
+        "aria-label": `${collapsed ? "Expand" : "Collapse"} ${name}`,
+        "aria-expanded": collapsed ? "false" : "true",
+      })
       .class(control)
       .on("click", BacklogPageMessage.ClickedToggleGroup({ groupId: group.id }))
       .children(Icon(h, ChevronRight, cn("h-3.5 w-3.5 transition-transform", !collapsed && "rotate-90"))),
@@ -173,11 +183,15 @@ const GroupHeader = (
           h.span.class("inline-block h-2.5 w-2.5 shrink-0 rounded-full").style({ backgroundColor: label.color }),
           h.span.class("text-[13px] font-medium text-foreground").children(label.name),
         )
-      : h.span.class("text-[13px] font-medium text-foreground").children("No Label"),
+      : h.span.class("text-[13px] font-medium text-foreground").children(name),
     h.span.class("text-[11px] text-muted-foreground").children(String(group.tasks.length)),
-    h.button
-      .attrs({ type: "button", "aria-label": "Add task" })
-      .class(cn(control, "ml-auto opacity-0 transition-opacity group-hover/header:opacity-100"))
+    canCreate &&
+      h.button
+      .attrs({ type: "button", "aria-label": "Add task", title: `Add a task to ${name}` })
+      // Shown on hover, and on focus: a keyboard reaches it too.
+      .class(
+        cn(control, "ml-auto opacity-0 transition-opacity group-hover/header:opacity-100 focus-visible:opacity-100"),
+      )
       .on("click", BacklogPageMessage.ClickedAddTask({ labelId: label?.id ?? null }))
       .children(Icon(h, Plus, "h-3.5 w-3.5")),
   );
@@ -187,7 +201,7 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
   if (AsyncResult.isInitial(h.queries.backlog)) {
     return Placeholder(h, "Loading...");
   }
-  const { today, view } = h.props;
+  const { today, view, canCreate } = h.props;
   const { all, keys, visible, groups } = listOf(h.queries, view, model.query);
   const workdayMinutes = workdayMinutesOn(AsyncResult.getOrElse(h.queries.schedules, () => NO_VERSIONS), today);
   const choices = labelChoices(all, AsyncResult.getOrElse(h.queries.labels, () => NO_LABELS), view.labels);
@@ -274,6 +288,13 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
           RequestedView: ({ view }) => BacklogPageMessage.RequestedViewFromFilterBar({ view }),
         },
       }),
+      // Always shown, grouped or not: a group's own "+" appears only on hover or focus.
+      canCreate &&
+        h.button
+        .attrs({ type: "button", "aria-label": "New task", title: "New task (C)" })
+        .class("shrink-0 rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground")
+        .on("click", BacklogPageMessage.ClickedAddTask({ labelId: null }))
+        .children(Icon(h, Plus, "size-4")),
     ),
     model.error !== null &&
       h.p
@@ -286,19 +307,23 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
             const collapsed = model.collapsed.includes(group.id);
             return h.div
               .key(group.id)
-              .children(GroupHeader(h, { group, collapsed }), !collapsed && rows(group));
+              .children(GroupHeader(h, { group, collapsed, canCreate }), !collapsed && rows(group));
           })
         : groups.map((group) => h.div.key(group.id).children(rows(group))),
       all.length === 0 &&
         h.div
           .class("flex h-48 items-center justify-center text-[13px] text-muted-foreground")
-          .children("No backlog items"),
+          .children(
+            canCreate
+              ? "Nothing in the backlog. Add a task with + above, or press C."
+              : "Nothing in the backlog. The issues assigned to you in Linear appear here after the next sync.",
+          ),
       all.length > 0 &&
         visible.length === 0 &&
         BacklogNoMatch(h, {
           query: model.query,
           view,
-          onCreate: (title) => BacklogPageMessage.ClickedCreateFromSearch({ title }),
+          onCreate: canCreate ? (title) => BacklogPageMessage.ClickedCreateFromSearch({ title }) : null,
           creating: model.searchCreate._tag === "Creating",
           onClearFilters: BacklogPageMessage.ClickedClearFilters(),
           className: "h-48 justify-center text-[13px]",

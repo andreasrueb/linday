@@ -223,11 +223,11 @@ const importView = (h: Html.H<ExportImportCardMessage>, state: ImportStep) => {
         h.div
           .class("flex items-center gap-1.5 text-[12px] font-medium text-green-600")
           .children(Icon(h, Check, "size-3.5"), "Import completed successfully"),
-        h.p.class("text-[11px] text-muted-foreground").children("Reload the page to see updated data."),
+        h.p.class("text-[11px] text-muted-foreground").children("Reload to see the imported data."),
         h.div.class("flex gap-2").children(
           Button(h, { ...OUTLINE, className: "text-[12px]" })
             .on("click", ExportImportCardMessage.ClickedReload())
-            .children("Reload Page"),
+            .children("Reload"),
           Button(h, { ...GHOST, className: "text-[12px]" })
             .on("click", ExportImportCardMessage.ClickedReset())
             .children("Done"),

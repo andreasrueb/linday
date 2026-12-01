@@ -10,9 +10,9 @@ test("the menu bar shows the running timer, pauses and continues it, also while 
   await page.getByRole("button", { name: /^Backlog/ }).click();
   await page.getByRole("link", { name: "Open the backlog list" }).click();
   await page.getByRole("button", { name: "Add task" }).click();
-  const dialog = page.getByRole("dialog", { name: "New issue" });
-  await dialog.getByPlaceholder("Issue title").fill(title);
-  await dialog.getByRole("button", { name: "Create issue" }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByPlaceholder("Task title").fill(title);
+  await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog).toBeHidden();
   const row = main.getByText(title);
   await row.click({ button: "right" });

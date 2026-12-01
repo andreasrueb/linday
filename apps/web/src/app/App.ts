@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { AppLayer } from "@/data/AppLayer";
 import { BacklogView, DEFAULT_VIEW } from "@/lib/backlogView";
 import { firstLineOf } from "@/lib/cause";
@@ -23,7 +23,8 @@ import { CommandPalette } from "../components/CommandPalette";
 import { DesktopSync } from "../components/DesktopSync";
 import { RunningTimerBanner } from "../components/RunningTimerBanner";
 import { TopBar } from "../components/TopBar";
-import { SyncLinear } from "../io/linear";
+import { GetLinearConnection, SyncLinear } from "../io/linear";
+import { createsTasks } from "../model/taskCreation";
 import { StartDay } from "../io/tasks";
 import { BacklogPage } from "../pages/BacklogPage";
 import { PlanningPage } from "../pages/PlanningPage";
@@ -90,20 +91,44 @@ const AppDef = Html.component({
     dayFailure: Schema.NullOr(Schema.String),
   }),
   message: AppMessage,
+  queries: {
+    /**
+     * The Linear connection, read once here: with Linear connected the app
+     * offers no way to create a task (`createsTasks`), and the root passes
+     * that down. Read once the day is started; the app shows once it is read.
+     */
+    linear: { query: GetLinearConnection, args: ({ model }) => (model.today === null ? undefined : {}) },
+  },
 });
 
-const page = (h: Html.H<AppMessage>, route: AppRoute, today: string, view: BacklogView, reviewMode: ReviewMode) => {
+/**
+ * Why the data may not open, for the app that runs: the desktop app's data is
+ * held by one window at a time, a browser's by one tab.
+ */
+export const openElsewhereText = (inDesktop: boolean): string =>
+  inDesktop
+    ? "Linday may already be open in another window or another copy of the app. Close it, then retry."
+    : "Linday may already be open in another tab or window of this browser. Close it, then retry.";
+
+const page = (
+  h: Html.H<AppMessage>,
+  route: AppRoute,
+  today: string,
+  view: BacklogView,
+  reviewMode: ReviewMode,
+  canCreate: boolean,
+) => {
   // Keyed by the day too: past midnight every page starts over on the new day.
   const key = `${today}${AppRoute.printPath(route)}`;
   return AppRoute.match(route, {
     Index: () => h.text(""),
-    Today: () => TodayPage(h, { key, props: { initialDay: today, today } }),
-    TodayOn: ({ params }) => TodayPage(h, { key, props: { initialDay: params.date, today } }),
+    Today: () => TodayPage(h, { key, props: { initialDay: today, today, canCreate } }),
+    TodayOn: ({ params }) => TodayPage(h, { key, props: { initialDay: params.date, today, canCreate } }),
     Planning: () => PlanningPage(h, { key, props: { today } }),
     Backlog: () =>
       BacklogPage(h, {
         key,
-        props: { today, view },
+        props: { today, view, canCreate },
         onEmit: { RequestedView: ({ view }) => AppMessage.RequestedBacklogView({ view }) },
       }),
     Review: () =>
@@ -128,18 +153,20 @@ const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, review
       h.p.class("font-medium").children("Your data could not be loaded."),
       h.p
         .class("max-w-md text-center text-muted-foreground")
-        .children(`Linday may already be open in another tab. (${failure})`),
+        .children(`${openElsewhereText(desktop !== undefined)} (${failure})`),
       Button(h, { size: "sm" })
         .on("click", AppMessage.ClickedRetry())
         .children("Retry"),
     );
   }
-  if (today === null) return h.div.class("h-screen");
+  // Until the Linear connection is read, nothing shows: neither a create button nor the Linear wording may flash.
+  if (today === null || AsyncResult.isInitial(h.queries.linear)) return h.div.class("h-screen");
+  const canCreate = createsTasks(h.queries.linear);
   return h.div.class("flex h-screen flex-col").children(
     desktop !== undefined && DesktopSync(h, {}),
     TopBar(h, {
       key: today,
-      props: { route, today, backlogOpen },
+      props: { route, today, backlogOpen, canCreate },
       onEmit: { RequestedToggleBacklog: () => AppMessage.RequestedToggleBacklog() },
     }),
     dayFailure !== null &&
@@ -155,17 +182,17 @@ const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, review
     RunningTimerBanner(h, {}),
     CommandPalette(h, {
       key: today,
-      props: { today, route },
+      props: { today, route, canCreate },
       onEmit: { RequestedToggleBacklog: () => AppMessage.RequestedToggleBacklog() },
     }),
     h.div.class("flex min-h-0 flex-1").children(
-      h.main.class("min-h-0 min-w-0 flex-1 overflow-hidden").children(page(h, route, today, backlogView, reviewMode)),
+      h.main.class("min-h-0 min-w-0 flex-1 overflow-hidden").children(page(h, route, today, backlogView, reviewMode, canCreate)),
       // The backlog list shows the same tasks, so the drawer stays closed beside it.
       backlogOpen &&
         route._tag !== "Backlog" &&
         BacklogDrawer(h, {
           key: today,
-          props: { today, view: backlogView },
+          props: { today, view: backlogView, canCreate },
           onEmit: { RequestedView: ({ view }) => AppMessage.RequestedBacklogView({ view }) },
         }),
     ),
@@ -241,7 +268,7 @@ export const AppNoDeps = AppDef.make({
  */
 export const App = Component.provide(
   AppNoDeps,
-  Layer.mergeAll(StartDay.layer, ReadToday.layer, SyncLinear.layer).pipe(Layer.provideMerge(AppLayer)),
+  Layer.mergeAll(StartDay.layer, ReadToday.layer, SyncLinear.layer, GetLinearConnection.layer).pipe(Layer.provideMerge(AppLayer)),
   {
     onFailure: (failure: AsyncResult.Failure<never, unknown>) =>
       AppMessage.FailedOpenData({ reason: firstLineOf(failure.cause) }),

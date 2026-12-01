@@ -12,11 +12,20 @@ import { desktop } from "@/lib/desktop";
 import { formatMinutes, formatMs } from "@/lib/format";
 import { GetNow } from "../app/clock";
 import { GetLinearKeys } from "../io/linear";
-import { GetBacklogCount, GetLastWorked, GetRunningTimer, RunCommand, runIgnoringRefusal } from "../io/tasks";
+import {
+  CreateTask,
+  createSubmitted,
+  GetBacklogCount,
+  GetLastWorked,
+  GetRunningTimer,
+  RunCommand,
+  runIgnoringRefusal,
+} from "../io/tasks";
 import { continueOfferAt, timerOrOfferTick } from "../model/continueOffer";
 import { AppRoute, inTab, TABS } from "../app/routes";
 import { Icon } from "../ui/Icon";
-import { BarChart3, CalendarDays, Inbox, Pause, Play, Settings, Sun } from "../ui/icons";
+import { BarChart3, CalendarDays, Inbox, Pause, Play, Plus, Settings, Sun } from "../ui/icons";
+import { CreateTaskDialog } from "./CreateTaskDialog";
 import { EverhourStatus } from "./EverhourStatus";
 
 const TAB_ICONS = { Today: Sun, Planning: CalendarDays, Review: BarChart3 } as const;
@@ -30,6 +39,13 @@ export const TopBarMessage = UiSchema.TaggedEnum({
   ClickedBacklog: {},
   PressedTabShortcut: { tab: Schema.Literals(["Today", "Planning", "Review"]) },
   PressedBacklogShortcut: {},
+  ClickedNewTask: {},
+  RequestedCloseCreateTask: {},
+  SubmittedCreateTask: {
+    title: Schema.String,
+    description: Schema.optional(Schema.String),
+    estimateMinutes: Schema.optional(Schema.Number),
+  },
 });
 export type TopBarMessage = typeof TopBarMessage.Type;
 
@@ -38,8 +54,17 @@ export const TopBarEvents = UiSchema.TaggedEnum({ RequestedToggleBacklog: {} });
 
 const TopBarDef = Html.component({
   name: "TopBar",
-  props: Schema.Struct({ route: AppRoute, today: Schema.String, backlogOpen: Schema.Boolean }),
-  model: Schema.Struct({}),
+  props: Schema.Struct({
+    route: AppRoute,
+    today: Schema.String,
+    backlogOpen: Schema.Boolean,
+    /** Offer "New task": not while Linear is connected (`createsTasks`). */
+    canCreate: Schema.Boolean,
+  }),
+  model: Schema.Struct({
+    /** The "New task" dialog is open. */
+    creating: Schema.Boolean,
+  }),
   message: TopBarMessage,
   events: TopBarEvents,
   queries: {
@@ -59,7 +84,7 @@ const NO_KEYS: ReadonlyMap<string, string> = new Map();
 
 const localZone = DateTime.zoneMakeLocal();
 
-const topBarView = TopBarDef.view((h) => {
+const topBarView = TopBarDef.view((h, model) => {
   const { route, backlogOpen } = h.props;
   const nowMs = AsyncResult.getOrElse(h.queries.now, () => null);
   const running = AsyncResult.getOrElse(h.queries.running, () => null);
@@ -91,6 +116,14 @@ const topBarView = TopBarDef.view((h) => {
         ),
       ),
       h.div.class("ml-auto flex items-center gap-1", NO_DRAG).children(
+        h.props.canCreate &&
+          h.button
+            .attrs({ type: "button", title: "New task (C)" })
+            .class(
+              "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[13px] font-medium text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground",
+            )
+            .on("click", TopBarMessage.ClickedNewTask())
+            .children(Icon(h, Plus, "size-[14px]"), "New task"),
         EverhourStatus(h, { props: { today: h.props.today } }),
         running !== null &&
           h.a
@@ -162,17 +195,27 @@ const topBarView = TopBarDef.view((h) => {
           )
           .children(Icon(h, Settings, "size-[15px]")),
       ),
+      model.creating &&
+        CreateTaskDialog(h, {
+          props: { today: h.props.today },
+          onEmit: {
+            Submitted: ({ title, description, estimateMinutes }) =>
+              TopBarMessage.SubmittedCreateTask({ title, description, estimateMinutes }),
+            RequestedClose: () => TopBarMessage.RequestedCloseCreateTask(),
+          },
+        }),
     );
 });
 
 /**
- * The app's navigation: three tabs, the running timer with a pause button
- * (or, for an hour after a pause, the task to continue), the backlog drawer
- * toggle and settings. ⌘1 to ⌘3 switch tabs and ⌘B toggles the drawer, also
+ * The app's navigation: three tabs, then "New task" (into the backlog; not
+ * while Linear is connected), the running timer with a pause button (or, for
+ * an hour after a pause, the task to continue), the backlog drawer toggle and
+ * settings. ⌘1 to ⌘3 switch tabs and ⌘B toggles the drawer, also
  * while typing or with a dialog open. In the desktop app it is the window's title bar.
  */
 export const TopBarNoDeps = TopBarDef.make({
-  init: () => ({}),
+  init: () => ({ creating: false }),
   update: {
     ClickedPause: ($, { taskId }) => $.run(runIgnoringRefusal({ _tag: "Pause", taskId })),
     ClickedContinue: ($, { taskId }) => $.run(runIgnoringRefusal({ _tag: "Start", taskId })),
@@ -180,6 +223,9 @@ export const TopBarNoDeps = TopBarDef.make({
     PressedTabShortcut: ($, { tab }) =>
       $.run(Router.push(AppRoute, TABS.find((t) => t.route._tag === tab)!.route).pipe(Command.asNoop)),
     PressedBacklogShortcut: ($) => $.emit(TopBarEvents.RequestedToggleBacklog()),
+    ClickedNewTask: ($) => $.evolve({ creating: true }),
+    RequestedCloseCreateTask: ($) => $.evolve({ creating: false }),
+    SubmittedCreateTask: ($, submitted) => $.evolve({ creating: false }).run(createSubmitted(submitted)),
   },
   subscriptions: () => [
     HtmlSubscription.shortcuts([
@@ -204,5 +250,6 @@ export const TopBar = TopBarNoDeps.pipe(
     GetLastWorked.layer,
     GetNow.layer,
     RunCommand.layer,
+    CreateTask.layer,
   ]),
 );

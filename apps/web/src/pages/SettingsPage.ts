@@ -18,7 +18,8 @@ export const SettingsPageMessage = UiSchema.TaggedEnum({ ClickedTab: { tab: Tab 
 export type SettingsPageMessage = typeof SettingsPageMessage.Type;
 
 /**
- * Settings: the tabs General (work schedule, balance, Linear, Everhour) and
+ * Settings: the tabs General (work schedule, balance, and the optional
+ * integrations Linear and Everhour under their own heading) and
  * Admin Explorer (data explorer, export and import, danger zone).
  */
 export const SettingsPage = Html.component({
@@ -58,8 +59,16 @@ export const SettingsPage = Html.component({
               .children(
                 WorkScheduleCard(h, { props: { today: h.props.today } }),
                 BalanceCard(h, { props: { today: h.props.today } }),
-                LinearCard(h, { props: {} }),
-                EverhourCard(h, { props: {} }),
+                h.section.attr("aria-label", "Integrations").class("mt-3 flex flex-col gap-3").children(
+                  h.div.children(
+                    h.h2.class("text-[13px] font-semibold text-foreground").children("Integrations"),
+                    h.p
+                      .class("mt-0.5 text-[12px] text-muted-foreground")
+                      .children("Optional. Linday works on its own; connect Linear or Everhour only if you use them."),
+                  ),
+                  LinearCard(h, { props: {} }),
+                  EverhourCard(h, { props: {} }),
+                ),
               )
           : h.div
               .class("mx-auto flex max-w-3xl flex-col gap-5")

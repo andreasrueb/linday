@@ -942,7 +942,7 @@ test("a timer stopped in Everhour stops linday's at the same time, and nothing m
   expect(result).toEqual({
     running: [{ runningSinceMs: null }],
     entries: [{ startedAtMs: ms(`${DAY}T09:00`), endedAtMs: ms(`${DAY}T09:25`) }],
-    notice: Option.some("Your Everhour timer was stopped outside linday, so linday stopped its timer too."),
+    notice: Option.some("Your Everhour timer was stopped outside Linday, so Linday stopped its timer too."),
   });
   expect(ev.calls).toEqual([{ call: "start", task: "ev:241", day: DAY }]);
   expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 1_500 }]);

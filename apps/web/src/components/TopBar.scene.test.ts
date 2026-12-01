@@ -8,7 +8,9 @@ import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import { localTimeToMs } from "@/lib/time";
 import { DAY, NINE, TOMORROW } from "../board/testBoard";
-import { RunCommand } from "../io/tasks";
+import { CreateTask, RunCommand } from "../io/tasks";
+import { CreateTaskDialog, CreateTaskDialogEvents } from "./CreateTaskDialog";
+import { EverhourStatus } from "./EverhourStatus";
 import { AppRoute } from "../app/routes";
 import { TopBarEvents, TopBarNoDeps } from "./TopBar";
 
@@ -17,7 +19,7 @@ const run = (body: Effect.Effect<void, never, Scope.Scope>) => Effect.runPromise
 
 const MINUTE = 60_000;
 const NO_KEYS: ReadonlyMap<string, string> = new Map();
-const props = { route: AppRoute.Today(), today: DAY, backlogOpen: false };
+const props = { route: AppRoute.Today(), today: DAY, backlogOpen: false, canCreate: true };
 
 /** The bar at 09:00 with an empty backlog, `running` and the task worked on last. */
 const bar = (
@@ -51,7 +53,7 @@ test("scene: ⌘1 to ⌘3 open the tabs and ⌘B toggles the drawer, also while 
         TopBarEvents.RequestedToggleBacklog(),
       );
 
-      // They work behind a dialog too (the palette, New issue).
+      // They work behind a dialog too (the palette, New task).
       s.fireDocument("keydown", { key: "1", meta: true, modal: true }).expectExact(Router.Push);
       expect(s.pending[0]?.command.args).toEqual({ route: AppRoute.Today() });
       s.resolve(Router.Push, "navigated");
@@ -117,5 +119,57 @@ test("scene: for an hour after a pause the task is offered to continue", () =>
       // An hour after the pause the offer is gone.
       s.loaded("now", NINE + 50 * MINUTE);
       s.expect(offer).toBeAbsent();
+    }),
+  ));
+
+/**
+ * The items on the right of the bar, in order: an element by its name (label
+ * or text), the Everhour status (a child component, not drawn in a Scene) as
+ * "Everhour".
+ */
+const rightSide = (root: Locator.Node): ReadonlyArray<string> => {
+  const right = Locator.elements(root).find((node) => node.attrs?.class?.includes("ml-auto") === true);
+  return (right?.children ?? []).map((node) =>
+    (node as { readonly component?: unknown }).component === EverhourStatus
+      ? "Everhour"
+      : (node.attrs?.["aria-label"] ?? Locator.textOf(node)),
+  );
+};
+
+test("scene: New task comes first on the right of the bar, before the timer, the continue offer, Everhour, Backlog and Settings", () =>
+  run(
+    Effect.gen(function* () {
+      const timing = yield* bar({ taskId: "t1", title: "Write report", runningSinceMs: NINE - MINUTE }, null);
+      expect(rightSide(timing.root)).toEqual([
+        "New task",
+        "Everhour",
+        "Running timer: Write report",
+        "Pause timer",
+        "Backlog",
+        "Settings",
+      ]);
+      const paused = yield* bar(null, { taskId: "t1", title: "Write report", endedAtMs: NINE - MINUTE });
+      expect(rightSide(paused.root)).toEqual(["New task", "Everhour", "Continue Write report", "Backlog", "Settings"]);
+    }),
+  ));
+
+test("scene: New task creates the task in the backlog", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* bar(null, null);
+      s.click(HtmlLocator.role("button", { name: "New task" }));
+      s.childEmit(CreateTaskDialog, CreateTaskDialogEvents.Submitted({ title: "Write report", estimateMinutes: 30 }))
+        .expectExact(CreateTask);
+      expect(s.pending[0]?.command.args).toEqual({ title: "Write report", estimateMinutes: 30 });
+      s.resolve(CreateTask, "t1");
+    }),
+  ));
+
+test("scene: with Linear connected the bar offers no New task", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TopBarNoDeps, { ...props, canCreate: false });
+      s.loaded("backlogCount", 0).loaded("running", null).loaded("keys", NO_KEYS).loaded("lastWorked", null);
+      expect(rightSide(s.root)).toEqual(["Everhour", "Backlog", "Settings"]);
     }),
   ));

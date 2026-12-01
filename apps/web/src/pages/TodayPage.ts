@@ -41,17 +41,19 @@ import { elapsedSince, EVERY_MINUTE } from "@/lib/tick";
 import { GetNow } from "../app/clock";
 import { BalanceChip } from "../components/BalanceChip";
 import { StatusBadge } from "../components/StatusBadge";
+import { CreateTaskDialog } from "../components/CreateTaskDialog";
 import { TaskCard } from "../components/TaskCard";
 import { TimeOffChip } from "../components/TimeOffChip";
 import { GetBoard, MoveOnBoard } from "../io/board";
-import { reportRefusal } from "../io/tasks";
+import { CreateTask, createSubmitted, GetHasTasks, reportRefusal } from "../io/tasks";
 import { GetLinearKeys } from "../io/linear";
 import { GetTimeOff, GetWorkSchedules } from "../io/schedule";
 import { openTask } from "../app/routes";
 import { HoldModal } from "../ui/holdModal";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
-import { AlertTriangle, ChevronLeft, ChevronRight } from "../ui/icons";
+import { AlertTriangle, ChevronLeft, ChevronRight, Plus } from "../ui/icons";
+import { Kbd } from "../ui/Kbd";
 import { MOVE_REFUSED, refusalText } from "@/lib/refusals";
 import { DropGap } from "../ui/DropGap";
 import { Placeholder } from "../ui/Placeholder";
@@ -89,6 +91,14 @@ export const TodayPageMessage = UiSchema.TaggedEnum({
   ClickedCancelStart: {},
   ClickedStartNow: {},
   FailedMoveOnBoard: { reason: Schema.String },
+  /** "New task" where there are no tasks yet. */
+  ClickedNewTask: {},
+  RequestedCloseCreateTask: {},
+  SubmittedCreateTask: {
+    title: Schema.String,
+    description: Schema.optional(Schema.String),
+    estimateMinutes: Schema.optional(Schema.Number),
+  },
 });
 export type TodayPageMessage = typeof TodayPageMessage.Type;
 
@@ -100,6 +110,8 @@ const TodayPageDef = Html.component({
     /** The day the board opens on: today, or the date of `/today/:date`. */
     initialDay: Schema.String,
     today: Schema.String,
+    /** Offer "New task" on an empty board: not while Linear is connected (`createsTasks`). */
+    canCreate: Schema.Boolean,
   }),
   model: Schema.Struct({
     /** The day shown; the arrows step through days without changing the address. */
@@ -110,6 +122,8 @@ const TodayPageDef = Html.component({
     error: Schema.NullOr(Schema.String),
     /** A drop that would start work on another day's board, waiting for "Start now". */
     pendingStart: Schema.NullOr(Schema.Array(LindayCommand)),
+    /** The "New task" dialog is open. */
+    creating: Schema.Boolean,
   }),
   message: TodayPageMessage,
   queries: {
@@ -118,6 +132,12 @@ const TodayPageDef = Html.component({
     keys: { query: GetLinearKeys, args: () => ({}) },
     schedules: { query: GetWorkSchedules, args: () => ({}) },
     timeOff: { query: GetTimeOff, args: () => ({}) },
+    /** Whether there is any task at all: read only while the day's board is empty, for the first-run state. */
+    hasTasks: {
+      query: GetHasTasks,
+      args: ({ queries }) =>
+        AsyncResult.isSuccess(queries.board) && queries.board.value.length === 0 ? {} : undefined,
+    },
     /**
      * The time cards are shown at, and a move is made at: a running card's
      * time as it changes, else by the minute, as today's forecast moves.
@@ -132,7 +152,7 @@ const TodayPageDef = Html.component({
     },
   },
   // A refusal, a drag and a question belong to the moment, not to a history entry.
-  restore: (model) => ({ ...model, drag: NO_DRAG, error: null, pendingStart: null }),
+  restore: (model) => ({ ...model, drag: NO_DRAG, error: null, pendingStart: null, creating: false }),
 });
 
 const NO_KEYS: ReadonlyMap<string, string> = new Map();
@@ -358,6 +378,31 @@ const StartNowDialog = (h: Html.H<TodayPageMessage>, day: string, today: string)
       ),
   );
 
+/**
+ * Where the columns go while there is no task at all: how to make the first
+ * one, or, with Linear connected, where tasks come from.
+ */
+const FirstTask = (h: Html.H<TodayPageMessage>, canCreate: boolean) =>
+  h.div
+    .class("flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 text-[13px] text-muted-foreground")
+    .children(
+      canCreate
+        ? [
+            h.p
+              .class("max-w-sm text-center")
+              .children("No tasks yet. Create one, start its timer, and Linday keeps track of your day."),
+            Button(h, { size: "sm", className: "h-7 gap-1.5 px-2.5 text-[12px] [&_svg]:size-3.5" })
+              .on("click", TodayPageMessage.ClickedNewTask())
+              .children(Icon(h, Plus), "New task"),
+            h.p
+              .class("text-[12px] leading-5")
+              .children("Or press ", Kbd(h, "C"), " for a new task and ", Kbd(h, "⌘K"), " for every command."),
+          ]
+        : h.p
+            .class("max-w-sm text-center")
+            .children("No tasks yet. The issues assigned to you in Linear appear in the backlog after the next sync."),
+    );
+
 const todayPageView = TodayPageDef.view((h, model) => {
   const loading = Placeholder(h, "Loading...");
   if (!AsyncResult.isSuccess(h.queries.now)) return loading;
@@ -375,6 +420,8 @@ const todayPageView = TodayPageDef.view((h, model) => {
       const workdayMinutes = workdayMinutesOn(versions, today);
       const cards = cardsOf(items, day, today, nowMs);
       const landing = pendingLanding(model.drag, idsIn(cards));
+      // Until it is known that no task exists, the columns show: a first run must not flash for everyone else.
+      const firstRun = items.length === 0 && AsyncResult.getOrElse(h.queries.hasTasks, () => true) === false;
       return h.div.class("flex h-full flex-col").children(
         DayHeader(h, { day, today, cards, items, nowMs, versions, timeOff }),
         model.error !== null &&
@@ -382,20 +429,31 @@ const todayPageView = TodayPageDef.view((h, model) => {
             .attr("role", "alert")
             .class("border-b bg-destructive/10 px-4 py-1.5 text-[12px] text-destructive")
             .children(model.error),
-        h.div.class("flex min-h-0 flex-1").children(
-          COLUMNS.map((column) =>
-            BoardColumnView(h, {
-              column,
-              cards: cards.filter((card) => card.column === column.id),
-              drag: model.drag,
-              landing,
-              day,
-              keys,
-              workdayMinutes,
-            }),
-          ),
-        ),
+        firstRun
+          ? FirstTask(h, h.props.canCreate)
+          : h.div.class("flex min-h-0 flex-1").children(
+              COLUMNS.map((column) =>
+                BoardColumnView(h, {
+                  column,
+                  cards: cards.filter((card) => card.column === column.id),
+                  drag: model.drag,
+                  landing,
+                  day,
+                  keys,
+                  workdayMinutes,
+                }),
+              ),
+            ),
         model.pendingStart !== null && StartNowDialog(h, day, today),
+        model.creating &&
+          CreateTaskDialog(h, {
+            props: { today },
+            onEmit: {
+              Submitted: ({ title, description, estimateMinutes }) =>
+                TodayPageMessage.SubmittedCreateTask({ title, description, estimateMinutes }),
+              RequestedClose: () => TodayPageMessage.RequestedCloseCreateTask(),
+            },
+          }),
       );
     },
   });
@@ -410,10 +468,11 @@ const toDay = (day: string) => ({ day, pendingStart: null, error: null, drag: NO
  * tracked against the day's hours, and the columns Todo, In Progress and Done.
  * Dragging a card between columns starts, pauses or finishes it; from the
  * backlog drawer it is planned for the day. Starting work on another day's
- * board asks first. A click opens the task.
+ * board asks first. A click opens the task. While there is no task at all,
+ * an empty board shows how to create the first one, planned for the day shown.
  */
 export const TodayPageNoDeps = TodayPageDef.make({
-  init: ($) => ({ day: $.props.initialDay, drag: NO_DRAG, error: null, pendingStart: null }),
+  init: ($) => ({ day: $.props.initialDay, drag: NO_DRAG, error: null, pendingStart: null, creating: false }),
   update: {
     ClickedPreviousDay: ($) => $.evolve(toDay(addDays($.model.day, -1))),
     ClickedNextDay: ($) => $.evolve(toDay(addDays($.model.day, 1))),
@@ -451,6 +510,13 @@ export const TodayPageNoDeps = TodayPageDef.make({
             move($.model.day, $.model.pendingStart, AsyncResult.getOrElse($.queries.now, () => 0)),
           ),
     FailedMoveOnBoard: ($, { reason }) => $.evolve({ error: refusalText(reason, MOVE_REFUSED), drag: dropped }),
+    ClickedNewTask: ($) => $.evolve({ creating: true }),
+    RequestedCloseCreateTask: ($) => $.evolve({ creating: false }),
+    // On the board it was made from, unless that day is over: a new task goes to the backlog then.
+    SubmittedCreateTask: ($, submitted) =>
+      $.evolve({ creating: false }).run(
+        createSubmitted(submitted, null, $.model.day >= $.props.today ? $.model.day : null),
+      ),
   },
   head: () => [Head.title("Today")],
   view: todayPageView,
@@ -463,6 +529,8 @@ export const TodayPage = TodayPageNoDeps.pipe(
     GetLinearKeys.layer,
     GetWorkSchedules.layer,
     GetTimeOff.layer,
+    GetHasTasks.layer,
     GetNow.layer,
+    CreateTask.layer,
   ]),
 );

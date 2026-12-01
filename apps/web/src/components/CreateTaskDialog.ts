@@ -86,16 +86,16 @@ const createTaskDialogView = CreateTaskDialogDef.view((h, model) => {
               )
               .children("L"),
             h.span.class("text-xs text-muted-foreground").children("›"),
-            DialogTitle(h, dialog, "text-[13px] font-medium").children("New issue"),
+            DialogTitle(h, dialog, "text-[13px] font-medium").children("New task"),
           ),
           h.input
-            .attr("placeholder", "Issue title")
+            .attr("placeholder", "Task title")
             .class(
               "w-full border-none bg-transparent px-4 pt-3 pb-1 text-base font-medium outline-none placeholder:text-muted-foreground/60",
             )
             .value(model.title)
             .on("input", ({ value }) => CreateTaskDialogMessage.UpdatedTitle({ title: value }))
-            .on("keydown", ({ key, meta }) => (key === "Enter" && meta ? CreateTaskDialogMessage.PressedCreateShortcut() : undefined), {
+            .on("keydown", ({ key, meta, ctrl }) => (key === "Enter" && (meta || ctrl) ? CreateTaskDialogMessage.PressedCreateShortcut() : undefined), {
               preventDefault: true,
             }),
           h.textarea
@@ -105,7 +105,7 @@ const createTaskDialogView = CreateTaskDialogDef.view((h, model) => {
             )
             .value(model.description)
             .on("input", ({ value }) => CreateTaskDialogMessage.UpdatedDescription({ description: value }))
-            .on("keydown", ({ key, meta }) => (key === "Enter" && meta ? CreateTaskDialogMessage.PressedCreateShortcut() : undefined), {
+            .on("keydown", ({ key, meta, ctrl }) => (key === "Enter" && (meta || ctrl) ? CreateTaskDialogMessage.PressedCreateShortcut() : undefined), {
               preventDefault: true,
             }),
           h.div.class("flex items-center justify-between border-t bg-muted/30 px-4 py-2.5").children(
@@ -147,7 +147,7 @@ const createTaskDialogView = CreateTaskDialogDef.view((h, model) => {
             Button(h, { size: "sm", className: "h-7 text-[12px]" })
               .disabled(!canCreate)
               .on("click", CreateTaskDialogMessage.ClickedCreate())
-              .children("Create issue"),
+              .children("Create task"),
           ),
         ],
       }) ?? h.text(""),
@@ -170,8 +170,8 @@ const submit = CreateTaskDialogDef.update(($) => {
 });
 
 /**
- * "New issue": a title, a description and an estimate. "Create issue" or
- * ⌘Enter emits the task; the parent creates it and stops drawing the dialog.
+ * "New task": a title, a description and an estimate. "Create task" or
+ * ⌘Enter (Ctrl+Enter) emits the task; the parent creates it and stops drawing the dialog.
  * Drawn only while open, so each opening starts empty.
  */
 export const CreateTaskDialogNoDeps = CreateTaskDialogDef.make({

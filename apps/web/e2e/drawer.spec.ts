@@ -11,9 +11,9 @@ test("a task is planned by dragging it from the backlog drawer onto today's boar
   const drawer = page.getByRole("complementary", { name: "Backlog" });
   await page.getByRole("button", { name: "Backlog", exact: true }).click();
   await drawer.getByRole("button", { name: "Add task" }).click();
-  const dialog = page.getByRole("dialog", { name: "New issue" });
-  await dialog.getByPlaceholder("Issue title").fill(title);
-  await dialog.getByRole("button", { name: "Create issue" }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByPlaceholder("Task title").fill(title);
+  await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(drawer.getByText(title)).toBeVisible();
 
   const inColumn = (name: string) => below(main.getByRole("heading", { name, exact: true }), 120);
@@ -55,9 +55,9 @@ test("a card dragged over a task in the drawer keeps the drawer lit, and dropped
   await page.getByRole("button", { name: "Backlog", exact: true }).click();
   const addTask = async (title: string) => {
     await drawer.getByRole("button", { name: "Add task" }).click();
-    const dialog = page.getByRole("dialog", { name: "New issue" });
-    await dialog.getByPlaceholder("Issue title").fill(title);
-    await dialog.getByRole("button", { name: "Create issue" }).click();
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    await dialog.getByPlaceholder("Task title").fill(title);
+    await dialog.getByRole("button", { name: "Create task" }).click();
     await expect(drawer.getByText(title)).toBeVisible();
   };
   await addTask("Call the supplier");

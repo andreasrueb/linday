@@ -118,6 +118,8 @@ export interface PaletteInput {
   readonly onBacklog: boolean;
   /** The task whose page is shown, if any. */
   readonly shownTaskId: string | null;
+  /** Offer "New task…" and "Create task": not while Linear is connected (`createsTasks`). */
+  readonly canCreate: boolean;
 }
 
 const TODAY_LIMIT = 8;
@@ -206,8 +208,9 @@ export const paletteRows = (input: PaletteInput): ReadonlyArray<PaletteRow> => {
       hints,
       action: { _tag: "Go", to },
     });
-    const rows: Array<PaletteRow> = [
-      {
+    const rows: Array<PaletteRow> = [];
+    if (input.canCreate) {
+      rows.push({
         id: "new",
         section: "Create",
         icon: icon("Plus"),
@@ -218,12 +221,14 @@ export const paletteRows = (input: PaletteInput): ReadonlyArray<PaletteRow> => {
         action: { _tag: "Navigate", page: { _tag: "create" } },
         more: { _tag: "create" },
         chevron: true,
-      },
+      });
+    }
+    rows.push(
       go("go:today", "Sun", "Go to Today", "Today", ["⌘", "1"]),
       go("go:week", "CalendarDays", "Go to Week", "Planning", ["⌘", "2"]),
       go("go:review", "BarChart3", "Go to Review", "Review", ["⌘", "3"]),
       go("go:backlog", "List", "Go to Backlog", "Backlog"),
-    ];
+    );
     if (!input.onBacklog) {
       rows.push({
         id: "drawer",
@@ -319,7 +324,7 @@ export const paletteRows = (input: PaletteInput): ReadonlyArray<PaletteRow> => {
     const commands = [...runningRows(), ...continueRows(), ...commandRows()]
       .filter((row) => row.label._tag === "Text" && matches(row.label.text, typed))
       .map((row) => ({ ...row, section: "Commands" }));
-    return [...found, ...commands, createRow(typed)];
+    return [...found, ...commands, ...(input.canCreate ? [createRow(typed)] : [])];
   };
 
   const actionRows = (task: PaletteTask): ReadonlyArray<PaletteRow> => {
@@ -499,7 +504,8 @@ export const paletteRows = (input: PaletteInput): ReadonlyArray<PaletteRow> => {
   };
 
   if (page._tag === "root") return rootRows();
-  if (page._tag === "create") return query.trim() === "" ? [] : [{ ...createRow(query.trim()), section: undefined }];
+  if (page._tag === "create")
+    return query.trim() === "" || !input.canCreate ? [] : [{ ...createRow(query.trim()), section: undefined }];
   const task = pageTask(input);
   if (task === undefined) return [];
   switch (page._tag) {

@@ -5,9 +5,9 @@ test("a backup replaces what was added since, after a preview and typing REPLACE
   const addTask = async (title: string) => {
     await page.goto("/backlog");
     await page.getByRole("button", { name: "Add task" }).click();
-    const dialog = page.getByRole("dialog", { name: "New issue" });
-    await dialog.getByPlaceholder("Issue title").fill(title);
-    await dialog.getByRole("button", { name: "Create issue" }).click();
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    await dialog.getByPlaceholder("Task title").fill(title);
+    await dialog.getByRole("button", { name: "Create task" }).click();
     await expect(main.getByText(title)).toBeVisible();
   };
 

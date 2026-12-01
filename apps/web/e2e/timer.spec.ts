@@ -7,9 +7,9 @@ test("a task worked on over two days keeps its paused time and is finished the n
   // Create it and plan it for today from the backlog's context menu.
   await page.goto("/backlog");
   await page.getByRole("button", { name: "Add task" }).click();
-  const dialog = page.getByRole("dialog", { name: "New issue" });
-  await dialog.getByPlaceholder("Issue title").fill(title);
-  await dialog.getByRole("button", { name: "Create issue" }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByPlaceholder("Task title").fill(title);
+  await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog).toBeHidden();
   const row = page.getByRole("main").getByText(title);
   await row.click({ button: "right" });

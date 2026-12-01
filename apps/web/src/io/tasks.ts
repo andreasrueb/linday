@@ -54,6 +54,18 @@ export class GetBacklogCount extends Query.StreamService<GetBacklogCount>()("dat
   );
 }
 
+/** Whether there is any task at all, for the first-run empty state. */
+export class GetHasTasks extends Query.StreamService<GetHasTasks>()("data/GetHasTasks", {
+  success: Schema.Boolean,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const reads = yield* Reads;
+      return yield* liveRead(["tasks"], () => reads.hasTasks);
+    }),
+  );
+}
+
 /** Every task, done ones too, with the day it is next planned for, for the command palette. */
 export class GetPaletteTasks extends Query.StreamService<GetPaletteTasks>()("data/GetPaletteTasks", {
   args: { today: Schema.String },
@@ -335,7 +347,7 @@ export class CreateTask extends Command.Service<CreateTask>()("data/CreateTask",
 
 /**
  * Creates the task the create dialog submitted, with the label of the list it
- * was opened from; a refusal changes nothing.
+ * was opened from, planned for `day` when given; a refusal changes nothing.
  */
 export const createSubmitted = (
   submitted: {
@@ -344,12 +356,14 @@ export const createSubmitted = (
     readonly estimateMinutes?: number | undefined;
   },
   labelId: string | null = null,
+  day: string | null = null,
 ) =>
   CreateTask.make({
     title: submitted.title,
     ...(submitted.description === undefined ? {} : { description: submitted.description }),
     ...(submitted.estimateMinutes === undefined ? {} : { estimateMinutes: submitted.estimateMinutes }),
     ...(labelId === null ? {} : { labelId }),
+    ...(day === null ? {} : { day }),
   }).pipe(ignoreRefusal);
 
 /**

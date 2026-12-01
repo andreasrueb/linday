@@ -8,6 +8,8 @@ import type * as Scope from "effect/Scope";
 import type { BoardItem } from "@/data/Reads";
 import { FROM_DAY_TYPE, TASK_TYPE } from "../board/drop";
 import { MoveOnBoard } from "../io/board";
+import { CreateTask } from "../io/tasks";
+import { CreateTaskDialog, CreateTaskDialogEvents } from "../components/CreateTaskDialog";
 import { board, boardItem, DAY, NINE, TOMORROW, tomorrowsBoard } from "../board/testBoard";
 import { AppRoute } from "../app/routes";
 import { HoldModal } from "../ui/holdModal";
@@ -21,7 +23,7 @@ const dayName = (name: string) => HtmlLocator.role("button", { name });
 
 /** The page on `initialDay`'s board, loaded at 09:00 with `items` and the Linear key ENG-7 for task a. */
 const page = (initialDay: string, items: ReadonlyArray<BoardItem>) =>
-  Effect.map(HtmlScene.make(TodayPageNoDeps, { initialDay, today: DAY }), (s) =>
+  Effect.map(HtmlScene.make(TodayPageNoDeps, { initialDay, today: DAY, canCreate: true }), (s) =>
     s
       .loaded("board", items)
       .loaded("keys", new Map([["a", "ENG-7"]]))
@@ -155,7 +157,9 @@ test("scene: the arrows step through days, the board is read and moved on the da
       expect(boardArgs(s)).toEqual({ day: DAY });
       s.loaded("board", board).loaded("now", NINE + 121_000).expect(dayName("Today")).toExist();
       s.click(HtmlLocator.role("button", { name: "Previous day" })).loaded("board", []).loaded("now", NINE + 180_000);
-      s.expect(dayName("Yesterday")).toExist();
+      // An empty day while tasks exist elsewhere still shows its columns.
+      s.loaded("hasTasks", true);
+      s.expect(dayName("Yesterday")).toExist().expect(column("Todo")).toExist();
     }),
   ));
 
@@ -194,5 +198,64 @@ test("scene: starting work on another day's board asks first, says which day, an
         nowMs: NINE + 120_000,
       });
       s.resolve(MoveOnBoard, undefined).expect(dialog).toBeAbsent();
+    }),
+  ));
+
+const newTask = HtmlLocator.role("button", { name: "New task" });
+
+test("scene: with no task at all, an empty board says how to make the first one, once that is known", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TodayPageNoDeps, { initialDay: DAY, today: DAY, canCreate: true });
+      s.loaded("board", []).loaded("keys", new Map()).loaded("schedules", []).loaded("timeOff", []).loaded("now", NINE);
+      // While it is read, the columns show: no first-run text flashes for someone with tasks.
+      s.expect(column("Todo")).toExist().expect(Locator.text("New task")).toBeAbsent();
+
+      s.loaded("hasTasks", false);
+      s.expect(column("Todo"))
+        .toBeAbsent()
+        .expect(Locator.text("No tasks yet. Create one, start its timer, and Linday keeps track of your day."))
+        .toExist()
+        .expect(HtmlLocator.role("button", { name: "New task" }))
+        .toExist()
+        .expect(Locator.text("Or press C for a new task and ⌘K for every command."))
+        .toExist();
+    }),
+  ));
+
+test("scene: the first task, made with New task, is planned for the day shown, or goes to the backlog on a day that is over", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TodayPageNoDeps, { initialDay: DAY, today: DAY, canCreate: true });
+      s.loaded("board", []).loaded("keys", new Map()).loaded("schedules", []).loaded("timeOff", []).loaded("now", NINE);
+      s.loaded("hasTasks", false);
+      s.click(newTask);
+      s.childEmit(CreateTaskDialog, CreateTaskDialogEvents.Submitted({ title: "Write report" })).expectExact(CreateTask);
+      expect(s.pending[0]?.command.args).toEqual({ title: "Write report", day: DAY });
+      s.resolve(CreateTask, "t1");
+
+      // Yesterday is over: the task goes to the backlog, not onto that day.
+      s.click(HtmlLocator.role("button", { name: "Previous day" })).loaded("board", []).loaded("hasTasks", false);
+      s.click(newTask);
+      s.childEmit(CreateTaskDialog, CreateTaskDialogEvents.Submitted({ title: "Write report" })).expectExact(CreateTask);
+      expect(s.pending[0]?.command.args).toEqual({ title: "Write report" });
+      s.resolve(CreateTask, "t2");
+    }),
+  ));
+
+test("scene: with Linear connected and no task at all, the empty board says the tasks come from Linear, with no way to create one", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TodayPageNoDeps, { initialDay: DAY, today: DAY, canCreate: false });
+      s.loaded("board", []).loaded("keys", new Map()).loaded("schedules", []).loaded("timeOff", []).loaded("now", NINE);
+      s.loaded("hasTasks", false);
+      s.expect(
+        Locator.text("No tasks yet. The issues assigned to you in Linear appear in the backlog after the next sync."),
+      )
+        .toExist()
+        .expect(newTask)
+        .toBeAbsent()
+        .expect(Locator.text("Or press C for a new task and ⌘K for every command."))
+        .toBeAbsent();
     }),
   ));

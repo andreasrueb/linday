@@ -39,7 +39,7 @@ const shown: PaletteTask = {
 test("story: Escape is left to the palette, which goes back a page first; a press outside closes it", () =>
   run(
     Effect.gen(function* () {
-      const s = yield* Story.make(CommandPaletteNoDeps, { today: DAY, route: AppRoute.Today() });
+      const s = yield* Story.make(CommandPaletteNoDeps, { today: DAY, route: AppRoute.Today(), canCreate: true });
       s.loaded("tasks", []);
       s.send(CommandPaletteMessage.PressedToggle());
       expect(s.current.model).toEqual({ mode: "search" });
@@ -58,6 +58,7 @@ test("story: on a task's page, its deletion takes a second Enter and then shows 
         opened: "search",
         today: DAY,
         route: AppRoute.Task({ params: { id: "t1" } }),
+        canCreate: true,
       });
       s.loaded("tasks", [shown])
         .loaded("keys", new Map())
@@ -90,7 +91,7 @@ test("story: on a task's page, its deletion takes a second Enter and then shows 
 test("story: a second Enter before the new task is created creates nothing; a refusal allows another", () =>
   run(
     Effect.gen(function* () {
-      const s = yield* Story.make(PaletteBodyNoDeps, { opened: "create", today: DAY, route: AppRoute.Today() });
+      const s = yield* Story.make(PaletteBodyNoDeps, { opened: "create", today: DAY, route: AppRoute.Today(), canCreate: true });
       s.loaded("tasks", [])
         .loaded("keys", new Map())
         .loaded("labels", [])

@@ -156,7 +156,7 @@ const CycleRow = (
 const daysTimelineView = DaysTimelineDef.view((h, model) =>
   AsyncResult.match(h.queries.stats, {
     onInitial: () => Placeholder(h, "Loading..."),
-    onFailure: () => Placeholder(h, "Cycles could not be loaded.", { error: true }),
+    onFailure: () => Placeholder(h, "The days could not be loaded.", { error: true }),
     onSuccess: ({ value: { days } }) => {
       const { today } = h.props;
       if (days.length === 0) {

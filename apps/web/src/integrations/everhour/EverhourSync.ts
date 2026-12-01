@@ -1030,7 +1030,7 @@ export class EverhourSync extends Context.Service<
               continue;
             }
             yield* settleRun(session, runRow, true);
-            notices.push("Your Everhour timer was stopped outside linday, so linday stopped its timer too.");
+            notices.push("Your Everhour timer was stopped outside Linday, so Linday stopped its timer too.");
           } else {
             const running = yield* loadRunning();
             const stillRunning =

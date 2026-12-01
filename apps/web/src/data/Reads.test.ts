@@ -451,3 +451,16 @@ test("the balance reads its start, corrections and checked days, and each day's 
     connected: true,
   });
 });
+
+test("whether any task exists: none in an empty database, and a booked task counts as one", async () => {
+  const result = await runTest(
+    Effect.gen(function* () {
+      const reads = yield* Reads;
+      const empty = yield* reads.hasTasks;
+      // A booked task shows in no backlog and on no board without time, yet it is a task.
+      yield* run([{ _tag: "CreateTask", id: "b", title: "Write report", presence: "booked" }], everhour);
+      return { empty, booked: yield* reads.hasTasks, backlog: yield* reads.backlogCount("2026-11-02") };
+    }),
+  );
+  expect(result).toEqual({ empty: false, booked: true, backlog: 0 });
+});

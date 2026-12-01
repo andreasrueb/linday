@@ -17,7 +17,8 @@ test("after the window's page crashes it comes back with the timer, and the menu
   const loadedAgain = (before: number) => async () => !(await isCrashed()) && (await rendererPid()) !== before;
 
   // Plan a task for today and start its timer from the palette.
-  await expect(page.getByRole("main").getByRole("heading", { name: "Todo", exact: true })).toBeVisible();
+  // An empty database: the board shows how to make the first task.
+  await expect(page.getByRole("main").getByText("No tasks yet.", { exact: false })).toBeVisible();
   await page.keyboard.press("c");
   await input.fill("Write the report");
   await page.keyboard.press("ControlOrMeta+Enter");

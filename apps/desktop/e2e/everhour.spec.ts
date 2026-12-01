@@ -107,9 +107,9 @@ test("time on a task without an Everhour task waits in the status area until one
   await page.getByRole("button", { name: /^Backlog/ }).click();
   await page.getByRole("link", { name: "Open the backlog list" }).click();
   await page.getByRole("button", { name: "Add task" }).click();
-  const dialog = page.getByRole("dialog", { name: "New issue" });
-  await dialog.getByPlaceholder("Issue title").fill(title);
-  await dialog.getByRole("button", { name: "Create issue" }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByPlaceholder("Task title").fill(title);
+  await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog).toBeHidden();
   await main.getByText(title).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Plan for" }).hover();

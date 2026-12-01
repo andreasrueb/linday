@@ -174,7 +174,7 @@ const LinearCardNoDeps = LinearCardDef.make({
         h.p
           .class("mt-1 text-[12px] text-muted-foreground")
           .children(
-            "Your Linear issues show up as tasks. Title and description come from Linear. linday only reads from Linear and never changes anything there.",
+            "Your Linear issues show up as tasks. Title and description come from Linear. Linday only reads from Linear and never changes anything there.",
           ),
         connection === null
           ? ApiKeyForm(h, {

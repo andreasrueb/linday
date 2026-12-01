@@ -213,6 +213,8 @@ export class Reads extends Context.Service<
     backlog(today: string): Effect.Effect<ReadonlyArray<TaskSummary>>;
     /** How many tasks `backlog(today)` holds. */
     backlogCount(today: string): Effect.Effect<number>;
+    /** Whether any task exists at all, listed or booked, done or not. */
+    hasTasks: Effect.Effect<boolean>;
     /** Every task, done ones too, in backlog order, for the command palette. */
     palette(today: string): Effect.Effect<ReadonlyArray<PaletteTask>>;
     task(id: string): Effect.Effect<Option.Option<TaskDetail>>;
@@ -297,6 +299,11 @@ export class Reads extends Context.Service<
         Request: Day,
         Result: Schema.Struct({ count: Schema.Int }),
         execute: (today) => sql`SELECT COUNT(*) AS count FROM tasks t WHERE ${inBacklog(today)}`,
+      });
+      const anyTask = findOne({
+        Request: Schema.Void,
+        Result: Schema.Struct({ any: Schema.Int }),
+        execute: () => sql`SELECT EXISTS (SELECT 1 FROM tasks) AS any`,
       });
       /** How many tasks a day's rows plan for it: planned or carried, not worked on only or removed. */
       const plannedTasks = sql`SUM(kind IN ('planned', 'carried'))`;
@@ -462,6 +469,9 @@ export class Reads extends Context.Service<
         backlogCount: Effect.fn("Reads.backlogCount")(function* (today: string) {
           return Option.match(yield* backlogSize(today), { onNone: () => 0, onSome: (row) => row.count });
         }),
+        hasTasks: Effect.map(anyTask(), (row) => Option.isSome(row) && row.value.any === 1).pipe(
+          Effect.withSpan("Reads.hasTasks"),
+        ),
         plannedDays: Effect.fn("Reads.plannedDays")(function* (from: string) {
           return yield* plannedDayRows(from);
         }),

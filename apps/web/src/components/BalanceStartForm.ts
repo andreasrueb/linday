@@ -141,8 +141,8 @@ const balanceStartFormView = BalanceStartFormDef.view((h, { draft, error, saving
           h.div.class("flex flex-col gap-1.5").children(
             h.p.children(
               knownFrom === null
-                ? "linday knows no time of yours yet."
-                : ["linday knows your time from ", h.b.children(formatDate(knownFrom)), "."],
+                ? "Linday knows no time of yours yet."
+                : ["Linday knows your time from ", h.b.children(formatDate(knownFrom)), "."],
               " ",
               "The ",
               String(unknown.days),

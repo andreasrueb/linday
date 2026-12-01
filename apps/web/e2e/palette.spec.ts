@@ -9,7 +9,8 @@ test("tasks are created, started, paused and planned from the command palette", 
   const selected = palette.getByRole("option", { selected: true });
 
   // C opens it on a new task. ⌘↵ plans it for today, ↵ leaves the next one in the backlog.
-  await expect(main.getByRole("heading", { name: "Todo", exact: true })).toBeVisible();
+  // An empty database: the board shows how to make the first task.
+  await expect(main.getByText("No tasks yet.", { exact: false })).toBeVisible();
   await page.keyboard.press("c");
   await input.fill("Check the contract");
   await page.keyboard.press("ControlOrMeta+Enter");

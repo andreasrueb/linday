@@ -143,7 +143,7 @@ const taskPageView = TaskPageDef.view((h, model) => {
   return h.div.class("flex h-full flex-col").children(
     h.div.class("flex items-center gap-2 border-b px-4 py-2.5").children(
       h.button
-        .attr("type", "button")
+        .attrs({ type: "button", "aria-label": "Back", title: "Back" })
         .class("rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground")
         .on("click", TaskPageMessage.ClickedBack())
         .children(Icon(h, ArrowLeft, "h-4 w-4")),

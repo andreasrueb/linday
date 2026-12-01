@@ -22,7 +22,7 @@ const backlog = [
   { ...boardItem("w2", 4).task, title: "Send the report", labels: [work] },
 ];
 
-const page = Effect.map(Story.make(BacklogPageNoDeps, { today: DAY, view: DEFAULT_VIEW }), (s) =>
+const page = Effect.map(Story.make(BacklogPageNoDeps, { today: DAY, view: DEFAULT_VIEW, canCreate: true }), (s) =>
   s.loaded("backlog", backlog).loaded("keys", new Map()).loaded("labels", [home, work]).loaded("schedules", []),
 );
 

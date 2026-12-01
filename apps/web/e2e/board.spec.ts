@@ -9,9 +9,9 @@ test("dragging a card on today's board starts and finishes the task", async ({ p
   const drawer = page.getByRole("complementary", { name: "Backlog" });
   await page.getByRole("button", { name: "Backlog", exact: true }).click();
   await drawer.getByRole("button", { name: "Add task" }).click();
-  const dialog = page.getByRole("dialog", { name: "New issue" });
-  await dialog.getByPlaceholder("Issue title").fill(title);
-  await dialog.getByRole("button", { name: "Create issue" }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByPlaceholder("Task title").fill(title);
+  await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog).toBeHidden();
   const row = drawer.getByText(title);
   await row.click({ button: "right" });

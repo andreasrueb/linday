@@ -10,9 +10,9 @@ test("the backlog drawer is searched and sorted, and a task moved while searchin
   // Four tasks, in this backlog order; "Beta" sits between the ones the search will show.
   for (const title of ["Alpha one", "Beta", "Alpha two", "Alpha three"]) {
     await drawer.getByRole("button", { name: "Add task" }).click();
-    const dialog = page.getByRole("dialog", { name: "New issue" });
-    await dialog.getByPlaceholder("Issue title").fill(title);
-    await dialog.getByRole("button", { name: "Create issue" }).click();
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    await dialog.getByPlaceholder("Task title").fill(title);
+    await dialog.getByRole("button", { name: "Create task" }).click();
     await expect(drawer.getByText(title)).toBeVisible();
   }
   const titles = drawer.getByText(/^(Alpha (one|two|three)|Beta)$/);

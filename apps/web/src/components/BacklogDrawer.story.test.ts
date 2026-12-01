@@ -20,7 +20,7 @@ const backlog = [
   { ...boardItem("d", 4).task, title: "File the report" },
 ];
 
-const drawer = Effect.map(Story.make(BacklogDrawerNoDeps, { today: DAY, view: DEFAULT_VIEW }), (s) =>
+const drawer = Effect.map(Story.make(BacklogDrawerNoDeps, { today: DAY, view: DEFAULT_VIEW, canCreate: true }), (s) =>
   s.loaded("backlog", backlog).loaded("keys", new Map()).loaded("labels", []).loaded("schedules", []),
 );
 

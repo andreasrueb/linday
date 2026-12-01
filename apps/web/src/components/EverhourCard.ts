@@ -61,7 +61,7 @@ const EverhourCardDef = Html.component({
 });
 
 /**
- * Connects Everhour, where the company's time is booked; desktop app only.
+ * Connects Everhour, for those whose team books its time there; desktop app only.
  */
 const EverhourCardNoDeps = EverhourCardDef.make({
   init: () => ({}),
@@ -87,7 +87,7 @@ const EverhourCardNoDeps = EverhourCardDef.make({
                   service: "everhour",
                   label: "Everhour API key",
                   submitLabel: "Connect Everhour",
-                  hint: "Find it in Everhour under Settings, My profile. Everhour has no read-only key: it can change anything you can change, so linday keeps it in the macOS Keychain and only books your own time on the tasks it matched.",
+                  hint: "Find it in Everhour under Settings, My profile. Everhour has no read-only key: it can change anything you can change, so Linday keeps it in the macOS Keychain and only books your own time on the tasks it matched.",
                 },
               })
             : EverhourConnected(h, { key: "connected", props: { connection } }),

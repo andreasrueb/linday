@@ -6,9 +6,9 @@ test("a task created in the backlog is saved and opens its detail page", async (
   await page.goto("/backlog");
   await page.getByRole("button", { name: "Add task" }).click();
 
-  const dialog = page.getByRole("dialog", { name: "New issue" });
-  const titleInput = dialog.getByPlaceholder("Issue title");
-  const create = dialog.getByRole("button", { name: "Create issue" });
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  const titleInput = dialog.getByPlaceholder("Task title");
+  const create = dialog.getByRole("button", { name: "Create task" });
 
   // A title of only spaces creates nothing, neither by button nor by ⌘↵,
   // which would close the dialog and clear the input.

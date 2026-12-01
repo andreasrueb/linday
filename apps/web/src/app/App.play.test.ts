@@ -14,7 +14,7 @@ import { EverhourApi } from "@/integrations/everhour/EverhourApi";
 import { EverhourSync } from "@/integrations/everhour/EverhourSync";
 import { LinearApi } from "@/integrations/linear/LinearApi";
 import { LinearSync } from "@/integrations/linear/LinearSync";
-import { SyncLinear } from "../io/linear";
+import { GetLinearConnection, SyncLinear } from "../io/linear";
 import { StartDay } from "../io/tasks";
 import { AppNoDeps, ReadToday } from "./App";
 import { AppRoute } from "./routes";
@@ -35,7 +35,12 @@ const dyingCommands = Layer.succeed(
 /** The root over the test database, as `App` provides it over the browser's, with the day change dying. */
 const AppOverTestData = AppNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(StartDay.layer.pipe(Layer.provide(dyingCommands)), ReadToday.layer, SyncLinear.layer),
+    Layer.mergeAll(
+      StartDay.layer.pipe(Layer.provide(dyingCommands)),
+      ReadToday.layer,
+      SyncLinear.layer,
+      GetLinearConnection.layer,
+    ),
   ),
 );
 
@@ -45,7 +50,7 @@ test("play: a day change that dies at startup shows why, with Retry, instead of 
       const play = yield* HtmlPlay.make(AppOverTestData, { route: AppRoute.Today() });
       yield* play.expect(Locator.text("Your data could not be loaded.")).toHaveCount(1);
       yield* play
-        .expect(Locator.text("Linday may already be open in another tab. (Error: disk I/O error)"))
+        .expect(Locator.text("Linday may already be open in another tab or window of this browser. Close it, then retry. (Error: disk I/O error)"))
         .toHaveCount(1);
       yield* play.expect(HtmlLocator.role("button", { name: "Retry" })).toHaveCount(1);
     }).pipe(

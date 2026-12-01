@@ -19,6 +19,7 @@ import { GetNow } from "../app/clock";
 import { GetBoard, MoveOnBoard } from "../io/board";
 import { GetLinearKeys } from "../io/linear";
 import { GetTimeOff, GetWorkSchedules } from "../io/schedule";
+import { CreateTask, GetHasTasks } from "../io/tasks";
 import { TodayPageNoDeps } from "./TodayPage";
 
 const DAY = "2026-11-02";
@@ -29,6 +30,8 @@ const TodayPageTest = TodayPageNoDeps.pipe(
     GetWorkSchedules.layer,
     GetTimeOff.layer,
     GetNow.layer,
+    GetHasTasks.layer,
+    CreateTask.layer,
     // No Linear in the test database, and no navigation.
     GetLinearKeys.toLayer(() => Stream.succeed(new Map())),
     Router.Push.toLayer(() => Effect.succeed("navigated" as const)),
@@ -68,7 +71,7 @@ test("play: a drop is shown at once and saved, and the board is read once per wr
 
       const { result: log, statements } = yield* countStatements(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(TodayPageTest, { initialDay: DAY, today: DAY });
+          const play = yield* HtmlPlay.make(TodayPageTest, { initialDay: DAY, today: DAY, canCreate: true });
           yield* play.expect(Locator.inside(column("Todo"), card("Write the report"))).toExist();
           yield* play.drop(column("In Progress"), { data: { [TASK_TYPE]: "a", [FROM_DAY_TYPE]: DAY } });
           yield* play.expect(Locator.inside(column("In Progress"), card("Write the report"))).toExist();
@@ -125,7 +128,7 @@ test("play: a pause is a break, so it shortens what is left of the usual break a
       yield* commands.execute({ _tag: "Start", taskId: "a" });
       yield* setLocalTime(`${tuesday}T08:55`);
 
-      const play = yield* HtmlPlay.make(TodayPageTest, { initialDay: tuesday, today: tuesday });
+      const play = yield* HtmlPlay.make(TodayPageTest, { initialDay: tuesday, today: tuesday, canCreate: true });
       // 30 of the usual 45 minutes are left: 08:55 plus 7h 44m of work and 30 minutes is 17:09.
       yield* play.expect(Locator.text("40m of 8h 24m · 15m break · done by 17:09")).toExist();
     }).pipe(

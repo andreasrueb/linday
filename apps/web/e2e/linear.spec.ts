@@ -15,6 +15,8 @@ test("Linear issues become tasks and finish when they reach Testing", async ({ p
   const linear = fakeLinear(issues);
   await linear.install(page);
   await page.goto("/settings");
+  // Without Linear, the top bar offers a new task.
+  await expect(page.getByRole("button", { name: "New task" })).toBeVisible();
   const keyInput = page.getByLabel("Personal API key");
 
   // A wrong key is refused and nothing is stored.
@@ -36,6 +38,15 @@ test("Linear issues become tasks and finish when they reach Testing", async ({ p
   await expect(main.getByText("ENG-58")).toBeVisible();
   await expect(main.getByText(issues[1]!.title)).toBeVisible();
   for (const skipped of issues.slice(2)) await expect(main.getByText(skipped.title)).toBeHidden();
+
+  // With Linear connected, tasks come from Linear: no New task anywhere, and C opens nothing. Had C opened the
+  // palette's create page, ⌘K would close it; instead ⌘K opens the search.
+  await expect(page.getByRole("button", { name: "New task" })).toHaveCount(0);
+  await page.keyboard.press("c");
+  await page.keyboard.press("Meta+k");
+  await expect(page.getByRole("combobox", { name: "Search tasks or run a command…" })).toBeFocused();
+  await expect(page.getByRole("option", { name: /New task/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   // The title belongs to Linear.
   await main.getByText(issues[0]!.title).click();

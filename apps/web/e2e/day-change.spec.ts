@@ -8,9 +8,9 @@ test("a task planned for today moves on to the new day when the app stays open p
 
   await page.goto("/backlog");
   await page.getByRole("button", { name: "Add task" }).click();
-  const dialog = page.getByRole("dialog", { name: "New issue" });
-  await dialog.getByPlaceholder("Issue title").fill(title);
-  await dialog.getByRole("button", { name: "Create issue" }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByPlaceholder("Task title").fill(title);
+  await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog).toBeHidden();
   // The list refreshes once the write has finished.
   await expect(page.getByRole("main").getByText(title)).toBeVisible();

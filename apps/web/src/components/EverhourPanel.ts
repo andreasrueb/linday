@@ -202,7 +202,7 @@ const timerBlock = (h: H, timer: Timer, reachable: boolean, nowMs: number) => {
       h.span.class(cn("size-2 shrink-0 rounded-full", waits ? "bg-amber-500" : "bg-muted-foreground/40")),
       h.span
         .class("flex-1 text-[11px] font-medium text-muted-foreground")
-        .children(timer._tag === "Starting" && reachable ? "Starting Everhour's timer..." : "Timer runs in linday only"),
+        .children(timer._tag === "Starting" && reachable ? "Starting Everhour's timer..." : "Timer runs in Linday only"),
     ),
     h.div.class("flex items-baseline gap-2").children(taskLink(h, timer.taskId, timer.title)),
     h.p
@@ -335,8 +335,8 @@ const needsYouBlock = (h: H, attention: Attention, keys: ReadonlyMap<string, str
             h.p
               .class("text-[11.5px] text-muted-foreground")
               .children(
-                `linday ${formatMs(day.localMs)}, sent ${formatDuration(day.bookedS)}. ${day.note ?? ""}${
-                  day.retryAtMs === null ? "" : " linday tries again later by itself."
+                `Linday ${formatMs(day.localMs)}, sent ${formatDuration(day.bookedS)}. ${day.note ?? ""}${
+                  day.retryAtMs === null ? "" : " Linday tries again later by itself."
                 }`,
               ),
             h.div.class("flex gap-1.5").children(

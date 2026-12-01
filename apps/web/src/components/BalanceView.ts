@@ -366,7 +366,7 @@ const UnknownDaysWarning = (
       Icon(h, AlertTriangle, "mt-0.5 size-3.5 shrink-0 text-short"),
       h.div.class("flex flex-1 flex-col gap-1.5").children(
         h.p.children(
-          "linday knows your time from ",
+          "Linday knows your time from ",
           h.b.children(formatDate(options.unknown.knownFrom)),
           ". The ",
           String(options.unknown.workdays),
@@ -390,8 +390,11 @@ const UnknownDaysWarning = (
       ),
     );
 
-/** The first working days without time and time off, each to open or to confirm. */
-const DaysWithoutTimeWarning = (h: Html.H<Msg>, balance: Balance, today: string) =>
+/**
+ * The first working days without time and time off, each to open or to
+ * confirm; with Everhour connected, time off missing there is the likely cause.
+ */
+const DaysWithoutTimeWarning = (h: Html.H<Msg>, balance: Balance, today: string, everhour: boolean) =>
   Warning(h, "rounded-lg").children(
     Icon(h, AlertTriangle, "mt-0.5 size-3.5 shrink-0 text-short"),
     h.div.class("flex flex-1 flex-col gap-1.5").children(
@@ -402,7 +405,7 @@ const DaysWithoutTimeWarning = (h: Html.H<Msg>, balance: Balance, today: string)
           "no time and no time off.",
         ),
         " ",
-        "A holiday or sick day missing in Everhour?",
+        everhour ? "A holiday or sick day missing in Everhour?" : "Time not tracked, or a day off?",
       ),
       h.ul.attr("aria-label", "Days without time").class("flex flex-col gap-1").children(
         balance.withoutTime.slice(0, 3).map((day) =>
@@ -530,7 +533,7 @@ const Ready = (h: Html.H<Msg>, options: ReadyOptions) => {
           },
         }),
       ),
-    balance.withoutTime.length > 0 && DaysWithoutTimeWarning(h, balance, today),
+    balance.withoutTime.length > 0 && DaysWithoutTimeWarning(h, balance, today, data.everhour),
     ChartSection(h, options),
     LedgerSection(h, options),
   );
@@ -551,7 +554,7 @@ const balanceViewView = BalanceViewDef.view((h, model) => {
           h.p
             .class("mb-4 mt-1 text-[12px] text-muted-foreground")
             .children(
-              "linday adds up what you worked against your work schedule, less time off, and shows how many hours you are over or short. It needs a day to start from and what you stood at then.",
+              "Linday adds up what you worked against your work schedule, less time off, and shows how many hours you are over or short. It needs a day to start from and what you stood at then.",
             ),
           BalanceStartForm(h, {
             props: { data, today, versions, timeOff, cancellable: false },
@@ -580,7 +583,7 @@ const balanceViewView = BalanceViewDef.view((h, model) => {
  * own line, what needs a look, the balance over time and the table of weeks,
  * months or years. Without a start it asks where the balance starts.
  */
-const BalanceViewNoDeps = BalanceViewDef.make({
+export const BalanceViewNoDeps = BalanceViewDef.make({
   init: () => ({ range: "start" as const, grouping: "week" as const, year: null, editingStart: false, open: null }),
   update: {
     ClickedRange: ($, { range }) => $.evolve({ range }),

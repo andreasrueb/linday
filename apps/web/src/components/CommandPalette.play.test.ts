@@ -52,7 +52,7 @@ test("play: a task created in the palette is saved although Escape closes the pa
   Effect.runPromise(
     Effect.gen(function* () {
       yield* setLocalTime(`${DAY}T09:00`);
-      const play = yield* HtmlPlay.make(CommandPalette, { today: DAY, route: AppRoute.Today() });
+      const play = yield* HtmlPlay.make(CommandPalette, { today: DAY, route: AppRoute.Today(), canCreate: true });
       const field = HtmlLocator.role("combobox");
       yield* play.keydown("document", "c");
       yield* play.type(field, "Call the supplier");
