@@ -12,6 +12,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type { BalanceData } from "@/data/Reads";
+import { runBookedSeconds } from "@/integrations/everhour/plan";
 import { mondayOf } from "@/integrations/everhour/status";
 import { formatHours, parseHours } from "@/lib/schedule";
 import { addDays } from "@/lib/time";
@@ -39,18 +40,25 @@ export const workedByDay = (data: BalanceData): Map<string, number> =>
 
 /**
  * Minutes worked today so far, by the rule of `workedByDay` (Everhour's total
- * when it was read for today), plus the timer running now, which no total
- * holds until it stops.
+ * when it was read for today), plus the part of the timer running now
+ * (`runningMs`, today's part) that the total does not hold. linday's own total
+ * holds none of it. Everhour's holds the part before Everhour's timer started
+ * once linday booked it (`runBookedSeconds`, a start moved earlier); the rest
+ * is in Everhour's timer, which books it when it stops.
  */
 export const workedTodayMinutes = (data: BalanceData, today: string, runningMs: number): number => {
   const row = data.worked.find((worked) => worked.day === today);
+  const everhourTotal = data.everhour && row !== undefined && row.everhourSeconds !== null;
   const closed =
     row === undefined
       ? 0
-      : data.everhour && row.everhourSeconds !== null
+      : everhourTotal && row.everhourSeconds !== null
         ? Math.round(row.everhourSeconds / 60)
         : Math.round(row.trackedMs / 60_000);
-  return closed + Math.floor(runningMs / 60_000);
+  const bookedMs = everhourTotal
+    ? data.everhourRuns.filter((run) => run.day === today).reduce((sum, run) => sum + runBookedSeconds(run) * 1000, 0)
+    : 0;
+  return closed + Math.floor(Math.max(0, runningMs - bookedMs) / 60_000);
 };
 
 /**

@@ -67,6 +67,25 @@ export const earlySeconds = (lindayStartMs: number, everhourStartMs: number): nu
   Math.floor(Math.max(0, everhourStartMs - lindayStartMs) / 60_000) * 60;
 
 /**
+ * The part of a running linday timer that Everhour's day total holds already,
+ * in seconds: its early part (`earlySeconds`, a start moved earlier) once
+ * linday booked it, which is what the run day's booking holds beyond linday's
+ * closed entries there. Never more than the early part (the rest of the run is
+ * in Everhour's timer, which books only when it stops), never less than 0 (the
+ * early part not sent yet). `everhourStartedAt` in Everhour's UTC text.
+ */
+export const runBookedSeconds = (run: {
+  readonly startedAtMs: number;
+  readonly everhourStartedAt: string;
+  readonly bookedS: number;
+  readonly closedS: number;
+}): number => {
+  const everhourStartMs = parseEverhourStamp(run.everhourStartedAt);
+  if (everhourStartMs === null) return 0;
+  return Math.max(0, Math.min(run.bookedS - run.closedS, earlySeconds(run.startedAtMs, everhourStartMs)));
+};
+
+/**
  * What to add to (or, negative, take from) Everhour so that linday's share of
  * the record matches its own time; 0 within a minute, which Everhour cannot
  * hold anyway (a timer run is rounded up to whole minutes).

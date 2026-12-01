@@ -21,6 +21,7 @@ const balance = {
     { day: TUESDAY, trackedMs: 3_600_000, everhourSeconds: null },
   ],
   everhour: false,
+  everhourRuns: [],
 };
 
 test("scene: the balance chip adds today's closed hours and the running timer to the balance through yesterday", () =>

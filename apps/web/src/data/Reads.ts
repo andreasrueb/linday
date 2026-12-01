@@ -140,6 +140,21 @@ export type Stats = typeof Stats.Type;
 export const DayChart = Schema.Struct({ entries: Schema.Array(ChartEntry), running: Schema.NullOr(RunningTimer) });
 export type DayChart = typeof DayChart.Type;
 
+/**
+ * A running linday timer whose Everhour timer runs too: its start and
+ * Everhour's, and on the day Everhour books the run to, what linday booked
+ * for the task and linday's closed entries (each rounded up to whole minutes,
+ * as booked). What of the run Everhour's total holds: `runBookedSeconds`.
+ */
+export const EverhourRun = Schema.Struct({
+  day: Day,
+  startedAtMs: Schema.Int,
+  everhourStartedAt: Schema.String,
+  bookedS: Schema.Int,
+  closedS: Schema.Int,
+});
+export type EverhourRun = typeof EverhourRun.Type;
+
 /** What the balance is computed from; the schedule and time off come from their own reads. */
 export const BalanceData = Schema.Struct({
   start: Schema.NullOr(BalanceStart),
@@ -149,6 +164,8 @@ export const BalanceData = Schema.Struct({
   worked: Schema.Array(WorkedDay),
   /** Whether Everhour is connected, so its totals count. */
   everhour: Schema.Boolean,
+  /** The timer runs Everhour's timer mirrors now, so today's total is not counted twice. */
+  everhourRuns: Schema.Array(EverhourRun),
 });
 export type BalanceData = typeof BalanceData.Type;
 
@@ -462,6 +479,20 @@ export class Reads extends Context.Service<
           LEFT JOIN everhour_days ON everhour_days.day = days.day
           ORDER BY days.day`,
       });
+      const everhourRuns = findAll({
+        Request: Schema.Void,
+        Result: EverhourRun,
+        // linday's share as the sync counts it: its own entries, each rounded up to whole minutes.
+        execute: () => sql`
+          SELECT r.day, r.started_at_ms, r.started_at AS everhour_started_at,
+                 COALESCE(b.booked_s, 0) AS booked_s,
+                 (SELECT COALESCE(SUM((e.duration_ms + 59999) / 60000), 0) * 60 FROM time_entries e
+                  WHERE e.task_id = r.task_id AND e.day = r.day AND e.source != 'integration') AS closed_s
+          FROM everhour_timer_runs r
+          LEFT JOIN everhour_bookings b ON b.task_id = r.task_id AND b.day = r.day
+          WHERE r.phase = 'running' AND r.day IS NOT NULL AND r.started_at IS NOT NULL
+          ORDER BY r.id`,
+      });
       const everhourConnected = findAll({
         Request: Schema.Void,
         Result: Schema.Struct({ one: Schema.Int }),
@@ -546,6 +577,7 @@ export class Reads extends Context.Service<
             checkedDays: (yield* checkedDays()).map((row) => row.day),
             worked: yield* workedDays(),
             everhour: (yield* everhourConnected()).length > 0,
+            everhourRuns: yield* everhourRuns(),
           };
         }).pipe(snapshot, Effect.withSpan("Reads.balance")),
       });

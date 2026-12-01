@@ -19,6 +19,7 @@ import { SecretVault } from "@/data/secrets";
 import { StorageGuard } from "@/data/StorageGuard";
 import { migrations } from "@/data/migrations";
 import { installedIntegrations } from "@/data/services";
+import { workedTodayMinutes } from "@/lib/balance";
 import { setLocalTime, type TestServices, testLayer } from "@/data/testing";
 import { EverhourApi, EverhourError, type EverhourKey, type TimeRecord } from "./EverhourApi";
 import { EverhourSync, monthsOf, outsideShares } from "./EverhourSync";
@@ -1400,6 +1401,88 @@ test("moving a running timer's start goes to Everhour at once, and nothing more 
     { call: "stop" },
   ]);
   expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 3_600 }]);
+});
+
+/** Today's time as the balance counts it, with linday's timer running since `since` (local time). */
+const todayMinutes = Effect.fnUntraced(function* (since: string) {
+  const now = yield* Clock.currentTimeMillis;
+  return workedTodayMinutes(yield* (yield* Reads).balance, DAY, now - ms(since));
+});
+
+test("today's time counts a running timer's start moved earlier once, before and after its early part reached Everhour", async () => {
+  const ev = everhour();
+  const steps = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      yield* entry("e1", "a", `${DAY}T05:00`, `${DAY}T08:00`);
+      addInEverhour(ev, "ev:241", DAY, 3 * 3600, ms(`${DAY}T08:00`));
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* at(`${DAY}T09:00:05`);
+      yield* sync.sync;
+      // Moved 27 minutes before Everhour's timer: Everhour holds none of it yet.
+      yield* at(`${DAY}T09:00:10`);
+      yield* exec({ _tag: "CorrectRunningStart", taskId: "a", atMs: ms(`${DAY}T08:33`) });
+      const moved = yield* todayMinutes(`${DAY}T08:33`);
+      yield* at(`${DAY}T09:00:18`);
+      yield* sync.sync;
+      yield* at(`${DAY}T09:01:30`);
+      const booked = yield* todayMinutes(`${DAY}T08:33`);
+      // Moved after Everhour's start: the early part is taken back.
+      yield* at(`${DAY}T09:20`);
+      yield* exec({ _tag: "CorrectRunningStart", taskId: "a", atMs: ms(`${DAY}T09:10`) });
+      yield* sync.sync;
+      const later = yield* todayMinutes(`${DAY}T09:10`);
+      return { moved, booked, later, total: yield* dayTotals };
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "add", task: "ev:241", day: DAY, seconds: 1_620 },
+    { call: "set", task: "ev:241", day: DAY, seconds: 3 * 3600 },
+  ]);
+  // 3h closed, plus 27m of the run; then Everhour's 3h 27m plus the minute only its timer holds; then 3h plus 10m.
+  expect({ ...steps, total: steps.total.find((row) => row.day === DAY) }).toEqual({
+    moved: 180 + 27,
+    booked: 207 + 1,
+    later: 180 + 10,
+    total: { day: DAY, seconds: 3 * 3600 },
+  });
+});
+
+test("an early part sent while reading Everhour's totals fails still counts once: the day's total holds it at once", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      yield* entry("e1", "a", `${DAY}T05:00`, `${DAY}T08:00`);
+      addInEverhour(ev, "ev:241", DAY, 3 * 3600, ms(`${DAY}T08:00`));
+      const sync = yield* connect;
+      yield* sync.sync;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* at(`${DAY}T09:00:05`);
+      yield* sync.sync;
+      yield* at(`${DAY}T09:00:10`);
+      yield* exec({ _tag: "CorrectRunningStart", taskId: "a", atMs: ms(`${DAY}T08:33`) });
+      // Everhour cannot be reached right after it took the early part.
+      ev.duringAdd = Effect.sync(() => {
+        ev.down = true;
+      });
+      yield* at(`${DAY}T09:00:18`);
+      yield* sync.sync;
+      yield* at(`${DAY}T09:01:30`);
+      return yield* todayMinutes(`${DAY}T08:33`);
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "start", task: "ev:241", day: DAY },
+    { call: "add", task: "ev:241", day: DAY, seconds: 1_620 },
+  ]);
+  expect(result).toBe(207 + 1);
 });
 
 test("a timer stopped in Everhour after its start was moved stops linday's too", async () => {

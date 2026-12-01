@@ -1651,6 +1651,8 @@ export class EverhourSync extends Context.Service<
             readonly on?: string;
             /** Part of the change is still to make (time to take back from another Everhour task). */
             readonly more?: boolean;
+            /** Time added: Everhour's day total grew by `bookedDelta` too. */
+            readonly added?: boolean;
           }
         | { readonly state: "refused"; readonly error: EverhourError };
 
@@ -1683,6 +1685,13 @@ export class EverhourSync extends Context.Service<
                 refusals = ${refusals}, retry_at_ms = ${retryAtMs}
             WHERE task_id = ${row.taskId} AND day = ${row.day}`);
           if (!refused && outcome.on !== undefined) yield* moveShare(row.taskId, row.day, outcome.on, bookedDelta);
+          if (!refused && outcome.added === true) {
+            // The day's total holds it from now, as the booking does, not only
+            // from the next pull: the balance takes a running timer's booked part
+            // off the total (`runBookedSeconds`).
+            yield* run(sql`UPDATE everhour_days SET seconds = seconds + ${bookedDelta} WHERE day = ${row.day}`);
+            yield* invalidate(DAYS);
+          }
           yield* invalidate(BOOKINGS);
         }).pipe(transactional);
       });
@@ -1792,7 +1801,7 @@ export class EverhourSync extends Context.Service<
           yield* settle(
             settled,
             Option.match(sent, {
-              onNone: (): Outcome => ({ bookedDelta: delta, state: "synced", on: everhourTaskId }),
+              onNone: (): Outcome => ({ bookedDelta: delta, state: "synced", on: everhourTaskId, added: true }),
               onSome: (error): Outcome => ({ state: "refused", error }),
             }),
           );

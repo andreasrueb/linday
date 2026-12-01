@@ -22,6 +22,7 @@ const warningWith = (everhour: boolean) =>
         checkedDays: [],
         worked: [],
         everhour,
+        everhourRuns: [],
       })
       .loaded("schedules", [])
       .loaded("timeOff", [])

@@ -11,6 +11,7 @@ import {
   matchByKey,
   parseEverhourStamp,
   pendingOutcome,
+  runBookedSeconds,
   runEntries,
 } from "./plan";
 
@@ -121,4 +122,23 @@ test("changed days include both days of a moved entry and every day of a deleted
     { taskId: "b", day: "2026-11-09" },
     { taskId: "b", day: "2026-11-10" },
   ]);
+});
+
+test("Everhour's total holds a running timer's early part once linday booked it, never more and never less than nothing", () => {
+  // linday's timer since 09:00 UTC, Everhour's since 09:27:00: 27 early minutes; 3h of closed entries.
+  const run = { startedAtMs: DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-12T09:00:00Z")), everhourStartedAt: "2026-11-12 09:27:00", closedS: 3 * 3600 };
+  expect([
+    // Booked: the early part is in Everhour.
+    runBookedSeconds({ ...run, bookedS: 3 * 3600 + 1620 }),
+    // Not sent yet: nothing of the run is.
+    runBookedSeconds({ ...run, bookedS: 3 * 3600 }),
+    // More booked than the early part (a start moved later, not taken back yet): only the early part counts.
+    runBookedSeconds({ ...run, bookedS: 3 * 3600 + 3600 }),
+    // Less booked than the closed entries (one not sent yet): nothing of the run.
+    runBookedSeconds({ ...run, bookedS: 3600 }),
+    // Everhour's timer started before linday's (the start moved later): no early part.
+    runBookedSeconds({ ...run, everhourStartedAt: "2026-11-12 08:50:00", bookedS: 3 * 3600 + 600 }),
+    // Everhour's start unreadable: nothing is taken for booked.
+    runBookedSeconds({ ...run, everhourStartedAt: "soon", bookedS: 3 * 3600 + 1620 }),
+  ]).toEqual([1620, 0, 1620, 0, 0, 0]);
 });

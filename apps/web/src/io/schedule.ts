@@ -87,6 +87,11 @@ export class GetBalance extends Query.StreamService<GetBalance>()("data/GetBalan
           "time_entries",
           "everhour_days",
           "integration_connections",
+          // A running timer's Everhour run and what is booked of it: a moved
+          // start changes the run within the command (`tasks`), the sync the rest.
+          "tasks",
+          "everhour_timer_runs",
+          "everhour_bookings",
         ],
         () => reads.balance,
       );

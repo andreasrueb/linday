@@ -447,9 +447,42 @@ test("the balance reads its start, corrections and checked days, and each day's 
         { day: "2026-11-02", trackedMs: minutes(90), everhourSeconds: 7200 },
       ],
       everhour: false,
+      everhourRuns: [],
     },
     connected: true,
   });
+});
+
+test("the balance reads the timer run Everhour's timer mirrors, with its day's booking and linday's own closed time there", async () => {
+  const result = await runTest(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* setLocalTime("2026-11-03T09:00");
+      yield* run([
+        { _tag: "CreateTask", id: "a", title: "Write" },
+        { _tag: "CreateTask", id: "b", title: "Review" },
+        // 1h 0m 30s counts as 61 minutes, as the sync books it.
+        { _tag: "AddTimeEntry", id: "e1", taskId: "a", time: { _tag: "Interval", startedAtMs: ms("2026-11-03T06:00"), endedAtMs: ms("2026-11-03T07:00:30") } },
+        // Another day's time is not the run day's.
+        { _tag: "AddTimeEntry", id: "e2", taskId: "a", time: { _tag: "Interval", startedAtMs: ms("2026-11-02T06:00"), endedAtMs: ms("2026-11-02T08:00") } },
+        { _tag: "Start", taskId: "a" },
+      ]);
+      // Time pulled from Everhour is Everhour's, not linday's share.
+      yield* sql`INSERT INTO time_entries (id, task_id, day, started_at_ms, ended_at_ms, duration_ms, source)
+                 VALUES ('everhour:a:2026-11-03', 'a', '2026-11-03', NULL, NULL, 1800000, 'integration')`;
+      yield* sql`INSERT INTO everhour_bookings (task_id, day, booked_s, state, version) VALUES ('a', '2026-11-03', 5280, 'synced', 1)`;
+      yield* sql`INSERT INTO everhour_timer_runs ${sql.insert([
+        { task_id: "a", started_at_ms: ms("2026-11-03T08:33"), phase: "running", day: "2026-11-03", everhour_task_id: "ev:1", started_at: "2026-11-03 08:00:05" },
+        // A start on its way, and a run being stopped: neither runs in Everhour now.
+        { task_id: "b", started_at_ms: ms("2026-11-03T08:00"), phase: "wanted", day: null, everhour_task_id: null, started_at: null },
+        { task_id: "b", started_at_ms: ms("2026-11-03T07:00"), phase: "stopping", day: "2026-11-03", everhour_task_id: "ev:2", started_at: "2026-11-03 06:00:00" },
+      ])}`;
+      return (yield* (yield* Reads).balance).everhourRuns;
+    }),
+  );
+  expect(result).toEqual([
+    { day: "2026-11-03", startedAtMs: ms("2026-11-03T08:33"), everhourStartedAt: "2026-11-03 08:00:05", bookedS: 5280, closedS: 61 * 60 },
+  ]);
 });
 
 test("the user's time off reads latest first, without an integration's on the same days, and says whether Everhour is connected", async () => {

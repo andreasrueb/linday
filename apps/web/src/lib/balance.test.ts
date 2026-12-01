@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { evenSchedule } from "@linday/shared";
-import type { BalanceData } from "@/data/Reads";
+import * as DateTime from "effect/DateTime";
+import type { BalanceData, EverhourRun } from "@/data/Reads";
 import { balanceBefore, balanceOf, firstKnownDay, formatBalance, parseBalance, periodsOf, typedDay, workedByDay, workedTodayMinutes } from "./balance";
 
 const hours42 = evenSchedule({
@@ -16,6 +17,7 @@ const data = (parts: Partial<BalanceData>): BalanceData => ({
   checkedDays: [],
   worked: [],
   everhour: false,
+  everhourRuns: [],
   ...parts,
 });
 
@@ -127,4 +129,31 @@ test("today's time counts as the balance will count it: Everhour's total while c
     workedTodayMinutes(data({ worked, everhour: false }), "2026-11-26", running),
     workedTodayMinutes(data({ worked, everhour: true }), "2026-11-27", 0),
   ]).toEqual([504 + 25, 240 + 25, 0]);
+});
+
+const run = (parts: Partial<EverhourRun> = {}): EverhourRun => ({
+  day: "2026-11-26",
+  // linday's timer moved 27 minutes before Everhour's: 09:00 and 09:27 UTC.
+  startedAtMs: DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-26T09:00:00Z")),
+  everhourStartedAt: "2026-11-26 09:27:00",
+  bookedS: 3 * 3600 + 1620,
+  closedS: 3 * 3600,
+  ...parts,
+});
+
+test("today's time with Everhour counts the running timer's early part once: in Everhour's total when it was booked there", () => {
+  // Everhour's total 5h 35m holds the 27 early minutes; linday's timer runs 28m 30s.
+  const worked = [day("2026-11-26", 180, 335)];
+  const running = 28 * 60_000 + 30_000;
+  expect([
+    workedTodayMinutes(data({ worked, everhour: true, everhourRuns: [run()] }), "2026-11-26", running),
+    // The early part not booked yet: the total does not hold it, nothing is taken off.
+    workedTodayMinutes(data({ worked, everhour: true, everhourRuns: [run({ bookedS: 3 * 3600 })] }), "2026-11-26", running),
+    // A run Everhour books to yesterday (it ran across midnight): today's total holds none of it.
+    workedTodayMinutes(data({ worked, everhour: true, everhourRuns: [run({ day: "2026-11-25" })] }), "2026-11-26", running),
+    // Everhour's total not read for today: linday's own time holds none of the run.
+    workedTodayMinutes(data({ worked: [day("2026-11-26", 180)], everhour: true, everhourRuns: [run()] }), "2026-11-26", running),
+    // Not connected: linday's own time, the whole run.
+    workedTodayMinutes(data({ worked, everhour: false, everhourRuns: [run()] }), "2026-11-26", running),
+  ]).toEqual([336, 335 + 28, 335 + 28, 180 + 28, 180 + 28]);
 });
