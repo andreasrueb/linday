@@ -19,5 +19,7 @@ export const TABLES = [
   "everhour_timer_runs",
   "everhour_records",
   "everhour_days",
+  "everhour_account",
+  "everhour_booking_shares",
 ] as const;
 export type TableName = (typeof TABLES)[number];

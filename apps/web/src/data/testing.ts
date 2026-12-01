@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Reactivity from "effect/reactivity/Reactivity";
+import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -26,9 +27,8 @@ const TestSql = Layer.effectContext(
   ),
 );
 
-const TestDatabase = Layer.mergeAll(SqliteMigrator.layer({ loader: migrations }), ForeignKeys).pipe(
-  Layer.provideMerge(TestSql),
-);
+const TestDatabase = (loader: Migrator.Loader = migrations) =>
+  Layer.mergeAll(SqliteMigrator.layer({ loader }), ForeignKeys).pipe(Layer.provideMerge(TestSql));
 
 /** Run `effect` against an in-memory database without any table, to test migrations. */
 export const runUnmigrated = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>): Promise<A> =>
@@ -43,6 +43,8 @@ export interface TestOptions {
   readonly timeZone?: string;
   /** Integration hooks, which may read the database; none by default. */
   readonly hooks?: Layer.Layer<IntegrationHooks, never, SqlClient.SqlClient>;
+  /** The migrations to start from, for data written under an earlier schema; all by default. */
+  readonly migrations?: Migrator.Loader;
 }
 
 /**
@@ -52,7 +54,7 @@ export interface TestOptions {
 export const testLayer = (options: TestOptions = {}) =>
   Layer.mergeAll(Commands.layer, Reads.layer, Admin.layer).pipe(
     Layer.provideMerge(Layer.mergeAll(options.hooks ?? IntegrationHooks.none, StorageGuard.layer)),
-    Layer.provideMerge(TestDatabase),
+    Layer.provideMerge(TestDatabase(options.migrations)),
     Layer.provideMerge(TestClock.layer()),
     Layer.provideMerge(
       Layer.mergeAll(

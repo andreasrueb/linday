@@ -96,9 +96,11 @@ const INTEGRATION_TABLES = [
   "integration_task_links",
   "everhour_task_links",
   "everhour_bookings",
+  "everhour_booking_shares",
   "everhour_timer_runs",
   "everhour_records",
   "everhour_days",
+  "everhour_account",
   "integration_secrets",
   "integration_connections",
 ] as const;
@@ -265,6 +267,7 @@ export class Admin extends Context.Service<
           yield* deleteAll;
           yield* run(sql`DELETE FROM integration_task_links`);
           yield* run(sql`DELETE FROM everhour_bookings`);
+          yield* run(sql`DELETE FROM everhour_booking_shares`);
           yield* run(sql`DELETE FROM everhour_timer_runs`);
           const insertedCounts: TableCounts = {};
           for (const [key, table] of SNAPSHOT_TABLES) {

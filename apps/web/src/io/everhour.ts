@@ -10,7 +10,9 @@ import {
   EverhourAttention,
   EverhourConnection,
   EverhourDesktopOnly,
+  EverhourOtherAccount,
   EverhourTaskLink,
+  EverhourTimerNotStopped,
 } from "@/integrations/everhour/EverhourSync";
 import { EverhourTaskRef } from "@/integrations/everhour/plan";
 import { EverhourStatus } from "@/integrations/everhour/status";
@@ -86,24 +88,35 @@ export class GetEverhourLink extends Query.StreamService<GetEverhourLink>()("dat
   );
 }
 
-/** Checks the key with Everhour, stores it in the Keychain and counts existing time as booked. */
+/**
+ * Checks the key with Everhour and stores it in the Keychain. A key of another
+ * account than the one whose data Linday holds fails with `EverhourOtherAccount`
+ * unless `startClean`, which forgets that data first.
+ */
 export class ConnectEverhour extends Command.Service<ConnectEverhour>()("data/ConnectEverhour", {
-  args: { apiKey: Schema.Redacted(Schema.String) },
+  args: { apiKey: Schema.Redacted(Schema.String), startClean: Schema.Boolean },
   success: Schema.Void,
-  error: Schema.Union([EverhourError, SecretUnavailable, EverhourDesktopOnly]),
+  error: Schema.Union([EverhourError, SecretUnavailable, EverhourDesktopOnly, EverhourOtherAccount]),
 }) {
   static readonly layer = this.toLayer(
     EverhourSync.useSync(
       (everhour) =>
-        ({ apiKey }: { readonly apiKey: Redacted.Redacted<string> }) =>
-          everhour.connect(Redacted.value(apiKey)),
+        ({ apiKey, startClean }: { readonly apiKey: Redacted.Redacted<string>; readonly startClean: boolean }) =>
+          everhour.connect(Redacted.value(apiKey), { startClean }),
     ),
   );
 }
 
-/** Stops Everhour's timer when linday runs it, then forgets the key. */
-export class DisconnectEverhour extends Command.Service<DisconnectEverhour>()("data/DisconnectEverhour") {
+/** Stops Everhour's timer when linday runs it, then forgets the key; fails, changing nothing, when the timer cannot be stopped. */
+export class DisconnectEverhour extends Command.Service<DisconnectEverhour>()("data/DisconnectEverhour", {
+  error: EverhourTimerNotStopped,
+}) {
   static readonly layer = this.toLayer(EverhourSync.useSync((everhour) => () => everhour.disconnect));
+}
+
+/** Disconnects although Everhour's timer could not be stopped: it runs on in Everhour. */
+export class DisconnectEverhourAnyway extends Command.Service<DisconnectEverhourAnyway>()("data/DisconnectEverhourAnyway") {
+  static readonly layer = this.toLayer(EverhourSync.useSync((everhour) => () => everhour.disconnectAnyway));
 }
 
 /** Reads Everhour's day totals and time off of older days, for the balance. */

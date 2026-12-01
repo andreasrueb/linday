@@ -1,4 +1,6 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -22,6 +24,9 @@ import { ownTimeOff } from "./timeOff";
  * a record says why it is locked in `lockReasons` (`date`, `completed_task`).
  */
 
+/** The longest wait a `Retry-After` is taken for; a longer one is waited in turns. */
+const RETRY_AFTER_LONGEST_MS = 60 * 60_000;
+
 const EVERHOUR_API_URL = "https://api.everhour.com";
 
 export interface EverhourUser {
@@ -40,7 +45,8 @@ export interface TimeRecord {
   readonly locked: boolean;
   /** Why it is locked, as Everhour names it: `date` (the team's policy closed the day), `completed_task`, ... */
   readonly lockReasons: ReadonlyArray<string>;
-  readonly history: ReadonlyArray<HistoryEntry & { readonly previousTime: number | null }>;
+  /** `null`: the answer had none, so what the record went through is not known (not: nothing). */
+  readonly history: ReadonlyArray<HistoryEntry & { readonly previousTime: number | null }> | null;
 }
 
 /** The user's running Everhour timer. */
@@ -52,7 +58,9 @@ export interface RunningTimer {
 }
 
 /**
- * `unauthorized`: the key is wrong or revoked. `dateLocked`: the team's
+ * `unauthorized`: the key is wrong or revoked (401, or 403 to `/users/me`,
+ * which any valid key may read). `forbidden`: a 403 elsewhere: the key may
+ * have been revoked since, or the user's role may not do this. `dateLocked`: the team's
  * policy closed the day for changes; days only get older, so it stays so.
  * `locked`: the time is locked for another reason (a completed task, an
  * approved timesheet), or one not told. `rejected`:
@@ -61,9 +69,40 @@ export interface RunningTimer {
  * have happened. `invalidResponse`: an answer this client does not understand.
  */
 export class EverhourError extends Schema.TaggedError<EverhourError>()("EverhourError", {
-  reason: Schema.Literals(["unauthorized", "dateLocked", "locked", "rejected", "unavailable", "invalidResponse"]),
+  reason: Schema.Literals([
+    "unauthorized",
+    "forbidden",
+    "dateLocked",
+    "locked",
+    "rejected",
+    "unavailable",
+    "invalidResponse",
+  ]),
   message: Schema.String,
+  /** The HTTP status of an answer Everhour gave, if any. */
+  status: Schema.optional(Schema.Number),
+  /** How long Everhour asked to wait before the next request (429 with `Retry-After`). */
+  retryAfterMs: Schema.optional(Schema.Number),
 }) {}
+
+/** Whether Everhour refused the user access to this, rather than failing: 403 or 404. */
+export const isNoAccess = (error: EverhourError) => error.status === 403 || error.status === 404;
+
+/**
+ * The wait a `Retry-After` header asks for, in milliseconds: delta seconds or
+ * an HTTP date. `null` without a header or one that is neither; never more
+ * than an hour, never less than nothing.
+ */
+export const retryAfterMs = (header: string | undefined, nowMs: number): number | null => {
+  const value = header?.trim() ?? "";
+  if (value === "") return null;
+  const ms = /^\d+$/.test(value)
+    ? Number(value) * 1000
+    : Option.match(DateTime.make(value), { onNone: () => null, onSome: (at) => DateTime.toEpochMillis(at) - nowMs });
+  return ms === null || Number.isNaN(ms) ? null : Math.min(RETRY_AFTER_LONGEST_MS, Math.max(0, ms));
+};
+
+const minutesOf = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
 
 export type EverhourKey = Redacted.Redacted<string>;
 
@@ -130,14 +169,40 @@ export class EverhourApi extends Context.Service<
           ),
         );
         const json = yield* response.json.pipe(Effect.orElseSucceed(() => null));
-        if (response.status === 401 || response.status === 403) {
-          return yield* new EverhourError({ reason: "unauthorized", message: "Everhour did not accept the API key." });
+        const status = response.status;
+        if (status === 401) {
+          return yield* new EverhourError({
+            reason: "unauthorized",
+            status,
+            message:
+              "Everhour did not accept the API key. Copy it again from Everhour (Settings, My profile), then disconnect and connect with it.",
+          });
         }
-        if (response.status === 429 || response.status >= 500) {
-          return yield* new EverhourError({ reason: "unavailable", message: `Everhour is not available (${response.status}).` });
+        if (status === 403) {
+          return yield* new EverhourError({
+            reason: "forbidden",
+            status,
+            message:
+              "Everhour denied access (403). If your API key was changed or revoked, disconnect and connect with the new one; otherwise your Everhour role does not allow this.",
+          });
         }
-        if (response.status >= 400) {
-          return yield* errorOf(response.status, json);
+        if (status === 429) {
+          const waitMs = retryAfterMs(response.headers["retry-after"], yield* Clock.currentTimeMillis);
+          return yield* new EverhourError({
+            reason: "unavailable",
+            status,
+            ...(waitMs === null ? {} : { retryAfterMs: waitMs }),
+            message:
+              waitMs === null
+                ? "Everhour asks Linday to send fewer requests (429). Linday tries again later."
+                : `Everhour asks Linday to send fewer requests (429). Linday tries again in ${minutesOf(waitMs)} min.`,
+          });
+        }
+        if (status >= 500) {
+          return yield* new EverhourError({ reason: "unavailable", status, message: `Everhour is not available (${status}).` });
+        }
+        if (status >= 400) {
+          return yield* errorOf(status, json);
         }
         return yield* Schema.decodeUnknownEffect(result)(json).pipe(
           Effect.mapError((error) => new EverhourError({ reason: "invalidResponse", message: error.message })),
@@ -146,7 +211,14 @@ export class EverhourApi extends Context.Service<
 
       return EverhourApi.of({
         me: Effect.fn("EverhourApi.me")(function* (key: EverhourKey) {
-          const user = yield* call(key, HttpClientRequest.get("/users/me"), UserNode);
+          // Any valid key may read its own user: a 403 here is a wrong key, as Everhour answers one.
+          const user = yield* call(key, HttpClientRequest.get("/users/me"), UserNode).pipe(
+            Effect.mapError((error) =>
+              error.reason === "forbidden"
+                ? new EverhourError({ reason: "unauthorized", status: 403, message: "Everhour did not accept the API key." })
+                : error,
+            ),
+          );
           return { id: user.id, name: user.name, teamName: user.team?.name ?? "" };
         }),
         searchTasks: Effect.fn("EverhourApi.searchTasks")(function* (key: EverhourKey, query: string) {
@@ -238,14 +310,14 @@ const ErrorBody = Schema.Struct({
 /** The error of a refused request (4xx other than 401 and 403), with Everhour's own words. */
 export const errorOf = (status: number, json: unknown): EverhourError => {
   const body = Schema.decodeUnknownOption(ErrorBody)(json);
-  if (Option.isNone(body)) return new EverhourError({ reason: "rejected", message: `HTTP ${status}` });
+  if (Option.isNone(body)) return new EverhourError({ reason: "rejected", status, message: `HTTP ${status}` });
   const fields = Object.entries(body.value.errors ?? {}).flatMap(([field, text]) =>
     typeof text === "string" ? [{ field, text }] : [],
   );
   const onDate = fields.find((entry) => entry.field === "date");
-  if (onDate !== undefined) return new EverhourError({ reason: "dateLocked", message: onDate.text });
+  if (onDate !== undefined) return new EverhourError({ reason: "dateLocked", status, message: onDate.text });
   const message = fields.length > 0 ? fields.map((entry) => entry.text).join(" ") : body.value.message;
-  return new EverhourError({ reason: /locked/i.test(message) ? "locked" : "rejected", message });
+  return new EverhourError({ reason: /locked/i.test(message) ? "locked" : "rejected", status, message });
 };
 
 const UserNode = Schema.Struct({
@@ -271,7 +343,7 @@ const HistoryNode = Schema.Struct({
   previousTime: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 
-const RecordNode = Schema.Struct({
+export const RecordNode = Schema.Struct({
   id: Schema.Number,
   time: Schema.Number,
   date: Schema.String,
@@ -281,7 +353,7 @@ const RecordNode = Schema.Struct({
   history: Schema.optional(Schema.NullOr(Schema.Array(HistoryNode))),
 });
 
-const normalizeRecord = (record: typeof RecordNode.Type): TimeRecord => ({
+export const normalizeRecord = (record: typeof RecordNode.Type): TimeRecord => ({
   id: record.id,
   taskId: record.task?.id ?? null,
   taskName: record.task?.name ?? null,
@@ -289,14 +361,14 @@ const normalizeRecord = (record: typeof RecordNode.Type): TimeRecord => ({
   seconds: record.time,
   locked: record.isLocked === true,
   lockReasons: record.lockReasons ?? [],
-  history: (record.history ?? []).map((entry) => ({
+  history: (record.history ?? null)?.map((entry) => ({
     id: entry.id,
     action: entry.action,
     time: entry.time,
     createdAt: entry.createdAt,
     createdBy: entry.createdBy,
     previousTime: entry.previousTime ?? null,
-  })),
+  })) ?? null,
 });
 
 const TimerNode = Schema.Struct({

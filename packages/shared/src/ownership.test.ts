@@ -82,16 +82,21 @@ test("the user cannot finish a task whose completion is locked; its integration 
   ]);
 });
 
-test("time owned by an integration cannot be edited or deleted with its task by the user", () => {
+test("time owned by an integration cannot be edited or deleted by the user, but goes with its task", () => {
   const entry = { ...interval("e1", "a", "2026-11-02T09:00", "2026-11-02T10:00"), source: "integration" as const };
   const ctx = context([snapshot(task("a", { status: "started" }), { entries: [entry] })], {
     ownership: owning({ entries: new Map([["e1", { integrationId: "everhour", mode: "locked" }]]) }),
   });
   const ownedEntry = { _tag: "OwnedByIntegration", target: { _tag: "Entry", entryId: "e1" }, integrationId: "everhour" };
   expect([
-    rejection({ _tag: "DeleteTask", taskId: "a" }, ctx, env(NOW)),
     rejection({ _tag: "DeleteTimeEntry", entryId: "e1" }, ctx, env(NOW)),
+    rejection(
+      { _tag: "EditTimeEntry", entryId: "e1", time: { _tag: "Interval", startedAtMs: at("2026-11-02T09:00"), endedAtMs: at("2026-11-02T09:30") } },
+      ctx,
+      env(NOW),
+    ),
   ]).toEqual([ownedEntry, ownedEntry]);
+  expect(changes({ _tag: "DeleteTask", taskId: "a" }, ctx, env(NOW)).map((c) => c._tag)).toEqual(["DeleteTask"]);
   expect(changes({ _tag: "DeleteTimeEntry", entryId: "e1" }, ctx, env(NOW, everhour)).map((c) => c._tag)).toEqual([
     "DeleteEntry",
   ]);

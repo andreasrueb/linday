@@ -112,21 +112,31 @@ export const runEntries = (
   );
 
 /**
- * Whether a correction whose answer was lost reached Everhour: an `ADD` or
- * `EDIT` of exactly that change by the user since it was sent.
+ * Whether a correction whose answer was lost reached Everhour, from its
+ * record's history. Nothing identifies the write itself, so it is told only
+ * when the history leaves no doubt: of the user's `ADD` and `EDIT` entries
+ * since the correction (after history entry `after`, the newest before it was
+ * sent; for one sent before linday noted that, from the time `since`), none
+ * means it did not arrive, and exactly one of exactly that change means it
+ * did. Anything else (several, another amount, no history at all, `deltaS` 0
+ * for a timer run whose booking could not be read) is `unknown`: sending it
+ * again could book it twice, and taking it as sent could lose it.
  */
-export const pendingArrived = (
-  history: ReadonlyArray<HistoryEntry>,
-  pending: { readonly deltaS: number; readonly since: string },
+export const pendingOutcome = (
+  history: ReadonlyArray<HistoryEntry> | null,
+  pending: { readonly deltaS: number; readonly since: string; readonly after: number | null },
   userId: number,
-): boolean =>
-  history.some(
+): "arrived" | "missing" | "unknown" => {
+  if (history === null || pending.deltaS === 0) return "unknown";
+  const mine = history.filter(
     (entry) =>
       (entry.action === "ADD" || entry.action === "EDIT") &&
       entry.createdBy === userId &&
-      entry.time === pending.deltaS &&
-      entry.createdAt >= pending.since,
+      (pending.after === null ? entry.createdAt >= pending.since : entry.id > pending.after),
   );
+  if (mine.length === 0) return "missing";
+  return mine.length === 1 && mine[0]!.time === pending.deltaS ? "arrived" : "unknown";
+};
 
 /** A UTC instant as Everhour writes it (`2026-11-12 16:16:19`). */
 export const everhourStamp = (ms: number): string =>

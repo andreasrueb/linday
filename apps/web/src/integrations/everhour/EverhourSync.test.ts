@@ -8,6 +8,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
+import { SqliteMigrator } from "@effect/sql-sqlite-wasm";
+import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Admin } from "@/data/Admin";
 import { Commands } from "@/data/Commands";
@@ -15,6 +17,7 @@ import { Reads } from "@/data/Reads";
 import { IntegrationHooks, IssueFollower } from "@/data/integrations";
 import { SecretVault } from "@/data/secrets";
 import { StorageGuard } from "@/data/StorageGuard";
+import { migrations } from "@/data/migrations";
 import { installedIntegrations } from "@/data/services";
 import { setLocalTime, type TestServices, testLayer } from "@/data/testing";
 import { EverhourApi, EverhourError, type EverhourKey, type TimeRecord } from "./EverhourApi";
@@ -40,7 +43,10 @@ type Call =
 
 /** An Everhour account the tests change between syncs; behaves as checked on 2026-11-12. */
 interface Everhour {
-  records: Array<TimeRecord & { taskId: string }>;
+  /** The accounts, by API key. */
+  users: Record<string, { id: number; name: string; teamName: string }>;
+  /** Records of every user; `userId` absent: the user `ME`. */
+  records: Array<TimeRecord & { taskId: string; userId?: number }>;
   timer: { taskId: string; day: string; startedMs: number } | null;
   /** Days locked for a reason that can lift (a completed task, an approved timesheet). */
   lockedDays: string[];
@@ -50,8 +56,16 @@ interface Everhour {
   down: boolean;
   /** Every call is refused as if the key were revoked. */
   revoked: boolean;
+  /** Until when every call is answered 429 with `Retry-After`. */
+  limitedUntilMs: number;
+  /** How many requests reached Everhour. */
+  requests: number;
   /** Calls that happen, but whose answer is lost. */
   loseAnswer: Array<"addTime" | "startTimer">;
+  /** Calls lost on the way: they never reach Everhour. */
+  loseRequest: Array<"addTime">;
+  /** Records come back without their history (`null`, as `normalizeRecord` reads it). */
+  dropHistory: boolean;
   /** Runs inside the next `setTime`, before it writes: a change made in Everhour meanwhile. */
   beforeSet: (() => void) | null;
   /** Runs inside the next `addTime`, after it wrote: a change made in linday meanwhile. */
@@ -61,7 +75,7 @@ interface Everhour {
   /** The user's approved time off. */
   timeOff: TimeOffEntry[];
   /** How the time-off answer fails while everything else works; `null`: it does not. */
-  timeOffFails: "unauthorized" | "invalidResponse" | null;
+  timeOffFails: "forbidden" | "notFound" | "unavailable" | "invalidResponse" | null;
   /** The ranges time off was asked for. */
   timeOffAsked: Array<{ from: string; to: string }>;
   /** The writes Everhour accepted, in order. */
@@ -71,13 +85,18 @@ interface Everhour {
 }
 
 const everhour = (): Everhour => ({
+  users: { [KEY]: { id: ME, name: "Test User", teamName: "Acme" } },
   records: [],
   timer: null,
   lockedDays: [],
   closedBefore: null,
   down: false,
   revoked: false,
+  limitedUntilMs: 0,
+  requests: 0,
   loseAnswer: [],
+  loseRequest: [],
+  dropHistory: false,
   beforeSet: null,
   duringAdd: null,
   duringStart: null,
@@ -93,8 +112,8 @@ let nextId = 1;
 const nameOf = (taskId: string) => TASKS.find((task) => task.id === taskId)?.name ?? taskId;
 
 /** Adds to the record of a task and day, as `POST /time` and a stopped timer do. */
-const book = (ev: Everhour, taskId: string, day: string, seconds: number, action: string, now: number) => {
-  let record = ev.records.find((r) => r.taskId === taskId && r.day === day);
+const book = (ev: Everhour, taskId: string, day: string, seconds: number, action: string, now: number, user = ME) => {
+  let record = ev.records.find((r) => r.taskId === taskId && r.day === day && (r.userId ?? ME) === user);
   if (record === undefined) {
     record = {
       id: nextId++,
@@ -105,6 +124,7 @@ const book = (ev: Everhour, taskId: string, day: string, seconds: number, action
       locked: false,
       lockReasons: [],
       history: [],
+      ...(user === ME ? {} : { userId: user }),
     };
     ev.records.push(record);
   }
@@ -112,8 +132,8 @@ const book = (ev: Everhour, taskId: string, day: string, seconds: number, action
     ...record,
     seconds: record.seconds + seconds,
     history: [
-      ...record.history,
-      { id: nextId++, action, time: seconds, createdAt: everhourStamp(now), createdBy: ME, previousTime: record.seconds },
+      ...record.history!,
+      { id: nextId++, action, time: seconds, createdAt: everhourStamp(now), createdBy: user, previousTime: record.seconds },
     ],
   };
   ev.records = ev.records.map((r) => (r.id === record.id ? updated : r));
@@ -152,12 +172,23 @@ const stopTimer = (ev: Everhour, now: number) => {
 };
 
 const fakeEverhour = (ev: Everhour) => {
-  const reach = (key: EverhourKey) =>
-    ev.down
-      ? Effect.fail(new EverhourError({ reason: "unavailable", message: "Everhour is not available (503)." }))
-      : Redacted.value(key) === KEY && !ev.revoked
-        ? Effect.void
-        : Effect.fail(new EverhourError({ reason: "unauthorized", message: "Everhour did not accept the API key." }));
+  const reach = Effect.fnUntraced(function* (key: EverhourKey) {
+    const user = ev.users[Redacted.value(key)];
+    if (ev.down) return yield* new EverhourError({ reason: "unavailable", message: "Everhour is not available (503)." });
+    ev.requests++;
+    const now = yield* Clock.currentTimeMillis;
+    if (now < ev.limitedUntilMs) {
+      const retryAfterMs = Math.ceil((ev.limitedUntilMs - now) / 1000) * 1000;
+      return yield* new EverhourError({ reason: "unavailable", status: 429, retryAfterMs, message: "Too many requests (429)." });
+    }
+    if (user === undefined || ev.revoked) {
+      return yield* new EverhourError({ reason: "unauthorized", message: "Everhour did not accept the API key." });
+    }
+    return user;
+  });
+  /** A record as Everhour answers it, with or without its history. */
+  const answered = (record: TimeRecord & { taskId: string }) =>
+    withLock(ev, ev.dropHistory ? { ...record, history: null } : record);
   const answer = <A>(call: "addTime" | "startTimer", value: A) => {
     if (!ev.loseAnswer.includes(call)) return Effect.succeed(value);
     ev.loseAnswer = ev.loseAnswer.filter((c) => c !== call);
@@ -172,22 +203,30 @@ const fakeEverhour = (ev: Everhour) => {
     EverhourApi,
     EverhourApi.of({
       me: Effect.fn("fake.me")(function* (key: EverhourKey) {
-        yield* reach(key);
-        return { id: ME, name: "Test User", teamName: "Acme" };
+        return yield* reach(key);
       }),
       searchTasks: Effect.fn("fake.searchTasks")(function* (key: EverhourKey, query: string) {
         yield* reach(key);
         return TASKS.filter((task) => task.name.includes(query));
       }),
-      records: Effect.fn("fake.records")(function* (key: EverhourKey, _userId: number, from: string, to: string) {
+      records: Effect.fn("fake.records")(function* (key: EverhourKey, userId: number, from: string, to: string) {
         yield* reach(key);
-        return ev.records.filter((r) => r.day >= from && r.day <= to).map((r) => withLock(ev, r));
+        return ev.records.filter((r) => r.day >= from && r.day <= to && (r.userId ?? ME) === userId).map(answered);
       }),
       timeOff: Effect.fn("fake.timeOff")(function* (key: EverhourKey, _userId: number, from: string, to: string) {
         yield* reach(key);
         ev.timeOffAsked.push({ from, to });
-        if (ev.timeOffFails !== null) {
-          return yield* new EverhourError({ reason: ev.timeOffFails, message: "Access denied." });
+        switch (ev.timeOffFails) {
+          case null:
+            break;
+          case "forbidden":
+            return yield* new EverhourError({ reason: "forbidden", status: 403, message: "Everhour denied access (403)." });
+          case "notFound":
+            return yield* new EverhourError({ reason: "rejected", status: 404, message: "HTTP 404" });
+          case "unavailable":
+            return yield* new EverhourError({ reason: "unavailable", status: 503, message: "Everhour is not available (503)." });
+          case "invalidResponse":
+            return yield* new EverhourError({ reason: "invalidResponse", message: "Everhour's time off could not be read." });
         }
         return ev.timeOff.filter((entry) => entry.endDay >= from && entry.startDay <= to);
       }),
@@ -198,13 +237,17 @@ const fakeEverhour = (ev: Everhour) => {
           ev.refused.push({ call: "add", task: entry.taskId, day: entry.day, seconds: entry.seconds });
           return yield* reasons.includes("date") ? tooOld : locked;
         }
+        if (ev.loseRequest.includes("addTime")) {
+          ev.loseRequest = ev.loseRequest.filter((c) => c !== "addTime");
+          return yield* new EverhourError({ reason: "unavailable", message: "The request was lost." });
+        }
         const now = yield* Clock.currentTimeMillis;
-        const record = book(ev, entry.taskId, entry.day, entry.seconds, "ADD", now);
+        const record = book(ev, entry.taskId, entry.day, entry.seconds, "ADD", now, entry.userId);
         ev.calls.push({ call: "add", task: entry.taskId, day: entry.day, seconds: entry.seconds });
         const during = ev.duringAdd;
         ev.duringAdd = null;
         if (during !== null) yield* during;
-        return yield* answer("addTime", record);
+        return yield* answer("addTime", answered(record));
       }),
       setTime: Effect.fn("fake.setTime")(function* (key: EverhourKey, recordId: number, seconds: number) {
         yield* reach(key);
@@ -216,9 +259,9 @@ const fakeEverhour = (ev: Everhour) => {
           return yield* locked;
         }
         const now = yield* Clock.currentTimeMillis;
-        const updated = book(ev, record.taskId, record.day, seconds - record.seconds, "EDIT", now);
+        const updated = book(ev, record.taskId, record.day, seconds - record.seconds, "EDIT", now, record.userId);
         ev.calls.push({ call: "set", task: record.taskId, day: record.day, seconds });
-        return updated;
+        return answered(updated);
       }),
       currentTimer: Effect.fn("fake.currentTimer")(function* (key: EverhourKey) {
         yield* reach(key);
@@ -261,13 +304,19 @@ const run = <A, E>(
   effect: Effect.Effect<A, E, EverhourSync | TestServices>,
   vault: Layer.Layer<SecretVault> = keychain,
   follower: Layer.Layer<never, never, TestServices> = Layer.empty,
+  migrations?: Migrator.Loader,
 ): Promise<A> =>
   Effect.runPromise(
     effect.pipe(
       Effect.provide(
         EverhourSync.layer.pipe(
           Layer.provide(follower),
-          Layer.provideMerge(testLayer({ hooks: IntegrationHooks.fromLinks.pipe(Layer.provide(installedIntegrations)) })),
+          Layer.provideMerge(
+            testLayer({
+              hooks: IntegrationHooks.fromLinks.pipe(Layer.provide(installedIntegrations)),
+              ...(migrations === undefined ? {} : { migrations }),
+            }),
+          ),
           Layer.provide(Layer.mergeAll(fakeEverhour(ev), vault)),
         ),
       ),
@@ -1739,9 +1788,9 @@ test("time off that cannot be read stays as it was and is named as a problem unt
       yield* sync.sync;
       const problemOf = Effect.map(sync.connection, (c) => Option.getOrNull(Option.map(c, (c) => c.lastError)));
 
-      // Everhour now refuses the time off (a changed role) and would answer with none.
+      // Everhour fails to answer for the time off, and would answer with none.
       yield* at(`${DAY}T10:30`);
-      ev.timeOffFails = "unauthorized";
+      ev.timeOffFails = "unavailable";
       ev.timeOff = [];
       yield* entry("e1", "a", `${DAY}T10:00`, `${DAY}T10:20`);
       yield* sync.sync;
@@ -1764,7 +1813,7 @@ test("time off that cannot be read stays as it was and is named as a problem unt
       return { denied, stillSaid, unreadable, after: { saved: yield* savedTimeOff, problem: yield* problemOf } };
     }),
   );
-  const problem = "Time off could not be read from Everhour, so it may be out of date. (Access denied.)";
+  const problem = "Time off could not be read from Everhour, so it may be out of date. (Everhour is not available (503).)";
   expect(result).toEqual({
     denied: { saved: ["everhour:1 2026-11-27 full"], problem, reachable: true },
     stillSaid: problem,
@@ -1774,6 +1823,66 @@ test("time off that cannot be read stays as it was and is named as a problem unt
   // The time tracked meanwhile was sent all the same.
   expect(ev.calls).toEqual([{ call: "add", task: "ev:241", day: DAY, seconds: 1_200 }]);
   expect(ev.timeOffAsked).toHaveLength(4);
+});
+
+test("an account Everhour does not let read time off (403, 404) keeps tracking: no problem, a calm note, saved time off kept", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      ev.timeOff = [off("1", "2026-11-27")];
+      const sync = yield* connect;
+      yield* sync.sync;
+      const seen = Effect.gen(function* () {
+        const connection = Option.getOrThrow(yield* sync.connection);
+        return {
+          lastError: connection.lastError,
+          unavailable: connection.timeOffUnavailable === true,
+          saved: yield* savedTimeOff,
+        };
+      });
+      yield* at(`${DAY}T10:30`);
+      ev.timeOffFails = "forbidden";
+      yield* entry("e1", "a", `${DAY}T10:00`, `${DAY}T10:20`);
+      yield* sync.sync;
+      const forbidden = yield* seen;
+      yield* at(`${DAY}T11:30`);
+      ev.timeOffFails = "notFound";
+      yield* sync.sync;
+      const notFound = yield* seen;
+      // Access is given: the note goes, and time off is read again.
+      yield* at(`${DAY}T12:30`);
+      ev.timeOffFails = null;
+      ev.timeOff = [off("2", "2026-12-04")];
+      yield* sync.sync;
+      return { forbidden, notFound, granted: yield* seen };
+    }),
+  );
+  const denied = { lastError: null, unavailable: true, saved: ["everhour:1 2026-11-27 full"] };
+  expect(result).toEqual({
+    forbidden: denied,
+    notFound: denied,
+    granted: { lastError: null, unavailable: false, saved: ["everhour:2 2026-12-04 full"] },
+  });
+  expect(ev.calls).toEqual([{ call: "add", task: "ev:241", day: DAY, seconds: 1_200 }]);
+});
+
+test("reading history for an account that may not read time off still fills the day totals", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      addInEverhour(ev, "ev:241", "2026-05-04", 3_600, ms("2026-05-04T18:00"));
+      const sync = yield* connect;
+      ev.timeOffFails = "forbidden";
+      const read = yield* sync.readHistory("2026-05-01", "2026-05-31");
+      return { read, may: (yield* dayTotals).filter((row) => row.day.startsWith("2026-05") && row.seconds > 0) };
+    }),
+  );
+  expect(result).toEqual({ read: { days: 31 }, may: [{ day: "2026-05-04", seconds: 3_600 }] });
 });
 
 test("disconnecting removes Everhour's time off and leaves another source's; reconnecting reads it again at once", async () => {
@@ -1882,7 +1991,7 @@ test("a history read that fails writes nothing of that month, and one without a 
       const unconnected = yield* Effect.flip(sync.readHistory("2026-05-01", "2026-05-31"));
       yield* sync.connect(KEY);
       addInEverhour(ev, "ev:241", "2026-05-04", 3600, ms("2026-05-04T18:00"));
-      ev.timeOffFails = "unauthorized";
+      ev.timeOffFails = "unavailable";
       const failed = yield* Effect.flip(sync.readHistory("2026-05-01", "2026-05-31"));
       const totals = yield* dayTotals;
       return {
@@ -2100,4 +2209,543 @@ test("time a task booked before it moved to another Everhour task is not taken i
     { task: "ev:ops7", day: DAY, seconds: 1_800 },
   ]);
   expect({ tasks, asked }).toEqual({ tasks: [{ id: "a", presence: "listed" }], asked: [] });
+});
+
+// ---- reconnects, other accounts, remapped tasks, uncertain writes -----------
+
+const FRIDAY = "2026-11-13";
+const MONDAY = "2026-11-16";
+const OTHER_KEY = "everhour_other_key";
+const OTHER = 8;
+
+test("time tracked while disconnected on a day that had nothing booked yet is sent after reconnecting", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${FRIDAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${FRIDAY}T09:00`, `${FRIDAY}T09:30`);
+      yield* sync.sync;
+      yield* sync.disconnect;
+      yield* at(`${MONDAY}T12:00`);
+      yield* entry("e2", "a", `${MONDAY}T09:00`, `${MONDAY}T09:45`);
+      yield* sync.connect(KEY);
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "add", task: "ev:241", day: FRIDAY, seconds: 1_800 },
+    { call: "add", task: "ev:241", day: MONDAY, seconds: 2_700 },
+  ]);
+});
+
+test("another Everhour account starts clean only when the user agrees: nothing of the first account's is sent, kept or counted", async () => {
+  const ev = everhour();
+  ev.users[OTHER_KEY] = { id: OTHER, name: "Other User", teamName: "Acme" };
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T11:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      addInEverhour(ev, "ev:241", "2026-10-05", 3_600, ms("2026-10-05T18:00"));
+      addInEverhour(ev, "ev:241", DAY, 600, ms(`${DAY}T08:00`));
+      yield* sync.readHistory("2026-10-01", "2026-10-31");
+      yield* sync.sync;
+      // A correction whose answer is lost, still to be looked up when the account goes.
+      ev.loseAnswer = ["addTime"];
+      yield* entry("e1", "a", `${DAY}T10:00`, `${DAY}T10:25`);
+      yield* sync.sync;
+      yield* sync.disconnect;
+
+      const refused = yield* Effect.flip(sync.connect(OTHER_KEY));
+      const unchanged = { connection: yield* sync.connection, totals: (yield* dayTotals).filter((r) => r.seconds > 0) };
+      yield* sync.connect(OTHER_KEY, { startClean: true });
+      const cleaned = yield* entriesOf("a");
+      yield* sync.sync;
+      // The second account's own time from here on is sent to it.
+      yield* entry("e2", "a", `${DAY}T10:30`, `${DAY}T10:40`);
+      yield* sync.sync;
+      return {
+        refused: { tag: refused._tag, message: refused.message },
+        unchanged: { connected: Option.isSome(unchanged.connection), totals: unchanged.totals },
+        cleaned,
+        after: {
+          user: Option.map(yield* sync.connection, (c) => c.userName),
+          totals: (yield* dayTotals).filter((row) => row.seconds > 0),
+          entries: yield* entriesOf("a"),
+          bookings: yield* bookings,
+        },
+      };
+    }),
+  );
+  expect(result).toEqual({
+    refused: {
+      tag: "EverhourOtherAccount",
+      message:
+        "This key belongs to Other User (Acme), but Linday holds the Everhour data of Test User (Acme). Connecting starts clean: Linday forgets which Everhour task 1 task books to, what it booked on 0 days, 1 day with changes not sent yet (they are sent to neither account), and Everhour's totals of 43 days in your balance. Nothing changes in Everhour, and the time you tracked so far is not sent to Other User.",
+    },
+    unchanged: { connected: false, totals: [{ day: "2026-10-05", seconds: 3_600 }, { day: DAY, seconds: 600 }] },
+    // The first account's time pulled into linday goes with it.
+    cleaned: [{ id: "e1", durationMs: 1_500_000, source: "manual" }],
+    after: {
+      user: Option.some("Other User"),
+      totals: [{ day: DAY, seconds: 600 }],
+      entries: [
+        { id: "e1", durationMs: 1_500_000, source: "manual" },
+        { id: "e2", durationMs: 600_000, source: "manual" },
+      ],
+      bookings: [{ taskId: "a", day: DAY, bookedS: 2_100, state: "synced" }],
+    },
+  });
+  // The second account got only the time tracked after it was connected.
+  expect(ev.records.filter((r) => r.userId === OTHER).map((r) => ({ task: r.taskId, day: r.day, seconds: r.seconds }))).toEqual([
+    { task: "ev:241", day: DAY, seconds: 600 },
+  ]);
+});
+
+test("time taken back after a task moved to another Everhour task comes off where it was booked; new time goes to the new one", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", "2026-11-05T09:00", "2026-11-05T10:00");
+      yield* sync.sync;
+      addInEverhour(ev, "ev:ops7", "2026-11-05", 7_200, ms("2026-11-05T18:00"));
+      yield* sync.chooseTask("a", TASKS[2]!);
+      yield* exec({ _tag: "EditTimeEntry", entryId: "e1", time: { _tag: "Interval", startedAtMs: ms("2026-11-05T09:00"), endedAtMs: ms("2026-11-05T09:30") } });
+      yield* entry("e2", "a", `${DAY}T09:00`, `${DAY}T09:20`);
+      yield* sync.sync;
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "add", task: "ev:241", day: "2026-11-05", seconds: 3_600 },
+    { call: "set", task: "ev:241", day: "2026-11-05", seconds: 1_800 },
+    { call: "add", task: "ev:ops7", day: DAY, seconds: 1_200 },
+  ]);
+  expect(timesheet(ev)).toEqual([
+    { task: "ev:241", day: "2026-11-05", seconds: 1_800 },
+    { task: "ev:ops7", day: "2026-11-05", seconds: 7_200 },
+    { task: "ev:ops7", day: DAY, seconds: 1_200 },
+  ]);
+});
+
+test("time counted as booked at the first connection is taken back from the Everhour task it booked to then, not the one chosen later", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      yield* entry("e1", "a", "2026-11-05T09:00", "2026-11-05T10:00");
+      // Tracked before linday was connected, so already in Everhour, where linday matches it by key.
+      addInEverhour(ev, "ev:241", "2026-11-05", 3_600, ms("2026-11-05T18:00"));
+      addInEverhour(ev, "ev:ops7", "2026-11-05", 7_200, ms("2026-11-05T18:00"));
+      const sync = yield* connect;
+      yield* entry("e2", "a", `${DAY}T09:00`, `${DAY}T09:20`);
+      yield* sync.sync;
+      yield* sync.chooseTask("a", TASKS[2]!);
+      yield* exec({ _tag: "DeleteTimeEntry", entryId: "e1" });
+      yield* sync.sync;
+    }),
+  );
+  expect(timesheet(ev)).toEqual([
+    { task: "ev:241", day: "2026-11-05", seconds: 0 },
+    { task: "ev:ops7", day: "2026-11-05", seconds: 7_200 },
+    { task: "ev:241", day: DAY, seconds: 1_200 },
+  ]);
+});
+
+test("time to take back that was booked to two Everhour tasks comes off both, each its own part", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T07:00`, `${DAY}T07:30`);
+      yield* sync.sync;
+      yield* sync.chooseTask("a", TASKS[2]!);
+      yield* entry("e2", "a", `${DAY}T08:00`, `${DAY}T08:20`);
+      yield* sync.sync;
+      // Others' time on the new Everhour task stays where it is.
+      addInEverhour(ev, "ev:ops7", DAY, 900, ms(`${DAY}T08:30`));
+      yield* exec({ _tag: "DeleteTask", taskId: "a" });
+      yield* sync.sync;
+      return (yield* bookings).filter((row) => row.taskId === "a");
+    }),
+  );
+  expect(timesheet(ev)).toEqual([
+    { task: "ev:241", day: DAY, seconds: 0 },
+    { task: "ev:ops7", day: DAY, seconds: 900 },
+  ]);
+  expect(result).toEqual([{ taskId: "a", day: DAY, bookedS: 0, state: "synced" }]);
+});
+
+test("a lost answer that the record's history cannot settle is not sent again: the user checks the day", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T11:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      ev.loseAnswer = ["addTime"];
+      ev.dropHistory = true;
+      yield* entry("e1", "a", `${DAY}T10:00`, `${DAY}T10:25`);
+      yield* sync.sync;
+      yield* at(`${DAY}T11:01`);
+      yield* sync.sync;
+      // A later change on the day does not send it either.
+      yield* exec({ _tag: "EditTimeEntry", entryId: "e1", time: { _tag: "Interval", startedAtMs: ms(`${DAY}T10:00`), endedAtMs: ms(`${DAY}T10:26`) } });
+      yield* sync.syncAll;
+      const asked = (yield* sync.attention).refused.map((day) => ({ day: day.day, note: day.note, retryAtMs: day.retryAtMs }));
+      // The user finds the 25 minutes in Everhour: Leave it. The next change sends only itself.
+      yield* sync.resolve("a", DAY, "accept");
+      yield* exec({ _tag: "EditTimeEntry", entryId: "e1", time: { _tag: "Interval", startedAtMs: ms(`${DAY}T10:00`), endedAtMs: ms(`${DAY}T10:36`) } });
+      ev.dropHistory = false;
+      yield* sync.sync;
+      // Everhour's time shown meanwhile beyond linday's share goes again, which the next sync compares.
+      yield* sync.sync;
+      return { asked, bookings: yield* bookings };
+    }),
+  );
+  expect(result).toEqual({
+    asked: [
+      {
+        day: DAY,
+        note: "Linday cannot tell whether Everhour got its last change of this day (+25 min). Check the day in Everhour: if the change is there, choose Leave it; if not, Try again.",
+        retryAtMs: null,
+      },
+    ],
+    bookings: [{ taskId: "a", day: DAY, bookedS: 2_160, state: "synced" }],
+  });
+  expect(ev.calls).toEqual([
+    { call: "add", task: "ev:241", day: DAY, seconds: 1_500 },
+    { call: "add", task: "ev:241", day: DAY, seconds: 600 },
+  ]);
+});
+
+test("a lost change the user did not find in Everhour is sent again on Try again, once", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T11:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e0", "a", `${DAY}T09:00`, `${DAY}T09:10`);
+      yield* sync.sync;
+      ev.loseRequest = ["addTime"];
+      ev.dropHistory = true;
+      yield* entry("e1", "a", `${DAY}T10:00`, `${DAY}T10:25`);
+      yield* sync.sync;
+      yield* sync.sync;
+      const asked = (yield* sync.attention).refused.length;
+      yield* sync.resolve("a", DAY, "retry");
+      yield* sync.sync;
+      yield* sync.sync;
+      expect(asked).toBe(1);
+    }),
+  );
+  expect(ev.calls).toEqual([
+    { call: "add", task: "ev:241", day: DAY, seconds: 600 },
+    { call: "add", task: "ev:241", day: DAY, seconds: 1_500 },
+  ]);
+});
+
+test("a correction lost on its way is sent again, also when the user added as much by hand just before", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T11:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      addInEverhour(ev, "ev:241", DAY, 1_500, ms(`${DAY}T10:58`));
+      ev.loseRequest = ["addTime"];
+      yield* entry("e1", "a", `${DAY}T10:00`, `${DAY}T10:25`);
+      yield* sync.sync;
+      yield* at(`${DAY}T11:01`);
+      yield* sync.sync;
+    }),
+  );
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 3_000 }]);
+});
+
+test("disconnecting while Everhour's timer cannot be stopped changes nothing; once it can, the timer stops", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      yield* at(`${DAY}T09:30`);
+      ev.down = true;
+      const first = Exit.isFailure(yield* Effect.exit(sync.disconnect));
+      const connected = Option.isSome(yield* sync.connection);
+      ev.down = false;
+      yield* at(`${DAY}T09:40`);
+      yield* sync.disconnect;
+      return { first, connected, running: ev.timer !== null };
+    }),
+  );
+  expect(result).toEqual({ first: true, connected: true, running: false });
+});
+
+test("time pulled from Everhour is Everhour's: the user cannot edit or delete it, deleting its task takes back only linday's own", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T09:00`, `${DAY}T09:30`);
+      yield* sync.sync;
+      addInEverhour(ev, "ev:241", DAY, 900, ms(`${DAY}T12:00`));
+      yield* sync.sync;
+      const commands = yield* Commands;
+      const pulled = `everhour:a:${DAY}`;
+      const refused = [
+        yield* Effect.flip(commands.execute({ _tag: "DeleteTimeEntry", entryId: pulled })),
+        yield* Effect.flip(
+          commands.execute({ _tag: "EditTimeEntry", entryId: pulled, time: { _tag: "Duration", durationMs: 60_000 } }),
+        ),
+      ].map((error) => error.reason);
+      const kept = yield* entriesOf("a");
+      yield* exec({ _tag: "DeleteTask", taskId: "a" });
+      yield* sync.sync;
+      return { refused, kept, after: yield* entriesOf("a") };
+    }),
+  );
+  const owned = { _tag: "OwnedByIntegration", target: { _tag: "Entry", entryId: `everhour:a:${DAY}` }, integrationId: "everhour" };
+  expect(result).toEqual({
+    refused: [owned, owned],
+    kept: [
+      { id: "e1", durationMs: 1_800_000, source: "manual" },
+      { id: `everhour:a:${DAY}`, durationMs: 900_000, source: "integration" },
+    ],
+    after: [],
+  });
+  // linday took back its own 30 minutes; the 15 added in Everhour stay there.
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 900 }]);
+});
+
+test("after a 429 with Retry-After, no request goes to Everhour until the wait is over", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T08:00`, `${DAY}T08:30`);
+      ev.limitedUntilMs = ms(`${DAY}T09:02`);
+      yield* sync.sync;
+      const limited = { requests: ev.requests, lastError: Option.map(yield* sync.connection, (c) => c.lastError) };
+      yield* at(`${DAY}T09:01`);
+      yield* sync.sync;
+      yield* sync.syncAll;
+      const waited = ev.requests;
+      yield* at(`${DAY}T09:02`);
+      yield* sync.sync;
+      return { limited, waited, after: Option.map(yield* sync.connection, (c) => c.lastError) };
+    }),
+  );
+  expect(result).toEqual({
+    limited: { requests: 2, lastError: Option.some("Too many requests (429).") },
+    waited: 2,
+    after: Option.some(null),
+  });
+  expect(ev.calls).toEqual([{ call: "add", task: "ev:241", day: DAY, seconds: 1_800 }]);
+});
+
+test("disconnecting anyway leaves Everhour's timer running there and forgets linday's run", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      ev.down = true;
+      const refused = yield* Effect.flip(sync.disconnect);
+      yield* sync.disconnectAnyway;
+      const sql = yield* SqlClient.SqlClient;
+      return {
+        refused: refused.message,
+        connected: Option.isSome(yield* sync.connection),
+        runs: (yield* sql`SELECT id FROM everhour_timer_runs`).length,
+      };
+    }),
+  );
+  expect(result).toEqual({
+    refused:
+      "Everhour's timer could not be stopped, so Everhour stays connected. (Everhour is not available (503).) Try again once Everhour can be reached, or disconnect anyway and stop the timer in Everhour yourself.",
+    connected: false,
+    runs: 0,
+  });
+  expect(ev.timer?.taskId).toBe("ev:241");
+});
+
+/** The schema of the release before 0011, which the owner's data was written under. */
+const before0011: Migrator.Loader = Effect.map(migrations, (all) => all.filter(([id]) => id <= 10));
+
+test("upgrading a connected app with bookings sent sends, takes back and changes nothing, and the account is the same", async () => {
+  const ev = everhour();
+  // Everhour as the owner left it: linday's bookings, time added there, a locked day.
+  book(ev, "ev:241", "2026-11-05", 3_600, "ADD", ms("2026-11-05T18:00"));
+  book(ev, "ev:241", DAY, 1_800, "TIMER", ms(`${DAY}T09:30`));
+  book(ev, "ev:241", DAY, 900, "ADD", ms(`${DAY}T10:00`));
+  book(ev, "ev:241", "2026-11-11", 600, "ADD", ms("2026-11-11T18:00"));
+  book(ev, "ev:ops7", "2026-11-10", 1_200, "ADD", ms("2026-11-10T18:00"));
+  // A correction sent just before the upgrade whose answer was lost: it arrived.
+  book(ev, "ev:ops7", DAY, 600, "ADD", ms(`${DAY}T11:58`));
+  book(ev, "ev:web2", DAY, 1_200, "ADD", ms(`${DAY}T08:00`));
+  ev.lockedDays = ["2026-11-11"];
+
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      const sql = yield* SqlClient.SqlClient;
+      const task = (id: string, title: string, presence: "listed" | "booked" = "listed") =>
+        sql`INSERT INTO tasks ${sql.insert({ id, title, position: 1000, status: presence === "booked" ? "done" : "started", ...(presence === "booked" ? { doneAtMs: ms("2026-11-01T09:00"), doneDay: "2026-11-01" } : {}), createdAtMs: ms("2026-11-01T09:00"), updatedAtMs: ms("2026-11-01T09:00"), presence })}`;
+      const own = (id: string, taskId: string, from: string, to: string) =>
+        sql`INSERT INTO time_entries ${sql.insert({ id, taskId, day: from.slice(0, 10), startedAtMs: ms(from), endedAtMs: ms(to), durationMs: ms(to) - ms(from), source: "manual" })}`;
+      const pulled = (taskId: string, day: string, seconds: number) =>
+        sql`INSERT INTO time_entries ${sql.insert({ id: `everhour:${taskId}:${day}`, taskId, day, durationMs: seconds * 1000, source: "integration" })}`;
+      yield* task("a", "Issue WEB-241");
+      yield* task("b", "Standup notes");
+      yield* task("everhour:ev:web2", "Planning [WEB-2]", "booked");
+      yield* sql`INSERT INTO integration_task_links (integration_id, task_id, external_id, remote, state)
+                 VALUES ('linear', 'a', 'issue-WEB-241', '{"identifier":"WEB-241"}', 'linked')`;
+      yield* own("e1", "a", "2026-11-05T09:00", "2026-11-05T10:00");
+      yield* own("e2", "a", `${DAY}T09:00`, `${DAY}T09:30`);
+      yield* own("e3", "a", "2026-11-11T09:00", "2026-11-11T09:20");
+      yield* own("e4", "b", "2026-11-10T09:00", "2026-11-10T09:20");
+      yield* own("e5", "b", `${DAY}T11:00`, `${DAY}T11:10`);
+      yield* pulled("a", DAY, 900);
+      yield* pulled("everhour:ev:web2", DAY, 1_200);
+      yield* sql`INSERT INTO integration_connections (integration_id, settings, last_sync_at_ms)
+                 VALUES ('everhour', '{"userId":7,"userName":"Test User","teamName":"Acme"}', ${ms(`${DAY}T11:59`)})`;
+      yield* sql`INSERT INTO integration_secrets (integration_id, scheme, secret)
+                 VALUES ('everhour', 'keychain', ${`sealed:${[...KEY].reverse().join("")}`})`;
+      yield* sql`INSERT INTO everhour_task_links (task_id, everhour_task_id, everhour_task_name, matched_by) VALUES
+                 ('a', 'ev:241', 'Dark mode toggle [WEB-241]', 'key'),
+                 ('b', 'ev:ops7', 'Standup [OPS-7]', 'picked'),
+                 ('everhour:ev:web2', 'ev:web2', 'Planning [WEB-2]', 'picked')`;
+      yield* sql`INSERT INTO everhour_bookings (task_id, day, booked_s, state, version, note, refusals, retry_at_ms, pending_delta_s, pending_since) VALUES
+                 ('a', '2026-11-05', 3600, 'synced', 2, NULL, 0, NULL, NULL, NULL),
+                 ('a', ${DAY}, 1800, 'synced', 3, NULL, 0, NULL, NULL, NULL),
+                 ('a', '2026-11-11', 600, 'refused', 2, 'Everhour has locked this day: locked (completed_task)', 1, ${ms(`${DAY}T13:00`)}, NULL, NULL),
+                 ('b', '2026-11-10', 1200, 'synced', 1, NULL, 0, NULL, NULL, NULL),
+                 ('b', ${DAY}, 0, 'dirty', 1, NULL, 0, NULL, 600, ${everhourStamp(ms(`${DAY}T11:53`))})`;
+      yield* sql`INSERT INTO everhour_records (everhour_task_id, everhour_task_name, day, seconds) VALUES
+                 ('ev:241', 'Dark mode toggle [WEB-241]', '2026-11-05', 3600),
+                 ('ev:241', 'Dark mode toggle [WEB-241]', ${DAY}, 2700),
+                 ('ev:241', 'Dark mode toggle [WEB-241]', '2026-11-11', 600),
+                 ('ev:ops7', 'Standup [OPS-7]', '2026-11-10', 1200),
+                 ('ev:web2', 'Planning [WEB-2]', ${DAY}, 1200)`;
+      yield* sql`INSERT INTO everhour_days (day, seconds) VALUES ('2026-10-05', 3600), ('2026-11-05', 3600),
+                 ('2026-11-10', 1200), ('2026-11-11', 600), (${DAY}, 3900)`;
+      const state = Effect.gen(function* () {
+        return {
+          entries: yield* sql`SELECT id, task_id, day, duration_ms, source FROM time_entries ORDER BY id`,
+          links: yield* sql`SELECT * FROM everhour_task_links ORDER BY task_id`,
+          bookings: yield* sql`SELECT task_id, day, booked_s, state, note, refusals, retry_at_ms FROM everhour_bookings ORDER BY task_id, day`,
+          days: yield* sql`SELECT * FROM everhour_days ORDER BY day`,
+        };
+      });
+      const before = yield* state;
+
+      yield* SqliteMigrator.run({ loader: migrations });
+      const sync = yield* EverhourSync;
+      yield* sync.sync;
+      const upgraded = yield* state;
+      const migrated = {
+        account: yield* sql`SELECT * FROM everhour_account`,
+        shares: yield* sql`SELECT * FROM everhour_booking_shares ORDER BY task_id, day`,
+        lastError: Option.map(yield* sync.connection, (c) => c.lastError),
+      };
+      // The same account connects again without a question.
+      yield* sync.disconnect;
+      yield* sync.connect(KEY);
+      yield* sync.sync;
+      const reconnected = (yield* state).bookings;
+      return { before, upgraded, migrated, reconnected };
+    }),
+    keychain,
+    Layer.empty,
+    before0011,
+  );
+  expect(ev.calls).toEqual([]);
+  // Nothing changed, but for the lost correction, found in Everhour and counted as booked.
+  const settledPending = (rows: ReadonlyArray<Record<string, unknown>>) =>
+    rows.map((row) => (row.taskId === "b" && row.day === DAY ? { ...row, bookedS: 600, state: "synced" } : row));
+  // The pull reads Everhour's totals as before: the lost correction is in today's, days without time read as 0.
+  const read = (rows: ReadonlyArray<Record<string, unknown>>) =>
+    rows.filter((row) => row.seconds !== 0).map((row) => (row.day === DAY ? { ...row, seconds: 4_500 } : row));
+  expect({ ...result.upgraded, days: result.upgraded.days.filter((row) => row.seconds !== 0) }).toEqual({
+    ...result.before,
+    bookings: settledPending(result.before.bookings),
+    days: read(result.before.days),
+  });
+  expect(result.reconnected).toEqual(settledPending(result.before.bookings));
+  expect(result.migrated).toEqual({
+    account: [{ id: 1, userId: 7, userName: "Test User", teamName: "Acme" }],
+    shares: [
+      { taskId: "a", day: "2026-11-05", everhourTaskId: "ev:241", bookedS: 3_600 },
+      { taskId: "a", day: "2026-11-11", everhourTaskId: "ev:241", bookedS: 600 },
+      { taskId: "a", day: DAY, everhourTaskId: "ev:241", bookedS: 1_800 },
+      { taskId: "b", day: "2026-11-10", everhourTaskId: "ev:ops7", bookedS: 1_200 },
+      { taskId: "b", day: DAY, everhourTaskId: "ev:ops7", bookedS: 600 },
+    ],
+    lastError: Option.some(null),
+  });
+});
+
+test("a timer run whose record comes back without history is not sent again: the user checks the day", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* exec({ _tag: "Start", taskId: "a" });
+      yield* sync.sync;
+      ev.dropHistory = true;
+      yield* at(`${DAY}T09:30`);
+      yield* exec({ _tag: "Pause", taskId: "a" });
+      yield* sync.sync;
+      yield* sync.sync;
+      const asked = (yield* sync.attention).refused.map((day) => day.note);
+      yield* sync.resolve("a", DAY, "accept");
+      // The run shown meanwhile as Everhour's own time goes, which the next sync compares.
+      yield* sync.sync;
+      yield* sync.sync;
+      return { asked, bookings: yield* bookings };
+    }),
+  );
+  expect(result).toEqual({
+    asked: [
+      "Linday could not read what Everhour's timer booked on this day. Check the day in Everhour: if the run is there, choose Leave it; if not, Try again.",
+    ],
+    bookings: [{ taskId: "a", day: DAY, bookedS: 1_800, state: "synced" }],
+  });
+  expect(ev.calls).toEqual([{ call: "start", task: "ev:241", day: DAY }, { call: "stop" }]);
+  expect(timesheet(ev)).toEqual([{ task: "ev:241", day: DAY, seconds: 1_800 }]);
 });

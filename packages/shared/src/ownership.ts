@@ -52,8 +52,11 @@ export const touches = (change: Change): ReadonlyArray<Target> => {
       return [taskField(change.taskId, "labels")];
     case "SetStatus":
       return (change.from === "done") !== (change.to === "done") ? [taskField(change.taskId, "completion")] : [];
+    // The entries go with their task. An integration owns what it pulled as
+    // its record of the time, which stays where it came from (Everhour keeps
+    // time linday did not send), so owning them does not keep a task alive.
     case "DeleteTask":
-      return [taskField(change.task.id, "existence"), ...change.entries.map((e) => entry(e.id))];
+      return [taskField(change.task.id, "existence")];
     case "UpdateEntry":
       return [entry(change.before.id)];
     case "DeleteEntry":

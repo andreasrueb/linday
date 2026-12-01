@@ -5,8 +5,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { desktop } from "@/lib/desktop";
-import { DisconnectEverhour, GetEverhourConnection, SyncEverhour } from "../io/everhour";
+import { DisconnectEverhour, DisconnectEverhourAnyway, GetEverhourConnection, SyncEverhour } from "../io/everhour";
 import { EverhourConnection } from "@/integrations/everhour/EverhourSync";
+import * as Command from "@effect/ui/Command";
+import { Button } from "../ui/Button";
 import { ApiKeyForm } from "./ApiKeyForm";
 import { ConnectionHeader, DisconnectButton } from "./ConnectionHeader";
 
@@ -14,21 +16,37 @@ import { ConnectionHeader, DisconnectButton } from "./ConnectionHeader";
 // Connected: sync and disconnect.
 // ---------------------------------------------------------------------------
 
-export const EverhourConnectedMessage = UiSchema.TaggedEnum({ ClickedSync: {}, ClickedDisconnect: {} });
+export const EverhourConnectedMessage = UiSchema.TaggedEnum({
+  ClickedSync: {},
+  ClickedDisconnect: {},
+  ClickedDisconnectAnyway: {},
+  FailedDisconnect: { message: Schema.String },
+});
 export type EverhourConnectedMessage = typeof EverhourConnectedMessage.Type;
 
-const EverhourConnectedNoDeps = Html.component({
+export const EverhourConnectedNoDeps = Html.component({
   name: "EverhourConnected",
   props: Schema.Struct({ connection: EverhourConnection }),
-  model: Schema.Struct({}),
+  // Why the last "Disconnect" changed nothing: Everhour's timer could not be stopped.
+  model: Schema.Struct({ notDisconnected: Schema.NullOr(Schema.String) }),
   message: EverhourConnectedMessage,
 }).make({
-  init: () => ({}),
+  init: () => ({ notDisconnected: null }),
   update: {
     ClickedSync: ($) => $.run(SyncEverhour.make()),
-    ClickedDisconnect: ($) => $.run(DisconnectEverhour.make()),
+    ClickedDisconnect: ($) =>
+      $.evolve({ notDisconnected: null }).run(
+        DisconnectEverhour.make().pipe(
+          Command.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) => EverhourConnectedMessage.FailedDisconnect({ message: error.message }),
+          }),
+        ),
+      ),
+    ClickedDisconnectAnyway: ($) => $.evolve({ notDisconnected: null }).run(DisconnectEverhourAnyway.make()),
+    FailedDisconnect: ($, { message }) => $.evolve({ notDisconnected: message }),
   },
-  view: (h) => {
+  view: (h, { notDisconnected }) => {
     const { connection } = h.props;
     return h.div.class("mt-3 flex flex-col gap-4").children(
       ...ConnectionHeader(h, {
@@ -41,12 +59,29 @@ const EverhourConnectedNoDeps = Html.component({
       h.p
         .class("text-[12px] text-muted-foreground")
         .children("The Everhour status in the top bar shows the timer, the week's totals and anything that needs you."),
+      connection.timeOffUnavailable === true &&
+        h.p
+          .class("text-[12px] text-muted-foreground")
+          .children(
+            "Everhour does not let your account read time off, so Linday shows none from there. Tracking, booking and day totals work as usual.",
+          ),
+      notDisconnected !== null &&
+        h.div.attr("role", "alert").class("flex flex-col gap-2 text-[12px]").children(
+          h.p.class("text-destructive").children(notDisconnected),
+          h.div.children(
+            Button(h, { variant: "outline", size: "sm", className: "h-7 text-[12px]" })
+              .on("click", EverhourConnectedMessage.ClickedDisconnectAnyway())
+              .children("Disconnect anyway"),
+          ),
+        ),
       DisconnectButton(h, EverhourConnectedMessage.ClickedDisconnect()),
     );
   },
 });
 
-const EverhourConnected = EverhourConnectedNoDeps.pipe(Component.provide([SyncEverhour.layer, DisconnectEverhour.layer]));
+const EverhourConnected = EverhourConnectedNoDeps.pipe(
+  Component.provide([SyncEverhour.layer, DisconnectEverhour.layer, DisconnectEverhourAnyway.layer]),
+);
 
 // ---------------------------------------------------------------------------
 // The card.
@@ -76,7 +111,7 @@ const EverhourCardNoDeps = EverhourCardDef.make({
         h.p
           .class("mt-1 text-[12px] text-muted-foreground")
           .children(
-            "Everhour holds your time. Starting a task here starts Everhour's timer on the same task, and a timer you start in Everhour runs here too. What the timer misses (time tracked offline, entries you add or change) follows in whole minutes, and time added in Everhour shows here. Time tracked before you connect counts as already in Everhour.",
+            "Everhour holds your time. Starting a task here starts Everhour's timer on the same task, and a timer you start in Everhour runs here too. What the timer misses (time tracked offline, entries you add or change) follows in whole minutes, and time added in Everhour shows here. Time tracked before you first connect counts as already in Everhour; time tracked while you are disconnected is sent when you connect the same account again.",
           ),
         desktop === undefined
           ? h.p.class("mt-3 text-[12px] text-muted-foreground").children("Available in the desktop app.")

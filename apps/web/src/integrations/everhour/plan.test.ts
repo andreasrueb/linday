@@ -10,7 +10,7 @@ import {
   localSeconds,
   matchByKey,
   parseEverhourStamp,
-  pendingArrived,
+  pendingOutcome,
   runEntries,
 } from "./plan";
 
@@ -72,17 +72,27 @@ test("a run's booking is the user's timer entries after the record's state at it
   expect(runEntries(history, { afterId: null, startedAt: "2026-11-12 09:00:00" }, 7)).toEqual([]);
 });
 
-test("a lost correction is found by its exact change since it was sent", () => {
-  const history = [entry("ADD", 1_800, "2026-11-12 10:00:00"), entry("EDIT", -600, "2026-11-12 11:00:00")];
-  expect(
-    [
-      pendingArrived(history, { deltaS: 1_800, since: "2026-11-12 09:55:00" }, 7),
-      pendingArrived(history, { deltaS: 1_800, since: "2026-11-12 10:00:01" }, 7),
-      pendingArrived(history, { deltaS: -600, since: "2026-11-12 10:55:00" }, 7),
-      pendingArrived(history, { deltaS: 1_800, since: "2026-11-12 09:55:00" }, 8),
-      pendingArrived(history, { deltaS: 1_200, since: "2026-11-12 09:55:00" }, 7),
-    ],
-  ).toEqual([true, false, true, false, false]);
+test("a lost correction counts as arrived only when the history leaves no doubt", () => {
+  const manual = entry("ADD", 1_800, "2026-11-12 09:58:00"); // the user's own, by hand, before linday's
+  const ours = entry("ADD", 1_800, "2026-11-12 10:00:00");
+  const timer = entry("TIMER", 600, "2026-11-12 10:05:00");
+  const pending = { deltaS: 1_800, since: "2026-11-12 09:55:00", after: manual.id };
+  expect([
+    pendingOutcome([manual, ours, timer], pending, 7),
+    // Only the manual entry: linday's never arrived, though it is the same amount.
+    pendingOutcome([manual, timer], pending, 7),
+    // Another amount, or two changes since: it cannot be told.
+    pendingOutcome([manual, entry("ADD", 1_200, "2026-11-12 10:00:00")], pending, 7),
+    pendingOutcome([manual, ours, entry("EDIT", -600, "2026-11-12 10:30:00")], pending, 7),
+    // A colleague's change is not the user's.
+    pendingOutcome([manual, entry("ADD", 1_800, "2026-11-12 10:00:00", 8)], pending, 7),
+    // An answer without history says nothing either way.
+    pendingOutcome(null, pending, 7),
+    // A correction sent before linday noted the history id: the time bounds it,
+    // and the manual entry within that window makes it uncertain.
+    pendingOutcome([manual, ours], { ...pending, after: null }, 7),
+    pendingOutcome([manual], { ...pending, since: "2026-11-12 09:59:00", after: null }, 7),
+  ]).toEqual(["arrived", "missing", "unknown", "unknown", "missing", "unknown", "unknown", "missing"]);
 });
 
 test("Everhour stamps are UTC and round-trip", () => {

@@ -81,11 +81,15 @@ test("Everhour's timer follows linday's and books the run once; the key stays en
   });
   expect(today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
-  // A revoked key shows next to the navigation, on every page.
+  // A revoked key (Everhour answers 403) shows next to the navigation, on every page, saying what to do.
   everhour.revoke();
   await window.getByRole("region", { name: "Everhour" }).getByRole("button", { name: "Sync now" }).click();
   await window.getByRole("link", { name: "Today", exact: true }).click();
-  await expect(window.getByRole("button", { name: "Everhour: Everhour did not accept the API key." })).toBeVisible();
+  await expect(
+    window.getByRole("button", {
+      name: "Everhour: Everhour denied access (403). If your API key was changed or revoked, disconnect and connect with the new one; otherwise your Everhour role does not allow this.",
+    }),
+  ).toBeVisible();
 });
 
 test("time on a task without an Everhour task waits in the status area until one is chosen there, and is booked once", async ({
@@ -150,4 +154,67 @@ test("time on a task without an Everhour task waits in the status area until one
     writes: booked,
     timesheet: [{ task: "ev:ops7", date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), seconds: 60 }],
   });
+});
+
+test("time tracked while Everhour was disconnected is sent once the same account connects again, and stays sent after a restart", async ({
+  launchDesktop,
+}) => {
+  const everhour = fakeEverhour([{ id: "ev:ops7", name: "Standup [OPS-7]" }]);
+  const install = (context: BrowserContext) => everhour.install(context);
+  const title = "Prepare the standup";
+
+  const desktop = await launchDesktop({ beforeWindow: install });
+  const page = desktop.window;
+  const settings = page.getByRole("region", { name: "Everhour" });
+  const connect = async () => {
+    await page.getByRole("link", { name: "Settings" }).click();
+    await page.getByLabel("Everhour API key").fill(EVERHOUR_KEY);
+    await page.getByRole("button", { name: "Connect Everhour" }).click();
+  };
+  await connect();
+  await expect(page.getByRole("button", { name: "Everhour: 0m today" })).toBeVisible();
+  await settings.getByRole("button", { name: "Disconnect" }).click();
+  await expect(page.getByLabel("Everhour API key")).toBeVisible();
+
+  // Worked on today while disconnected: a day that had nothing in Everhour yet.
+  const main = page.getByRole("main");
+  await page.getByRole("button", { name: /^Backlog/ }).click();
+  await page.getByRole("link", { name: "Open the backlog list" }).click();
+  await page.getByRole("button", { name: "Add task" }).click();
+  const dialog = page.getByRole("dialog", { name: "New task" });
+  await dialog.getByPlaceholder("Task title").fill(title);
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  await expect(dialog).toBeHidden();
+  await main.getByText(title).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Plan for" }).hover();
+  await page.getByRole("menuitem", { name: "Today" }).click();
+  await page.getByRole("link", { name: "Today", exact: true }).click();
+  await main.getByText(title).click();
+  await main.getByRole("button", { name: "Start" }).click();
+  await main.getByRole("button", { name: "Pause" }).click();
+  await expect(main.getByText("Paused", { exact: true })).toBeVisible();
+
+  // Connected again, that time waits to be sent, not counted as in Everhour already.
+  await connect();
+  const needsYou = page.getByRole("button", { name: "Everhour: 1 to check" });
+  await expect(needsYou).toBeVisible();
+  await needsYou.click();
+  const panel = page.getByRole("dialog");
+  await panel.getByRole("button", { name: "Choose task" }).click();
+  await panel.getByLabel("Search Everhour tasks").fill("Standup");
+  await panel.getByRole("button", { name: "Search" }).click();
+  await panel.getByRole("button", { name: "Standup [OPS-7]" }).click();
+  await expect(page.getByRole("button", { name: "Everhour: 1m today" })).toBeVisible();
+  const booked = [{ call: "add", task: "ev:ops7", seconds: 60 }];
+  expect(everhour.writes).toEqual(booked);
+
+  // After a restart nothing is sent again.
+  await desktop.app.close();
+  const relaunched = await launchDesktop({ beforeWindow: install });
+  const status = relaunched.window.getByRole("button", { name: "Everhour: 1m today" });
+  await expect(status).toBeVisible();
+  await status.click();
+  await relaunched.window.getByRole("dialog").getByRole("button", { name: "Sync with Everhour now" }).click();
+  await expect(relaunched.window.getByRole("dialog").getByText(/^Synced \d\d:\d\d$/)).toBeVisible();
+  expect(everhour.writes).toEqual(booked);
 });
