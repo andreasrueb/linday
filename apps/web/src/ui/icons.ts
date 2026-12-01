@@ -20,6 +20,7 @@ export {
   Download,
   ExternalLink,
   FileJson,
+  FolderOpen,
   Inbox,
   List,
   Maximize2,

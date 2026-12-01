@@ -7,6 +7,7 @@ import * as Locator from "@effect/ui/testing/Locator";
 import * as TestHost from "@effect/ui/testing/TestHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { AutomaticBackups } from "@/data/backups";
 import { Commands } from "@/data/Commands";
 import { SecretVault } from "@/data/secrets";
 import { testLayer } from "@/data/testing";
@@ -50,15 +51,22 @@ test("play: a day change that dies at startup shows why, with Retry, instead of 
       const play = yield* HtmlPlay.make(AppOverTestData, { route: AppRoute.Today() });
       yield* play.expect(Locator.text("Your data could not be loaded.")).toHaveCount(1);
       yield* play
-        .expect(Locator.text("Linday may already be open in another tab or window of this browser. Close it, then retry. (Error: disk I/O error)"))
+        .expect(
+          Locator.text(
+            "Something went wrong while opening your data. Retry; if it keeps failing, close this tab and open Linday again.",
+          ),
+        )
         .toHaveCount(1);
+      yield* play.expect(Locator.text("Error: disk I/O error")).toHaveCount(1);
       yield* play.expect(HtmlLocator.role("button", { name: "Retry" })).toHaveCount(1);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(LinearSync.layer, EverhourSync.layer).pipe(
           Layer.provideMerge(testLayer()),
           Layer.provide(Layer.mergeAll(LinearApi.live, EverhourApi.live, SecretVault.plain)),
-          Layer.merge(Layer.mergeAll(TestHost.layer(), Router.memory({ routes: AppRoute, url: "/today" }))),
+          Layer.merge(
+            Layer.mergeAll(TestHost.layer(), Router.memory({ routes: AppRoute, url: "/today" }), AutomaticBackups.none),
+          ),
         ),
       ),
       Effect.scoped,

@@ -12,7 +12,8 @@
     "build": "bun run --cwd ../web build && rm -rf dist && bun run build:main && cp -R ../web/dist dist/renderer",
     "package": "bun run build && electron-builder --mac --arm64",
     "test": "bun test src",
-    "test:e2e": "bun run build && playwright test",
+    "build:e2e-upgrade": "cd ../web && VITE_LINDAY_E2E_UPGRADE=1 vite build --outDir ../desktop/dist/renderer-upgrade --emptyOutDir",
+    "test:e2e": "bun run build && bun run build:e2e-upgrade && playwright test",
     "check": "tsc --noEmit && tsc --noEmit -p e2e && effect-language-service diagnostics --project tsconfig.json"
   },
   "devDependencies": {

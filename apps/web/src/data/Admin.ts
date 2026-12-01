@@ -22,7 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import { SnapshotInvalid } from "./errors";
-import { findViolations } from "./invariants";
+import { findBackupViolations } from "./invariants";
 import { findAll, run } from "./rows";
 import { baselineBookings } from "@/integrations/everhour/baseline";
 import { TABLES, type TableName } from "./schema";
@@ -286,7 +286,7 @@ export class Admin extends Context.Service<
             if (first !== undefined) yield* sql`INSERT INTO time_off ${sql.insert([first, ...rest])}`;
           }
           insertedCounts.time_off = snapshot.timeOff.length;
-          const violations = yield* findViolations.pipe(
+          const violations = yield* findBackupViolations.pipe(
             Effect.provideService(SqlClient.SqlClient, sql),
             Effect.provideService(DateTime.CurrentTimeZone, zone),
           );

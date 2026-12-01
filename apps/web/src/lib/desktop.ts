@@ -1,3 +1,4 @@
+import type { BackupStatus } from "@/data/backups";
 import type { RunningTimer } from "@/data/Reads";
 
 /** The running timer as the menu bar shows it. */
@@ -12,6 +13,12 @@ export interface MenuBarContinue {
   /** Its ticket key, or its title without one. */
   readonly name: string;
 }
+
+/** An automatic backup for the desktop app to write (apps/desktop/src/backups.ts validates it). */
+export type BackupRequest =
+  | { readonly _tag: "Daily"; readonly day: string; readonly json: string }
+  | { readonly _tag: "BeforeUpgrade"; readonly day: string; readonly fromMigration: number; readonly bytes: Uint8Array };
+
 
 /**
  * What the desktop app (apps/desktop, preload.ts) adds to the window. In a
@@ -30,6 +37,12 @@ export interface DesktopBridge {
   encryptSecret(secret: string): Promise<string>;
   /** Decrypts what `encryptSecret` returned. */
   decryptSecret(encrypted: string): Promise<string>;
+  /** Writes an automatic backup into the data directory's `backups` folder; a day's daily backup only once. */
+  writeBackup(request: BackupRequest): Promise<{ readonly written: boolean }>;
+  /** The automatic backups there are. */
+  backupStatus(): Promise<BackupStatus>;
+  /** Reveals the data directory or its backups folder in Finder. */
+  showFolder(folder: "data" | "backups"): Promise<void>;
 }
 
 declare global {

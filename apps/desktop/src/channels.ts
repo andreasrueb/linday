@@ -12,4 +12,10 @@ export const Channels = {
   encryptSecret: "linday:encrypt-secret",
   /** Window to main, answered: decrypt what `encryptSecret` returned. */
   decryptSecret: "linday:decrypt-secret",
+  /** Window to main, answered: write an automatic backup (`BackupRequest`) to the backups folder. */
+  writeBackup: "linday:write-backup",
+  /** Window to main, answered: the automatic backups there are (`BackupStatus`). */
+  backupStatus: "linday:backup-status",
+  /** Window to main, answered: reveal a folder in Finder (`FolderRequest`: "data" or "backups"). */
+  showFolder: "linday:show-folder",
 } as const;

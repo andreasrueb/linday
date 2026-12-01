@@ -7,6 +7,7 @@ import type * as Scope from "effect/Scope";
 import { AppMessage, AppNoDeps, ReadToday } from "./App";
 import { SyncLinear } from "../io/linear";
 import { StartDay, StartDayFailed } from "../io/tasks";
+import { ReloadPage } from "./reload";
 import { AppRoute } from "./routes";
 
 /** Runs a scoped test body: a Story's end check runs when its scope closes. */
@@ -63,6 +64,20 @@ test("story: back in the window, the day is started again only when the date cha
     }),
   ));
 
+test("story: when the system's time zone changed, seen on focus or by the watch, the app reloads in the new zone", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* started;
+      expect(s.subscriptions).toContain("systemZone");
+      s.subscription(FOCUS, AppMessage.FocusedWindow())
+        .resolve(SyncLinear, Component.noop)
+        .resolve(ReadToday, AppMessage.ChangedSystemZone())
+        .expectExact(ReloadPage)
+        .resolve(ReloadPage, Component.noop);
+      s.subscription("systemZone", AppMessage.ChangedSystemZone()).expectExact(ReloadPage).resolve(ReloadPage, Component.noop);
+    }),
+  ));
+
 test("story: nothing waits for midnight or syncs before the data is open and the day started", () =>
   run(
     Effect.gen(function* () {
@@ -102,7 +117,7 @@ test("story: a day that cannot be started at launch shows the error screen", () 
       s.expectExact(StartDay).fail(StartDay, new StartDayFailed({ reason: "SqlError: disk I/O error" }));
       expect({ today: s.model.today, failure: s.model.failure, dayFailure: s.model.dayFailure }).toEqual({
         today: null,
-        failure: "SqlError: disk I/O error",
+        failure: { kind: "unknown", reason: "SqlError: disk I/O error" },
         dayFailure: null,
       });
     }),

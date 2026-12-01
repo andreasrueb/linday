@@ -12,7 +12,7 @@ import {
   shell,
   Tray,
 } from "electron";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import * as Clock from "effect/Clock";
@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { BackupRequest, backupStatus, FolderRequest, writeBackup } from "./backups";
 import { Channels } from "./channels";
 import { afterRendererGone } from "./crashes";
 import {
@@ -49,7 +50,15 @@ import {
  */
 const DEV_URL = devUrlOf({ packaged: app.isPackaged, devUrl: process.env.LINDAY_DEV_URL });
 const START_URL = DEV_URL ?? `${APP_ORIGIN}/today`;
-const RENDERER_DIR = path.join(import.meta.dirname, "renderer");
+/**
+ * The web build to serve. The desktop upgrade test (e2e/upgrade.spec.ts) serves
+ * another build at the same origin, to open the same data with it; never a
+ * packaged app.
+ */
+const RENDERER_DIR =
+  !app.isPackaged && process.env.LINDAY_E2E === "1" && process.env.LINDAY_E2E_RENDERER
+    ? path.resolve(process.env.LINDAY_E2E_RENDERER)
+    : path.join(import.meta.dirname, "renderer");
 const RESOURCES_DIR = path.join(import.meta.dirname, "..", "resources");
 
 // Before `ready`: the data directory decides the single instance lock too.
@@ -164,10 +173,9 @@ const createWindow = () => {
   return win;
 };
 
-const localZone = DateTime.zoneMakeLocal();
-
+// The zone is read each time: the app runs for weeks, across journeys and changes of the system's zone.
 const renderTray = Effect.map(Clock.currentTimeMillis, (nowMs) =>
-  tray?.setTitle(trayTitle(running, nowMs, localZone), { fontType: "monospacedDigit" }),
+  tray?.setTitle(trayTitle(running, nowMs, DateTime.zoneMakeLocal()), { fontType: "monospacedDigit" }),
 );
 
 let trayMenu: Menu | null = null;
@@ -270,6 +278,40 @@ const handleSecrets = () => {
   });
 };
 
+const decodeBackupRequest = Schema.decodeUnknownOption(BackupRequest);
+const decodeFolder = Schema.decodeUnknownOption(FolderRequest);
+
+/**
+ * Automatic backups (backups.ts): the window sends what to write, the main
+ * process writes it into the data directory's `backups` folder, and reveals
+ * that folder or the data directory in Finder. Only the app window may ask.
+ */
+const handleBackups = () => {
+  const backupsDir = () => path.join(app.getPath("userData"), "backups");
+  const fromWindow = (event: IpcMainInvokeEvent) => {
+    if (event.sender !== window?.webContents) throw new Error("Not the app window.");
+  };
+  ipcMain.handle(Channels.writeBackup, (event, payload: unknown) => {
+    fromWindow(event);
+    const request = decodeBackupRequest(payload);
+    if (Option.isNone(request)) throw new Error("Not a backup request.");
+    return writeBackup(backupsDir(), request.value);
+  });
+  ipcMain.handle(Channels.backupStatus, (event) => {
+    fromWindow(event);
+    return backupStatus(backupsDir());
+  });
+  ipcMain.handle(Channels.showFolder, async (event, payload: unknown) => {
+    fromWindow(event);
+    const folder = decodeFolder(payload);
+    if (Option.isNone(folder)) throw new Error("Not a folder the app shows.");
+    const dir = folder.value === "data" ? app.getPath("userData") : backupsDir();
+    mkdirSync(dir, { recursive: true });
+    const error = await shell.openPath(dir);
+    if (error !== "") throw new Error(error);
+  });
+};
+
 if (!app.requestSingleInstanceLock()) {
   // OPFS allows one open database: a second launch shows the running app.
   app.quit();
@@ -284,6 +326,7 @@ if (!app.requestSingleInstanceLock()) {
     denyPermissions();
     if (DEV_URL === undefined) protocol.handle(APP_SCHEME, serveRenderer);
     handleSecrets();
+    handleBackups();
     window = createWindow();
     createTray();
   });

@@ -1,4 +1,6 @@
+import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
+import e2eUpgrade from "./e2eUpgrade";
 import m0001 from "./migrations/0001_schema";
 import m0002 from "./migrations/0002_integrations";
 import m0003 from "./migrations/0003_everhour";
@@ -15,7 +17,7 @@ import m0011 from "./migrations/0011_everhour_account";
  * Every schema change, in order. Users keep their data across releases, so a
  * change is a new file here; never edit a migration that has shipped.
  */
-export const migrations = Migrator.fromRecord({
+const shipped = Migrator.fromRecord({
   "0001_schema": m0001,
   "0002_integrations": m0002,
   "0003_everhour": m0003,
@@ -28,3 +30,14 @@ export const migrations = Migrator.fromRecord({
   "0010_task_presence": m0010,
   "0011_everhour_account": m0011,
 });
+
+/**
+ * The migrations this release runs: every shipped one. A build for the
+ * desktop upgrade test only (`VITE_LINDAY_E2E_UPGRADE=1`, never set for a
+ * release) adds one after them all, so it opens data the normal build wrote
+ * as a next release would.
+ */
+export const migrations: Migrator.Loader =
+  import.meta.env.VITE_LINDAY_E2E_UPGRADE === "1"
+    ? Effect.map(shipped, (all) => [...all, [9999, "e2e_upgrade", Effect.succeed(e2eUpgrade)] as const])
+    : shipped;

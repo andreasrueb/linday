@@ -243,14 +243,38 @@ running timer. The web app stays the whole app; the desktop shell adds only nati
   opening the database twice.
 - The main process and preload are bundled with `bun build` (no runtime `node_modules`), so
   electron-builder packs only `dist/` and `resources/`.
+- Automatic backups (`backups.ts`): the window sends what to write over IPC, the main process
+  writes it into `<userData>/backups` (temp name, then rename) and keeps the last 14 of each kind:
+  the day's JSON export (`linday-<day>.json`, once a day, `app/backup.ts`) and the database file
+  before migrations run (`linday-before-upgrade-<day>-from-<id>.sqlite`, `data/openDatabase.ts`,
+  integration secrets removed). Neither holds a secret. Settings shows the last one; restoring is
+  the usual import, which reads a `.sqlite` copy through the migrations (`data/databaseFile.ts`).
+  `e2e/upgrade.spec.ts` covers it with a second web build that has one more migration
+  (`build:e2e-upgrade`, `VITE_LINDAY_E2E_UPGRADE=1`, served with `LINDAY_E2E_RENDERER`).
+- The tray formats with the zone of the moment; the renderer reloads when the system's zone
+  changes (`app/zone.ts`), so module-level `zoneMakeLocal()` values are read again.
 
 ## Storage
+
+Never write to a database brought in with `SqliteClient#import`: wa-sqlite's `deserialize`
+passes its 64-bit sizes wrongly, so a write that grows it overruns the shared wasm heap. Open
+bytes with `openImage` (`data/databaseImage.ts`), which only reads the import and copies it by SQL
+into a fresh in-memory database.
 
 **SQLite in the browser** via `effect/sql` and `@effect/sql-sqlite-wasm`: wa-sqlite in a dedicated
 worker, stored in OPFS (offline-first, local-only). Queries run directly from the frontend, with no
 REST API layer. Every command invalidates the tables it
 wrote once, after its transaction commits, which refreshes the queries reading them (row hooks
-are off). OPFS allows one open connection, so the app runs in one tab at a time. Unit tests run the
+are off). OPFS allows one open connection, so the app runs in one tab at a time. A worker that cannot
+open the files reports why (`workerProtocol.ts`), and `App` tells the load failures apart
+(`lib/openFailure.ts`: open elsewhere, storage, newer data, failed migration, failed copy before
+it, damaged file) with Retry and, on desktop, "Show data folder"; never a reset. When only the copy
+before an update failed, the screen also offers "Update without a copy" after the user types
+"update": the request waits in session storage for the reload, and the next launch reads and
+removes it (`data/launchRequest.ts`, `SkipCopyBeforeUpdate`), so it holds for that launch only. Opening refuses a
+database whose migrations are newer than this release knows, before any write (`DatabaseNewer`).
+A backup imports in any time zone: its days are checked against every UTC offset in use
+(`findBackupViolations`); commands keep the strict check in the current zone. Unit tests run the
 same services on the same wa-sqlite build in memory (`SqliteClient.makeMemory`), so constraints and
 SQL behave as in the browser.
 

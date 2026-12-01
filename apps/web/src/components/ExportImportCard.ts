@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ImportResult, Snapshot } from "@/data/Admin";
+import { snapshotFromDatabaseFile } from "@/data/databaseFile";
 import { SnapshotInvalid } from "@/data/errors";
 import type { TableName } from "@/data/schema";
 import { Admin } from "@/data/services";
@@ -74,18 +75,28 @@ class ExportBackup extends Command.Service<ExportBackup>()("settings/ExportBacku
   );
 }
 
-/** Reads a chosen backup file and parses it; every problem is listed in the error. */
+/**
+ * Reads a chosen backup file and parses it; every problem is listed in the
+ * error. A `.sqlite` file is a database copy the desktop app saved before an
+ * update (`snapshotFromDatabaseFile`).
+ */
 class ReadBackup extends Command.Service<ReadBackup>()("settings/ReadBackup", {
   args: { file: Schema.instanceOf(File) },
   success: Snapshot,
   error: Schema.Union([SnapshotInvalid, Schema.instanceOf(HtmlFiles.FileReadError)]),
 }) {
   static readonly layer = this.toLayer(
-    Admin.useSync((admin) =>
-      Effect.fn("ReadBackup")(function* ({ file }: { readonly file: File }) {
+    Effect.gen(function* () {
+      const admin = yield* Admin;
+      const zone = yield* DateTime.CurrentTimeZone;
+      return Effect.fn("ReadBackup")(function* ({ file }: { readonly file: File }) {
+        if (file.name.endsWith(".sqlite")) {
+          const bytes = yield* HtmlFiles.readAsBytes(file);
+          return yield* snapshotFromDatabaseFile(bytes).pipe(Effect.provideService(DateTime.CurrentTimeZone, zone));
+        }
         return yield* admin.parseSnapshot(yield* HtmlFiles.readAsText(file));
-      }),
-    ),
+      });
+    }),
   );
 }
 
@@ -334,10 +345,12 @@ const ExportImportCardNoDeps = ExportImportCardDef.make({
         h.p.class("text-[12px] font-medium text-foreground").children("Import Data"),
         h.p
           .class("mt-1 text-[12px] text-muted-foreground")
-          .children("Restore data from a previously exported JSON backup. This will replace all existing data."),
+          .children(
+            "Restore data from a previously exported JSON backup, or from a data file (.sqlite) the desktop app saved before an update. This will replace all existing data.",
+          ),
         h.input
           .ref(FileField)
-          .attrs({ type: "file", accept: ".json" })
+          .attrs({ type: "file", accept: ".json,.sqlite" })
           .class("hidden")
           // Emptied after each choice, so choosing the same file again (after Cancel) reads it again.
           .value("")

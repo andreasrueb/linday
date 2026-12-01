@@ -17,10 +17,12 @@ import { AppLayer } from "@/data/AppLayer";
 import { BacklogView, DEFAULT_VIEW } from "@/lib/backlogView";
 import { firstLineOf } from "@/lib/cause";
 import { desktop } from "@/lib/desktop";
+import { OpenFailureKind, openFailureOf } from "@/lib/openFailure";
 import { millisUntilNextDay, today } from "@/lib/time";
 import { BacklogDrawer } from "../components/BacklogDrawer";
 import { CommandPalette } from "../components/CommandPalette";
 import { DesktopSync } from "../components/DesktopSync";
+import { OpenFailure } from "../components/OpenFailure";
 import { RunningTimerBanner } from "../components/RunningTimerBanner";
 import { TopBar } from "../components/TopBar";
 import { GetLinearConnection, SyncLinear } from "../io/linear";
@@ -35,33 +37,41 @@ import { TodayPage } from "../pages/TodayPage";
 import { Button } from "../ui/Button";
 import { ReloadPage } from "./reload";
 import { AppRoute } from "./routes";
+import { dailyBackup } from "./backup";
 import { everhourBackground, everhourWake, linearAutoSync } from "./sync";
+import { systemZoneChanged, watchSystemZone } from "./zone";
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   SucceededStartDay: { today: Schema.String },
   CompletedReadToday: { today: Schema.String },
+  ChangedSystemZone: {},
   PassedMidnight: {},
   FocusedWindow: {},
   RequestedToggleBacklog: {},
   RequestedBacklogView: { view: BacklogView },
   RequestedReviewMode: { mode: ReviewMode },
-  FailedOpenData: { reason: Schema.String },
+  FailedOpenData: { reason: Schema.String, kind: OpenFailureKind },
   FailedStartDay: { reason: Schema.String },
-  ClickedRetry: {},
   ClickedRetryStartDay: {},
 });
 export type AppMessage = typeof AppMessage.Type;
 
-/** Reads today's local date, to see whether the day changed while the window was away (asleep, in the background). */
+/**
+ * Reads today's local date, to see whether the day changed while the window
+ * was away (asleep, in the background), or whether the system's time zone
+ * changed, after which the app reloads (`app/zone.ts`).
+ */
+export const readToday = Effect.gen(function* () {
+  if (yield* systemZoneChanged) return AppMessage.ChangedSystemZone();
+  return AppMessage.CompletedReadToday({ today: yield* today });
+});
+
 export class ReadToday extends Command.Service<ReadToday>()("app/ReadToday", { success: AppMessage }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const zone = yield* DateTime.CurrentTimeZone;
-      return () =>
-        Effect.map(today, (day) => AppMessage.CompletedReadToday({ today: day })).pipe(
-          Effect.provideService(DateTime.CurrentTimeZone, zone),
-        );
+      return () => readToday.pipe(Effect.provideService(DateTime.CurrentTimeZone, zone));
     }),
   );
 }
@@ -85,8 +95,8 @@ const AppDef = Html.component({
     backlogView: BacklogView,
     /** What Review shows, Balance or Days; kept while the app runs. */
     reviewMode: ReviewMode,
-    /** Why the data could not be opened (the first line of the cause). */
-    failure: Schema.NullOr(Schema.String),
+    /** Why the data could not be opened: the kind of failure and the first line of the cause. */
+    failure: Schema.NullOr(Schema.Struct({ kind: OpenFailureKind, reason: Schema.String })),
     /** Why a later day change (at midnight, or a new date seen on focus) failed; the app stays. */
     dayFailure: Schema.NullOr(Schema.String),
   }),
@@ -100,15 +110,6 @@ const AppDef = Html.component({
     linear: { query: GetLinearConnection, args: ({ model }) => (model.today === null ? undefined : {}) },
   },
 });
-
-/**
- * Why the data may not open, for the app that runs: the desktop app's data is
- * held by one window at a time, a browser's by one tab.
- */
-export const openElsewhereText = (inDesktop: boolean): string =>
-  inDesktop
-    ? "Linday may already be open in another window or another copy of the app. Close it, then retry."
-    : "Linday may already be open in another tab or window of this browser. Close it, then retry.";
 
 const page = (
   h: Html.H<AppMessage>,
@@ -148,17 +149,7 @@ const page = (
 };
 
 const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, reviewMode, failure, dayFailure }) => {
-  if (failure !== null) {
-    return h.div.class("flex h-screen flex-col items-center justify-center gap-3 text-[13px]").children(
-      h.p.class("font-medium").children("Your data could not be loaded."),
-      h.p
-        .class("max-w-md text-center text-muted-foreground")
-        .children(`${openElsewhereText(desktop !== undefined)} (${failure})`),
-      Button(h, { size: "sm" })
-        .on("click", AppMessage.ClickedRetry())
-        .children("Retry"),
-    );
-  }
+  if (failure !== null) return OpenFailure(h, { props: { ...failure, inDesktop: desktop !== undefined } });
   // Until the Linear connection is read, nothing shows: neither a create button nor the Linear wording may flash.
   if (today === null || AsyncResult.isInitial(h.queries.linear)) return h.div.class("h-screen");
   const canCreate = createsTasks(h.queries.linear);
@@ -232,14 +223,15 @@ export const AppNoDeps = AppDef.make({
     // Timers fire late in a background window and during sleep: a new date seen on focus starts the day.
     CompletedReadToday: ($, { today }) => (today === $.model.today ? $.model : $.run(startDay)),
     PassedMidnight: ($) => $.run(startDay),
+    // Every date and time is read again in the new zone; the data, a running timer included, is in the database.
+    ChangedSystemZone: ($) => $.run(ReloadPage.make()),
     FocusedWindow: ($) => $.run(ReadToday.make(), SyncLinear.make()),
     RequestedToggleBacklog: ($) => $.evolve({ backlogOpen: (open) => !open }),
     RequestedBacklogView: ($, { view }) => $.evolve({ backlogView: view }),
     RequestedReviewMode: ($, { mode }) => $.evolve({ reviewMode: mode }),
-    FailedOpenData: ($, { reason }) => $.evolve({ failure: reason }),
+    FailedOpenData: ($, { reason, kind }) => $.evolve({ failure: { reason, kind } }),
     FailedStartDay: ($, { reason }) =>
-      $.model.today === null ? $.evolve({ failure: reason }) : $.evolve({ dayFailure: reason }),
-    ClickedRetry: ($) => $.run(ReloadPage.make()),
+      $.model.today === null ? $.evolve({ failure: { reason, kind: "unknown" } }) : $.evolve({ dayFailure: reason }),
     ClickedRetryStartDay: ($) => $.run(startDay),
   },
   subscriptions: ({ model }) => [
@@ -252,8 +244,9 @@ export const AppNoDeps = AppDef.make({
             Stream.fromEffect(Effect.as(nextDay, AppMessage.PassedMidnight())),
           ),
           HtmlSubscription.onWindow("focus", AppMessage.FocusedWindow()),
+          watchSystemZone(AppMessage.ChangedSystemZone()),
           linearAutoSync,
-          ...(desktop === undefined ? [] : [everhourBackground, everhourWake]),
+          ...(desktop === undefined ? [] : [everhourBackground, everhourWake, dailyBackup(model.today)]),
         ]),
   ],
   head: () => [Head.titleTemplate((title) => `${title} · Linday`)],
@@ -264,13 +257,13 @@ export const AppNoDeps = AppDef.make({
  * The root. It owns the data services' lifetime (the database worker opens
  * once, here), so every page and component below resolves its queries and
  * commands from this instance. A database that cannot be opened shows an
- * error screen with the first line of the cause.
+ * error screen saying why (`OpenFailure`), with the first line of the cause.
  */
 export const App = Component.provide(
   AppNoDeps,
   Layer.mergeAll(StartDay.layer, ReadToday.layer, SyncLinear.layer, GetLinearConnection.layer).pipe(Layer.provideMerge(AppLayer)),
   {
     onFailure: (failure: AsyncResult.Failure<never, unknown>) =>
-      AppMessage.FailedOpenData({ reason: firstLineOf(failure.cause) }),
+      AppMessage.FailedOpenData({ reason: firstLineOf(failure.cause), kind: openFailureOf(failure.cause) }),
   },
 );

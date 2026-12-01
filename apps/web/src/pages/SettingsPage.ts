@@ -4,6 +4,7 @@ import * as Html from "@effect/ui/html/Html";
 import * as Schema from "effect/Schema";
 import { cn } from "@/lib/utils";
 import { BalanceCard } from "../components/BalanceCard";
+import { AutomaticBackupsCard } from "../components/AutomaticBackupsCard";
 import { DangerZoneCard } from "../components/DangerZoneCard";
 import { DataExplorerTable } from "../components/DataExplorerTable";
 import { EverhourCard } from "../components/EverhourCard";
@@ -77,6 +78,7 @@ export const SettingsPage = Html.component({
               .children(
                 DataExplorerTable(h, { props: {} }),
                 ExportImportCard(h, { props: { today: h.props.today } }),
+                AutomaticBackupsCard(h, {}),
                 DangerZoneCard(h, { props: {} }),
               ),
       ),

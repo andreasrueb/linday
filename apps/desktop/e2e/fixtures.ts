@@ -43,7 +43,17 @@ export interface LaunchOptions {
   readonly beforeWindow?: (context: BrowserContext) => Promise<void>;
   /** Console errors the test causes on purpose, such as a refused request it answers with 403. */
   readonly expectedConsoleErrors?: RegExp;
+  /** Another data directory than the test's own, e.g. a second, fresh one. */
+  readonly userData?: string;
+  /** Another web build to serve at the app's origin (not with a packaged app), e.g. `UPGRADE_RENDERER`. */
+  readonly renderer?: string;
 }
+
+/** The web build with one more migration than this release (`bun run build:e2e-upgrade`). */
+export const UPGRADE_RENDERER = path.resolve(import.meta.dirname, "../dist/renderer-upgrade");
+
+/** Whether the tests run a packaged app, which serves only its own web build. */
+export const TESTING_PACKAGED_APP = PACKAGED_APP !== undefined;
 
 /**
  * Electron tests launch the app with `launchDesktop`, any number of times,
@@ -62,7 +72,12 @@ export const test = base.extend<{ launchDesktop: (options?: LaunchOptions) => Pr
       const args = ["--use-mock-keychain"];
       const app = await _electron.launch({
         ...(PACKAGED_APP ? { executablePath: PACKAGED_APP, args } : { args: [MAIN, ...args] }),
-        env: { ...electronEnv(), LINDAY_USER_DATA: userData, LINDAY_E2E: "1" },
+        env: {
+          ...electronEnv(),
+          LINDAY_USER_DATA: options.userData ?? userData,
+          LINDAY_E2E: "1",
+          ...(options.renderer ? { LINDAY_E2E_RENDERER: options.renderer } : {}),
+        },
       });
       running.push(app);
       await options.beforeWindow?.(app.context());
@@ -75,7 +90,7 @@ export const test = base.extend<{ launchDesktop: (options?: LaunchOptions) => Pr
       return {
         app,
         window,
-        userData,
+        userData: options.userData ?? userData,
         trayTitle: () => app.evaluate(() => (globalThis as unknown as TestGlobals).lindayTray.title()),
         clickTray: (id) => app.evaluate((_, itemId) => (globalThis as unknown as TestGlobals).lindayTray.click(itemId), id),
       };
