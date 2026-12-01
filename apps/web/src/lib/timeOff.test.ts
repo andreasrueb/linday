@@ -22,7 +22,7 @@ const off = (sourceId: string, startDay: string, parts: Partial<TimeOff> = {}): 
   ...parts,
 });
 
-const DAY = "2026-11-27"; // a Friday
+const DAY = "2026-10-16"; // a Friday
 
 test("a day's time off reads by its note, else its kind, with the amount when it is not the whole day", () => {
   const said = (entries: TimeOff[]) => {
@@ -62,8 +62,8 @@ test("several entries on a day read as one: both names and what they take off to
 test("a day has no time off to show when none covers it or it has no hours anyway", () => {
   expect([
     dayOffOn([fortyTwo], DAY, []),
-    dayOffOn([fortyTwo], DAY, [off("1", "2026-11-26")]),
+    dayOffOn([fortyTwo], DAY, [off("1", "2026-10-15")]),
     // A Saturday inside a range.
-    dayOffOn([fortyTwo], "2026-11-28", [off("1", DAY, { endDay: "2026-11-30", weekends: "include" })]),
+    dayOffOn([fortyTwo], "2026-10-17", [off("1", DAY, { endDay: "2026-10-19", weekends: "include" })]),
   ]).toEqual([null, null, null]);
 });

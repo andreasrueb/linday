@@ -24,7 +24,7 @@ test("Linear issues become tasks and finish when they reach Testing", async ({ p
 
   await keyInput.fill(KEY);
   await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByText("Connected to acme as Test User.")).toBeVisible();
+  await expect(page.getByText("Connected to Acme as Test User.")).toBeVisible();
   await page.getByRole("checkbox", { name: /WEB/ }).check();
   await expect(page.getByRole("checkbox", { name: /WEB/ })).toBeChecked();
   await page.getByRole("button", { name: "Sync now" }).click();

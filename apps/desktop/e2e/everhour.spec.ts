@@ -35,7 +35,7 @@ test("Everhour's timer follows linday's and books the run once; the key stays en
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByLabel("Personal API key").fill(KEY);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await expect(page.getByText("Connected to acme as Test User.")).toBeVisible();
+  await expect(page.getByText("Connected to Acme as Test User.")).toBeVisible();
   await page.getByLabel("Everhour API key").fill(EVERHOUR_KEY);
   await page.getByRole("button", { name: "Connect Everhour" }).click();
   await expect(page.getByRole("button", { name: "Everhour: 0m today" })).toBeVisible();

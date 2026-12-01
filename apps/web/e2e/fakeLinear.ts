@@ -86,7 +86,7 @@ export function fakeLinear(issues: FakeIssue[]) {
     const data = (() => {
       switch (operation) {
         case "Viewer":
-          return { viewer: { id: ME, name: "Test User" }, organization: { name: "acme" } };
+          return { viewer: { id: ME, name: "Test User" }, organization: { name: "Acme" } };
         case "Teams":
           return {
             teams: page_([

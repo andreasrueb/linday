@@ -9,14 +9,14 @@ const row = (id: number, userId: number, parts: Record<string, unknown> = {}) =>
   timeOffDurationType: "days",
   createdBy: 901,
   id,
-  user: { id: userId, name: "Someone", email: "someone@example.com", capacity: 151200 },
-  timeOffType: { id: 11, name: "Vacation", color: "#1e953c", paid: true },
+  user: { id: userId, name: "Someone", email: "someone@example.com", capacity: 144000 },
+  timeOffType: { id: 11, name: "Vacation", color: "#3a7bd5", paid: true },
   type: "time-off",
-  startDate: "2026-12-11",
-  endDate: "2026-12-11",
+  startDate: "2026-10-09",
+  endDate: "2026-10-09",
   days: 1,
   note: "Vacation",
-  createdAt: "2026-11-26 09:19:50",
+  createdAt: "2026-09-01 08:00:00",
   includeWeekends: false,
   timeOffPeriod: "full-day",
   status: "approved",
@@ -25,8 +25,8 @@ const row = (id: number, userId: number, parts: Record<string, unknown> = {}) =>
 
 const entry = (sourceId: string, parts: Record<string, unknown> = {}) => ({
   sourceId,
-  startDay: "2026-12-11",
-  endDay: "2026-12-11",
+  startDay: "2026-10-09",
+  endDay: "2026-10-09",
   portion: "full",
   minutes: null,
   weekends: "skip",
@@ -38,7 +38,7 @@ const entry = (sourceId: string, parts: Record<string, unknown> = {}) => ({
 test("only the user's own approved rows are read: full and half days, hours, ranges over weekends", () => {
   const rows = [
     row(1, ME),
-    row(2, ME, { startDate: "2026-11-27", endDate: "2026-11-27", timeOffPeriod: "half-of-day" }),
+    row(2, ME, { startDate: "2026-10-16", endDate: "2026-10-16", timeOffPeriod: "half-of-day" }),
     // By the hour: no period, the amount in seconds.
     row(3, ME, {
       timeOffDurationType: "hours",
@@ -47,26 +47,26 @@ test("only the user's own approved rows are read: full and half days, hours, ran
       timeOffType: { id: 12, name: "Paid leave" },
       note: " Dentist ",
     }),
-    row(4, ME, { startDate: "2026-12-24", endDate: "2027-01-04", includeWeekends: true, note: "" }),
+    row(4, ME, { startDate: "2026-12-21", endDate: "2027-01-01", includeWeekends: true, note: "" }),
     // A colleague's sick day, a colleague's row in a shape never seen, and a request not approved.
     row(5, 902, { timeOffType: { name: "Sick" } }),
-    { id: 6, user: { id: 903 }, startDate: 20261211 },
+    { id: 6, user: { id: 903 }, startDate: 20261009 },
     row(7, ME, { status: "pending" }),
     "not a row",
   ];
   expect(ownTimeOff(rows, ME)).toEqual(
     Option.some([
       entry("1"),
-      entry("2", { startDay: "2026-11-27", endDay: "2026-11-27", portion: "half" }),
+      entry("2", { startDay: "2026-10-16", endDay: "2026-10-16", portion: "half" }),
       entry("3", { portion: "hours", minutes: 120, kind: "Paid leave", note: "Dentist" }),
-      entry("4", { startDay: "2026-12-24", endDay: "2027-01-04", weekends: "include", note: null }),
+      entry("4", { startDay: "2026-12-21", endDay: "2027-01-01", weekends: "include", note: null }),
     ]),
   );
 });
 
 test("a row of the user's own that cannot be read makes the whole answer unknown, not empty", () => {
   expect([
-    ownTimeOff([row(1, ME), row(2, ME, { startDate: "11.12.2026" })], ME),
+    ownTimeOff([row(1, ME), row(2, ME, { startDate: "09.10.2026" })], ME),
     ownTimeOff([row(1, ME), row(2, ME, { endDate: undefined })], ME),
     // Nobody's rows: the user has no time off.
     ownTimeOff([row(5, 902)], ME),

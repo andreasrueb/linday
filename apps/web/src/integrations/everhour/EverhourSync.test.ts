@@ -27,7 +27,7 @@ const DAY = "2026-11-12";
 
 const TASKS: EverhourTaskRef[] = [
   { id: "ev:241", name: "Dark mode toggle [WEB-241]", open: true },
-  { id: "ev:24", name: "Set up the content model [WEB-24 > WEB-21]", open: false },
+  { id: "ev:24", name: "Content model [WEB-24 > WEB-21]", open: false },
   { id: "ev:ops7", name: "Standup [OPS-7]", open: true },
   { id: "ev:web2", name: "Planning [WEB-2]", open: true },
 ];
@@ -173,7 +173,7 @@ const fakeEverhour = (ev: Everhour) => {
     EverhourApi.of({
       me: Effect.fn("fake.me")(function* (key: EverhourKey) {
         yield* reach(key);
-        return { id: ME, name: "Test User", teamName: "acme" };
+        return { id: ME, name: "Test User", teamName: "Acme" };
       }),
       searchTasks: Effect.fn("fake.searchTasks")(function* (key: EverhourKey, query: string) {
         yield* reach(key);

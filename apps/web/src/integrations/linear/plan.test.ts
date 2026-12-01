@@ -95,7 +95,7 @@ test("the hand-off state is each team's last started state by position", () => {
     { id: "web-dev", teamId: "web", position: 2 },
     { id: "eng-review", teamId: "eng", position: 20 },
   ];
-  expect([...handOffStateIds(states)].sort()).toEqual(["web-testing", "eng-testing"]);
+  expect([...handOffStateIds(states)].sort()).toEqual(["eng-testing", "web-testing"]);
 });
 
 test("issues in scope become tasks; issues waiting in the hand-off state do not", () => {

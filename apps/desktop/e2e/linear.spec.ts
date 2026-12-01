@@ -24,7 +24,7 @@ test("the Linear key is stored encrypted, works after a restart, and the menu ba
   await page.getByRole("link", { name: "Settings" }).click();
   await page.getByLabel("Personal API key").fill(KEY);
   await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await expect(page.getByText("Connected to acme as Test User.")).toBeVisible();
+  await expect(page.getByText("Connected to Acme as Test User.")).toBeVisible();
 
   // Quit: the database files hold the connection (the account name), but not
   // the key, neither as typed nor merely encoded.

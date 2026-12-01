@@ -22,7 +22,7 @@ const fakeLinear = (state: { down: boolean; asked: number }) => {
     LinearApi,
     LinearApi.of({
       viewer: Effect.fn("fake.viewer")(function* () {
-        return { id: "me", name: "Test User", organizationName: "acme" };
+        return { id: "me", name: "Test User", organizationName: "Acme" };
       }),
       teams: Effect.fn("fake.teams")(function* () {
         state.asked += 1;

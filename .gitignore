@@ -37,3 +37,29 @@ skills-lock.json
 # Playwright
 test-results
 playwright-report
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local databases and the app's backup exports
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.db-wal
+*.db-shm
+*.db-journal
+linday-backup-*.json
+
+# T3 Code
+t3.json
+
+# Plan documents stay local
+docs/plans/

@@ -76,7 +76,7 @@ const fakeLinear = (ws: Workspace) => {
     LinearApi.of({
       viewer: Effect.fn("fake.viewer")(function* (key: LinearKey) {
         yield* check("viewer", key);
-        return { id: ME, name: "Test User", organizationName: "acme" };
+        return { id: ME, name: "Test User", organizationName: "Acme" };
       }),
       teams: Effect.fn("fake.teams")(function* (key: LinearKey) {
         yield* check("teams", key);
@@ -259,7 +259,7 @@ test("a rejected key or a failed request writes nothing and shows as the last er
       return { wrongKey: wrongKey._tag === "LinearError" ? wrongKey.reason : wrongKey._tag, afterWrongKey, failed, recovered };
     }),
   );
-  const settings = { viewerId: ME, viewerName: "Test User", organizationName: "acme", unassignedTeamIds: [] };
+  const settings = { viewerId: ME, viewerName: "Test User", organizationName: "Acme", unassignedTeamIds: [] };
   expect(result).toEqual({
     wrongKey: "unauthorized",
     afterWrongKey: Option.none(),
@@ -509,7 +509,7 @@ test("in the desktop app the key is stored encrypted and decrypted for every syn
       connection: Option.some({
         viewerId: ME,
         viewerName: "Test User",
-        organizationName: "acme",
+        organizationName: "Acme",
         unassignedTeamIds: [],
         lastSyncAtMs: ms("2026-11-03T09:00"),
         lastError: "Could not read the key from the macOS Keychain.",

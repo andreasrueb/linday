@@ -217,8 +217,8 @@ const createTray = () => {
 const decodeText = Schema.decodeUnknownOption(Schema.String);
 
 /**
- * Encrypts and decrypts secrets (the Linear API key) for the window with
- * `safeStorage`, whose key the macOS Keychain holds, so the database only
+ * Encrypts and decrypts secrets (the Linear and Everhour API keys) for the
+ * window with `safeStorage`, whose key the macOS Keychain holds, so the database only
  * stores the encrypted text. Only the app window may ask.
  */
 const handleSecrets = () => {

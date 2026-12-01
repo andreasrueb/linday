@@ -8,25 +8,25 @@ test("time off from Everhour takes its hours off the day and shows there; cancel
   const everhour = fakeEverhour([]);
   const halfDayToday: FakeTimeOff = {
     id: 1,
-    startDate: "2026-11-24",
-    endDate: "2026-11-24",
+    startDate: "2026-10-13",
+    endDate: "2026-10-13",
     kind: "Vacation",
     note: "Vacation",
     period: "half-of-day",
   };
   const tomorrow: FakeTimeOff = {
     id: 2,
-    startDate: "2026-11-25",
-    endDate: "2026-11-25",
+    startDate: "2026-10-14",
+    endDate: "2026-10-14",
     kind: "Paid leave",
     note: "Moving day",
   };
   // A colleague's sick days are in the same answer and must not show anywhere.
-  const colleague: FakeTimeOff = { id: 3, user: 99, startDate: "2026-11-24", endDate: "2026-11-26", kind: "Sick" };
+  const colleague: FakeTimeOff = { id: 3, user: 99, startDate: "2026-10-13", endDate: "2026-10-15", kind: "Sick" };
   everhour.setTimeOff([halfDayToday, tomorrow, colleague]);
   const install = async (context: BrowserContext) => {
     // A Tuesday morning, so today and the next days have hours by the default schedule (8h, Mon to Fri).
-    await context.clock.install({ time: new Date(2026, 10, 24, 9, 0) });
+    await context.clock.install({ time: new Date(2026, 9, 13, 9, 0) });
     await everhour.install(context);
   };
 
@@ -57,7 +57,7 @@ test("time off from Everhour takes its hours off the day and shows there; cancel
   await expect(column("Today")).toContainText("4h");
   await expect(column("Tomorrow")).toContainText("Moving day · Paid leave");
   await expect(column("Tomorrow")).toContainText("Day off");
-  await expect(column("Thu, Nov 26")).toContainText("8h");
+  await expect(column("Thu, Oct 15")).toContainText("8h");
   await expect(main.getByText("Sick")).toHaveCount(0);
 
   // The half day is cancelled in Everhour: after a sync today has its eight hours again.

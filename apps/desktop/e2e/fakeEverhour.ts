@@ -114,7 +114,7 @@ export function fakeEverhour(tasks: ReadonlyArray<{ id: string; name: string }>)
     const body = () => request.postDataJSON() as Record<string, any>;
     const path = url.pathname;
     if (method === "GET" && path === "/users/me") {
-      return route.fulfill({ json: { id: ME, name: "Test User", team: { id: 1, name: "acme" } } });
+      return route.fulfill({ json: { id: ME, name: "Test User", team: { id: 1, name: "Acme" } } });
     }
     if (method === "GET" && path === "/tasks/search") {
       const query = url.searchParams.get("query") ?? "";

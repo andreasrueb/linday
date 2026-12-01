@@ -31,7 +31,7 @@ test("the Linear key is the last bracket of the name, a sub-issue's own key firs
 test("a key matches only the task ending in exactly that key, preferring open ones", () => {
   const found = [
     { id: "ev:241", name: "Dark mode toggle [WEB-241]", open: true },
-    { id: "ev:24", name: "Set up the content model [WEB-24 > WEB-21]", open: false },
+    { id: "ev:24", name: "Content model [WEB-24 > WEB-21]", open: false },
     { id: "ev:213", name: "Something [WEB-213]", open: true },
   ];
   expect(matchByKey("WEB-24", found)).toEqual({ _tag: "Found", task: found[1]! });

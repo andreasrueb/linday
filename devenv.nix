@@ -26,7 +26,7 @@ in
   };
 
   # The port is allocated per worktree, so parallel checkouts each run their
-  # own dev server. The browser database lives in IndexedDB, which is scoped
+  # own dev server. The browser database lives in OPFS, which is scoped
   # to the origin, so every worktree also gets its own data.
   processes.web = {
     ports.http.allocate = 8100;
