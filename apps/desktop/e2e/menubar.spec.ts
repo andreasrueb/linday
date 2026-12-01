@@ -1,6 +1,8 @@
 import { expect, test } from "./fixtures";
 
-test("the menu bar shows the running timer, pauses and continues it, also while the window is closed", async ({ launchDesktop }) => {
+test("the menu bar shows the running timer, pauses and continues it, also while the window is closed", async ({
+  launchDesktop,
+}) => {
   const title = "Write the report";
   const desktop = await launchDesktop();
   const page = desktop.window;

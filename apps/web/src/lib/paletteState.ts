@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import { refusalText } from "./refusals";
 
 /** How the palette was opened: on the search (⌘K) or on the title of a new task (C). */
-export const PaletteOpened = Schema.Literals(["search", "create"]);
+const PaletteOpened = Schema.Literals(["search", "create"]);
 export type PaletteOpened = typeof PaletteOpened.Type;
 
 /** What the palette shows: the search, the title of a new task, a task's actions, or one action's choices. */
@@ -20,7 +20,7 @@ export const PalettePage = Schema.Union([
 ]);
 export type PalettePage = typeof PalettePage.Type;
 
-export const PaletteNotice = Schema.Struct({ text: Schema.String, bad: Schema.Boolean });
+const PaletteNotice = Schema.Struct({ text: Schema.String, bad: Schema.Boolean });
 export type PaletteNotice = typeof PaletteNotice.Type;
 
 /** The palette's state, kept in its Model, which `paletteUpdate` steps. */
@@ -77,7 +77,7 @@ export type PaletteIntent =
   | { readonly _tag: "Close" }
   | { readonly _tag: "Run"; readonly index: number; readonly modifiers: PaletteModifiers };
 
-export interface PaletteUpdate {
+interface PaletteUpdate {
   readonly state: PaletteState;
   readonly intent: PaletteIntent;
 }
@@ -188,7 +188,7 @@ export const paletteUpdate = (state: PaletteState, event: PaletteEvent): Palette
   }
 };
 
-export interface ShortcutKey {
+interface ShortcutKey {
   readonly key: string;
   readonly metaKey: boolean;
   readonly ctrlKey: boolean;

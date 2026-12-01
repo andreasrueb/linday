@@ -1,6 +1,5 @@
-import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { addDays } from "@/lib/time";
+import { addDays, mondayOf } from "@/lib/time";
 import { parseEverhourStamp } from "./plan";
 
 /*
@@ -38,7 +37,7 @@ export const EverhourTimer = Schema.Union([
 export type EverhourTimer = typeof EverhourTimer.Type;
 
 /** Everhour's total of one day, and whether something on it needs the user. */
-export const EverhourDay = Schema.Struct({ day: Schema.String, seconds: Schema.Number, flagged: Schema.Boolean });
+const EverhourDay = Schema.Struct({ day: Schema.String, seconds: Schema.Number, flagged: Schema.Boolean });
 export type EverhourDay = typeof EverhourDay.Type;
 
 export const EverhourStatus = Schema.Struct({
@@ -53,7 +52,7 @@ export const EverhourStatus = Schema.Struct({
 export type EverhourStatus = typeof EverhourStatus.Type;
 
 /** The task whose timer runs in linday, with its Everhour choice. */
-export interface RunningTask {
+interface RunningTask {
   readonly id: string;
   readonly title: string;
   readonly runningSinceMs: number;
@@ -62,7 +61,7 @@ export interface RunningTask {
 }
 
 /** A timer run as `everhour_timer_runs` holds it. */
-export interface TimerRun {
+interface TimerRun {
   readonly taskId: string;
   readonly startedAtMs: number;
   readonly phase: "wanted" | "cancelled" | "running" | "stopping";
@@ -95,12 +94,6 @@ export const timerOf = (running: RunningTask | null, runs: ReadonlyArray<TimerRu
     ...task,
     why: running.matchedBy === null ? "unmatched" : running.matchedBy === "skipped" ? "skipped" : "notStarted",
   };
-};
-
-/** The Monday of the week `day` (YYYY-MM-DD) lies in. */
-export const mondayOf = (day: string): string => {
-  const weekDay = DateTime.getPartUtc(DateTime.makeUnsafe(`${day}T00:00:00Z`), "weekDay");
-  return addDays(day, -((weekDay + 6) % 7));
 };
 
 /**
@@ -139,9 +132,7 @@ export const needsYouCount = (
   timer: EverhourTimer,
 ): number => {
   const timerWaits =
-    timer._tag === "LindayOnly" &&
-    timer.why === "unmatched" &&
-    !attention.unmatched.some((task) => task.taskId === timer.taskId);
+    timer._tag === "LindayOnly" && timer.why === "unmatched" && !attention.unmatched.some((task) => task.taskId === timer.taskId);
   return attention.refused.length + attention.unmatched.length + (timerWaits ? 1 : 0);
 };
 

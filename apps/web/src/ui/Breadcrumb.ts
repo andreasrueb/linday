@@ -9,9 +9,7 @@ import { cn } from "@/lib/utils";
 export const Breadcrumb = <M>(h: Html.H<M>) => h.nav.attr("aria-label", "breadcrumb");
 
 export const BreadcrumbList = <M>(h: Html.H<M>, className?: string) =>
-  h.ol.class(
-    cn("flex flex-wrap items-center gap-1.5 break-words text-sm text-muted-foreground sm:gap-2.5", className),
-  );
+  h.ol.class(cn("flex flex-wrap items-center gap-1.5 break-words text-sm text-muted-foreground sm:gap-2.5", className));
 
 export const BreadcrumbItem = <M>(h: Html.H<M>, className?: string) =>
   h.li.class(cn("inline-flex items-center gap-1.5", className));

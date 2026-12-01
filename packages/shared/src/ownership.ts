@@ -35,7 +35,7 @@ const taskField = (taskId: string, field: OwnedField): Target => ({ _tag: "TaskF
 const entry = (entryId: string): Target => ({ _tag: "Entry", entryId });
 
 /** The ownable targets a change writes. */
-export const touches = (change: Change): ReadonlyArray<Target> => {
+const touches = (change: Change): ReadonlyArray<Target> => {
   switch (change._tag) {
     case "UpdateTaskContent": {
       const targets: Target[] = [];
@@ -88,9 +88,7 @@ export const touches = (change: Change): ReadonlyArray<Target> => {
 };
 
 const ownerOf = (ownership: Ownership, target: Target): Owner | undefined =>
-  target._tag === "Entry"
-    ? ownership.entries.get(target.entryId)
-    : ownership.taskFields.get(target.taskId)?.[target.field];
+  target._tag === "Entry" ? ownership.entries.get(target.entryId) : ownership.taskFields.get(target.taskId)?.[target.field];
 
 /** The first owned target `origin` may not change, as a rejection reason. */
 export const ownershipViolation = (

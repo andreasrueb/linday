@@ -37,10 +37,7 @@ export interface Updater {
  * when the app quits. `beforeQuit` runs before the restart a user asks for,
  * so the window closes as it does on a normal quit.
  */
-export function startUpdater(options: {
-  readonly onReady: (version: string) => void;
-  readonly beforeQuit: () => void;
-}): Updater {
+export function startUpdater(options: { readonly onReady: (version: string) => void; readonly beforeQuit: () => void }): Updater {
   let state: UpdateState = { _tag: "Idle" };
   // Read here, not at import: electron-updater makes its updater on first use.
   const { autoUpdater } = electronUpdater;

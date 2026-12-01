@@ -13,6 +13,7 @@ import { Admin, type Snapshot } from "./Admin";
 import { AutomaticBackups, BackupFailed } from "./backups";
 import { namingTransforms } from "./Database";
 import { snapshotFromDatabaseFile } from "./databaseFile";
+import { Integrations } from "./integrations";
 import { migrations } from "./migrations";
 import m0001 from "./migrations/0001_schema";
 import m0002 from "./migrations/0002_integrations";
@@ -50,10 +51,16 @@ const LATEST = Math.max(...IDS);
 /** A release after this one, with one more migration. */
 const withNewer = Effect.map(migrations, (all) => [
   ...all,
-  [all.length + 1, "newer", Effect.succeed(Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`CREATE TABLE from_the_future (id TEXT PRIMARY KEY)`;
-  }))] as const,
+  [
+    all.length + 1,
+    "newer",
+    Effect.succeed(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE from_the_future (id TEXT PRIMARY KEY)`;
+      }),
+    ),
+  ] as const,
 ]);
 
 /**
@@ -63,19 +70,31 @@ const withNewer = Effect.map(migrations, (all) => [
  */
 const withLater = Effect.map(migrations, (all) => [
   ...all,
-  [LATEST + 1, "later_notes", Effect.succeed(Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`CREATE TABLE later_notes (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, note TEXT NOT NULL)`;
-    yield* sql`
+  [
+    LATEST + 1,
+    "later_notes",
+    Effect.succeed(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE later_notes (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, note TEXT NOT NULL)`;
+        yield* sql`
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
       INSERT INTO later_notes (task_id, note) SELECT tasks.id, printf('%.400c', 'x') FROM tasks, n`;
-  }))] as const,
-  [LATEST + 2, "later_columns", Effect.succeed(Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`ALTER TABLE tasks ADD COLUMN later_flag INTEGER NOT NULL DEFAULT 0`;
-    yield* sql`ALTER TABLE time_entries ADD COLUMN later_note TEXT`;
-    yield* sql`UPDATE time_entries SET later_note = 'moved'`;
-  }))] as const,
+      }),
+    ),
+  ] as const,
+  [
+    LATEST + 2,
+    "later_columns",
+    Effect.succeed(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`ALTER TABLE tasks ADD COLUMN later_flag INTEGER NOT NULL DEFAULT 0`;
+        yield* sql`ALTER TABLE time_entries ADD COLUMN later_note TEXT`;
+        yield* sql`UPDATE time_entries SET later_note = 'moved'`;
+      }),
+    ),
+  ] as const,
 ]);
 
 /** What a fake desktop app was asked to save before an update, and whether it fails. */
@@ -101,7 +120,9 @@ const memoryDatabase = Effect.map(SqliteClient.makeMemory({ ...namingTransforms 
   Context.make(SqliteClient.SqliteClient, client).pipe(Context.add(SqlClient.SqlClient, client)),
 );
 
-const run = <A, E>(effect: Effect.Effect<A, E, Reactivity.Reactivity | DateTime.CurrentTimeZone | import("effect/Scope").Scope>) =>
+const run = <A, E>(
+  effect: Effect.Effect<A, E, Reactivity.Reactivity | DateTime.CurrentTimeZone | import("effect/Scope").Scope>,
+) =>
   Effect.runPromise(
     effect.pipe(
       Effect.provide(Layer.mergeAll(Reactivity.layer, DateTime.layerCurrentZoneNamed("Europe/Zurich"), TestClock.layer())),
@@ -140,12 +161,18 @@ test("a database written by a newer release is refused before any write, also wh
       }),
     ),
   );
-  const refused = { error: { _tag: "DatabaseNewer", storedMigration: LATEST + 1, knownMigration: LATEST }, unchanged: true, saved: 0 };
+  const refused = {
+    error: { _tag: "DatabaseNewer", storedMigration: LATEST + 1, knownMigration: LATEST },
+    unchanged: true,
+    saved: 0,
+  };
   expect(outcomes.map(({ error, unchanged, saved }) => ({ error: { ...error }, unchanged, saved }))).toEqual([refused, refused]);
 });
 
 /** The app's Admin over the database in `services`, as `snapshotFromDatabaseFile` builds it. */
-const adminOver = Admin.pipe(Effect.provide(Layer.fresh(Admin.layer.pipe(Layer.provide(StorageGuard.layer)))));
+const adminOver = Admin.pipe(
+  Effect.provide(Layer.fresh(Admin.layer.pipe(Layer.provide(Layer.mergeAll(StorageGuard.layer, Integrations.none))))),
+);
 
 /** A snapshot without the moment it was taken, to compare data. */
 const dataOf = ({ exportedAtMs: _, ...data }: Snapshot) => data;
@@ -232,7 +259,9 @@ test("when the copy before an update cannot be saved, or the data is found damag
       // The same data at 0009 with the tasks table's root page overwritten.
       const file = yield* Effect.gen(function* () {
         yield* seedAt0009;
-        const [tasks] = yield* (yield* SqlClient.SqlClient)<{ rootpage: number }>`SELECT rootpage FROM sqlite_master WHERE name = 'tasks'`;
+        const [tasks] = yield* (yield* SqlClient.SqlClient)<{
+          rootpage: number;
+        }>`SELECT rootpage FROM sqlite_master WHERE name = 'tasks'`;
         const bytes = yield* (yield* SqliteClient.SqliteClient).export;
         const pageSize = new DataView(bytes.buffer).getUint16(16);
         bytes.fill(0xff, (tasks!.rootpage - 1) * pageSize, tasks!.rootpage * pageSize);
@@ -369,9 +398,15 @@ test("a database file that cannot be restored says why: not Linday's, damaged, n
   );
   const failing = Effect.map(migrations, (all) => [
     ...all,
-    [LATEST + 1, "broken", Effect.succeed(Effect.gen(function* () {
-      yield* (yield* SqlClient.SqlClient)`UPDATE no_such_table SET x = 1`;
-    }))] as const,
+    [
+      LATEST + 1,
+      "broken",
+      Effect.succeed(
+        Effect.gen(function* () {
+          yield* (yield* SqlClient.SqlClient)`UPDATE no_such_table SET x = 1`;
+        }),
+      ),
+    ] as const,
   ]);
   const issues = await runTest(
     Effect.gen(function* () {

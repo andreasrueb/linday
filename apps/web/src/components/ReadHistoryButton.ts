@@ -9,7 +9,7 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { RefreshCw } from "../ui/icons";
 
-export const ReadHistoryButtonMessage = UiSchema.TaggedEnum({
+const ReadHistoryButtonMessage = UiSchema.TaggedEnum({
   ClickedRead: {},
   SucceededRead: {},
   FailedRead: {},

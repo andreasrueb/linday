@@ -148,9 +148,7 @@ const taskPageView = TaskPageDef.view((h, model) => {
         .on("click", TaskPageMessage.ClickedBack())
         .children(Icon(h, ArrowLeft, "h-4 w-4")),
       Breadcrumb(h).children(
-        BreadcrumbList(h).children(
-          BreadcrumbItem(h).children(BreadcrumbPage(h, "text-[13px]").children(task.title)),
-        ),
+        BreadcrumbList(h).children(BreadcrumbItem(h).children(BreadcrumbPage(h, "text-[13px]").children(task.title))),
       ),
     ),
     h.div.class("flex min-h-0 flex-1").children(
@@ -158,9 +156,7 @@ const taskPageView = TaskPageDef.view((h, model) => {
         h.input
           .ref(TitleField)
           .attrs({ placeholder: "Task title...", readonly: fromLinear ? "" : undefined })
-          .class(
-            "w-full border-none bg-transparent text-xl font-semibold outline-none placeholder:text-muted-foreground/60",
-          )
+          .class("w-full border-none bg-transparent text-xl font-semibold outline-none placeholder:text-muted-foreground/60")
           .value(model.title)
           .on("input", ({ value }) => TaskPageMessage.UpdatedTitle({ title: value }))
           .on("keydown", ({ key }) => (key === "Enter" ? TaskPageMessage.PressedEnterInTitle() : undefined))
@@ -198,10 +194,9 @@ const taskPageView = TaskPageDef.view((h, model) => {
         h.div.class("flex flex-col gap-3 p-4").children(
           h.div.children(
             Heading(h, "Status"),
-            h.div.class("mt-1 flex items-center gap-2 px-2 py-1.5 text-[13px]").children(
-              StatusBadge(h, badge),
-              h.span(STATUS_LABELS[badge]),
-            ),
+            h.div
+              .class("mt-1 flex items-center gap-2 px-2 py-1.5 text-[13px]")
+              .children(StatusBadge(h, badge), h.span(STATUS_LABELS[badge])),
             h.div.class("mt-1 flex gap-1.5 px-2").children(
               actions.map((action) =>
                 Button(h, { variant: "outline", size: "sm", className: "h-7 text-[12px]" })
@@ -235,10 +230,9 @@ const taskPageView = TaskPageDef.view((h, model) => {
                     days.map((day) => {
                       const kind = kindOf.get(day);
                       return h.div.key(day).children(
-                        h.div.class("flex items-center gap-1.5 px-2 py-0.5 text-[11px] text-muted-foreground").children(
-                          h.span(formatDay(day, today)),
-                          kind !== undefined && h.span(`· ${KIND_LABELS[kind]}`),
-                        ),
+                        h.div
+                          .class("flex items-center gap-1.5 px-2 py-0.5 text-[11px] text-muted-foreground")
+                          .children(h.span(formatDay(day, today)), kind !== undefined && h.span(`· ${KIND_LABELS[kind]}`)),
                         TimeEntryList(h, {
                           key: day,
                           props: {
@@ -259,8 +253,14 @@ const taskPageView = TaskPageDef.view((h, model) => {
   );
 });
 
-const savedTask = ($: { readonly queries: { readonly task: AsyncResult.AsyncResult<Option.Option<{ readonly task: { readonly id: string; readonly title: string; readonly description: string | null } }>, never> } }) =>
-  Option.getOrNull(AsyncResult.getOrElse($.queries.task, Option.none))?.task ?? null;
+const savedTask = ($: {
+  readonly queries: {
+    readonly task: AsyncResult.AsyncResult<
+      Option.Option<{ readonly task: { readonly id: string; readonly title: string; readonly description: string | null } }>,
+      never
+    >;
+  };
+}) => Option.getOrNull(AsyncResult.getOrElse($.queries.task, Option.none))?.task ?? null;
 
 /**
  * A task's page: back, the title (Enter or leaving the field saves it; a blank
@@ -285,13 +285,11 @@ export const TaskPageNoDeps = TaskPageDef.make({
       const { saved: before, sending } = $.model;
       // A change saved here replaces the draft only while it still says what
       // was sent; what was typed after the save stays.
-      const replaces = (changed: boolean, draft: string, sent: string | null) =>
-        changed && (sent === null || draft === sent);
+      const replaces = (changed: boolean, draft: string, sent: string | null) => changed && (sent === null || draft === sent);
       const savedDescription = saved.description ?? "";
       return $.evolve({
         saved,
-        title: (title) =>
-          replaces(before === null || before.title !== saved.title, title, sending.title) ? saved.title : title,
+        title: (title) => (replaces(before === null || before.title !== saved.title, title, sending.title) ? saved.title : title),
         description: (description) =>
           replaces(before === null || before.description !== saved.description, description, sending.description)
             ? savedDescription
@@ -345,10 +343,7 @@ export const TaskPageNoDeps = TaskPageDef.make({
         sending: { ...$.model.sending, description: null },
         descriptionError: refusalText(reason, "The description could not be saved."),
       }),
-    ClickedAction: ($, { commands }) =>
-      $.run(
-        RunCommands.make({ commands }).pipe(ignoreRefusal),
-      ),
+    ClickedAction: ($, { commands }) => $.run(RunCommands.make({ commands }).pipe(ignoreRefusal)),
     PickedEstimate: ($, { minutes }) =>
       $.run(runIgnoringRefusal({ _tag: "UpdateTask", taskId: $.props.id, estimateMinutes: minutes })),
   },

@@ -82,7 +82,7 @@ export interface SyncStep {
   readonly link: LinkWrite | null;
 }
 
-export interface SyncInput {
+interface SyncInput {
   readonly viewerId: string;
   /** Teams whose unassigned issues are mine. */
   readonly unassignedTeamIds: ReadonlyArray<string>;
@@ -110,9 +110,7 @@ export type HandOffChoices = typeof HandOffChoices.Type;
 
 /** The automatic hand-off of a team with these started states: the last one, if it has two or more. */
 export const automaticHandOff = (teamStates: ReadonlyArray<LinearStartedState>): LinearStartedState | null =>
-  teamStates.length < 2
-    ? null
-    : teamStates.reduce((last, state) => (state.position > last.position ? state : last));
+  teamStates.length < 2 ? null : teamStates.reduce((last, state) => (state.position > last.position ? state : last));
 
 /** A team's hand-off state under `choice`; a chosen state the team no longer has counts as automatic. */
 export const handOffState = (
@@ -125,10 +123,7 @@ export const handOffState = (
 };
 
 /** The started states that count as handed off: each team's hand-off state and those after it. */
-export const handOffStateIds = (
-  states: ReadonlyArray<LinearStartedState>,
-  choices: HandOffChoices = {},
-): ReadonlySet<string> => {
+export const handOffStateIds = (states: ReadonlyArray<LinearStartedState>, choices: HandOffChoices = {}): ReadonlySet<string> => {
   const byTeam = new Map<string, LinearStartedState[]>();
   for (const state of states) byTeam.set(state.teamId, [...(byTeam.get(state.teamId) ?? []), state]);
   const ids = new Set<string>();
@@ -142,8 +137,7 @@ export const handOffStateIds = (
 
 /** Mine: assigned to me, or unassigned in a picked team; never when archived. Any state. */
 export const isMine = (issue: LinearIssue, viewerId: string, unassignedTeamIds: ReadonlySet<string>): boolean =>
-  !issue.archived &&
-  (issue.assigneeId === viewerId || (issue.assigneeId === null && unassignedTeamIds.has(issue.teamId)));
+  !issue.archived && (issue.assigneeId === viewerId || (issue.assigneeId === null && unassignedTeamIds.has(issue.teamId)));
 
 const DONE_TYPES = new Set(["completed", "canceled", "duplicate"]);
 
@@ -188,9 +182,7 @@ export const planSync = (input: SyncInput): SyncStep[] => {
   const handOff = handOffStateIds(input.startedStates, input.handOff);
   const unassignedTeamIds = new Set(input.unassignedTeamIds);
   const linkByIssue = new Map(input.links.map((link) => [link.externalId, link]));
-  const candidateIds = new Set(
-    input.candidates.filter((issue) => phaseOf(issue, handOff) === "open").map((issue) => issue.id),
-  );
+  const candidateIds = new Set(input.candidates.filter((issue) => phaseOf(issue, handOff) === "open").map((issue) => issue.id));
   const inScope = new Set(input.candidates.map((issue) => issue.id));
   const issues = new Map<string, LinearIssue>();
   for (const issue of [...input.linkedIssues, ...input.candidates]) issues.set(issue.id, issue);
@@ -232,7 +224,11 @@ export const planSync = (input: SyncInput): SyncStep[] => {
     const commands = contentUpdate(taskId, task, issue);
     // In scope: listed. Open but out of scope (someone else's, a backlog status): booked. A finished
     // issue keeps what it was, so its days do not turn into booked time afterwards.
-    const presence: TaskPresence | null = inScope.has(issue.id) ? "listed" : phase === "open" && task.status !== "done" ? "booked" : null;
+    const presence: TaskPresence | null = inScope.has(issue.id)
+      ? "listed"
+      : phase === "open" && task.status !== "done"
+        ? "booked"
+        : null;
     if (presence !== null && presence !== task.presence) commands.push({ _tag: "SetPresence", taskId, presence });
     let seenPhase = phase;
     if (phase !== link.remote.phase) {
@@ -277,7 +273,7 @@ export const planSync = (input: SyncInput): SyncStep[] => {
   return steps;
 };
 
-export interface FollowInput {
+interface FollowInput {
   /** The issues Everhour has time on, fetched by their keys. */
   readonly issues: ReadonlyArray<LinearIssue>;
   readonly startedStates: ReadonlyArray<LinearStartedState>;
@@ -308,6 +304,14 @@ export const planFollow = (input: FollowInput): SyncStep[] => {
             ...(phase === "handedOff" ? [{ _tag: "Finish", taskId } as const] : []),
           ]
         : contentUpdate(taskId, task, issue);
-    return [{ issueId: issue.id, identifier: issue.identifier, taskId, commands, link: { _tag: "Put", remote: snapshotOf(issue, phase) } }];
+    return [
+      {
+        issueId: issue.id,
+        identifier: issue.identifier,
+        taskId,
+        commands,
+        link: { _tag: "Put", remote: snapshotOf(issue, phase) },
+      },
+    ];
   });
 };

@@ -7,11 +7,7 @@ import * as Html from "@effect/ui/html/Html";
 import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
 import * as HtmlSubscription from "@effect/ui/html/HtmlSubscription";
 import { Dialog } from "@effect/ui-kit/Dialog";
-import {
-  type Label,
-  type Command as LindayCommand,
-  type WorkSchedule,
-} from "@linday/shared";
+import { type Label, type Command as LindayCommand, type WorkSchedule } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -206,7 +202,10 @@ const inputOf = (props: BodyProps, state: PaletteInput["state"], queries: BodyQu
   const keys = AsyncResult.getOrElse(queries.keys, () => NO_KEYS);
   const running = AsyncResult.getOrElse(queries.running, () => null);
   const nowMs = AsyncResult.getOrElse(queries.now, () => null);
-  const workdayMinutes = workdayMinutesOn(AsyncResult.getOrElse(queries.schedules, () => NO_VERSIONS), props.today);
+  const workdayMinutes = workdayMinutesOn(
+    AsyncResult.getOrElse(queries.schedules, () => NO_VERSIONS),
+    props.today,
+  );
   return {
     state,
     today: props.today,
@@ -371,7 +370,11 @@ const RowIconView = (h: Html.H<PaletteBodyMessage>, row: PaletteRow) => {
   }
 };
 
-const RowLabelView = (h: Html.H<PaletteBodyMessage>, row: PaletteRow, query: string): View.Children<PaletteBodyMessage, never> => {
+const RowLabelView = (
+  h: Html.H<PaletteBodyMessage>,
+  row: PaletteRow,
+  query: string,
+): View.Children<PaletteBodyMessage, never> => {
   switch (row.label._tag) {
     case "Text":
       return [row.label.text];
@@ -415,7 +418,8 @@ const RowView = (
                 .class("inline-flex items-center gap-1")
                 .children(h.span.class("size-[7px] rounded-full").style({ backgroundColor: detail.color }), detail.name),
         ),
-        row.checked === true && Icon(h, Icons.Check, "size-3.5 text-foreground").attr("aria-label", "current").attr("aria-hidden", "false"),
+        row.checked === true &&
+          Icon(h, Icons.Check, "size-3.5 text-foreground").attr("aria-label", "current").attr("aria-hidden", "false"),
         (row.keys ?? []).map((key) => Kbd(h, key)),
         row.chevron === true && h.span.attr("aria-hidden", "true").children("›"),
       ),
@@ -435,10 +439,7 @@ const paletteBodyView = PaletteBodyDef.view((h, model) => {
     ...(page._tag === "create" ? ["New task"] : []),
     ...(CHIPS[page._tag] === undefined ? [] : [CHIPS[page._tag]!]),
   ];
-  const hints: ReadonlyArray<Hint> = [
-    ...(current?.hints ?? []),
-    ["esc", closesOnEscape(model.palette) ? "Close" : "Back"],
-  ];
+  const hints: ReadonlyArray<Hint> = [...(current?.hints ?? []), ["esc", closesOnEscape(model.palette) ? "Close" : "Back"]];
   const backspaceGoesBack = query === "" && page._tag !== "root";
 
   return h.div.children(
@@ -447,9 +448,7 @@ const paletteBodyView = PaletteBodyDef.view((h, model) => {
       chips.map((chip) =>
         h.span
           .key(chip)
-          .class(
-            "max-w-56 shrink-0 truncate rounded-[5px] bg-primary/10 px-1.5 py-0.5 text-[12px] font-medium text-primary",
-          )
+          .class("max-w-56 shrink-0 truncate rounded-[5px] bg-primary/10 px-1.5 py-0.5 text-[12px] font-medium text-primary")
           .children(chip),
       ),
       h.input
@@ -465,9 +464,7 @@ const paletteBodyView = PaletteBodyDef.view((h, model) => {
           spellcheck: "false",
           placeholder: PLACEHOLDERS[page._tag],
         })
-        .class(
-          "min-w-0 flex-1 border-none bg-transparent text-[15px] outline-none placeholder:text-muted-foreground/60",
-        )
+        .class("min-w-0 flex-1 border-none bg-transparent text-[15px] outline-none placeholder:text-muted-foreground/60")
         .value(query)
         .on("input", ({ value }) => PaletteBodyMessage.Typed({ query: value }))
         .on(
@@ -517,17 +514,15 @@ const paletteBodyView = PaletteBodyDef.view((h, model) => {
             ),
         ),
       ),
-    h.div
-      .class("flex h-[34px] items-center gap-3.5 border-t bg-muted/40 px-3 text-[11.5px] text-muted-foreground")
-      .children(
-        hints.map(([key, label]) =>
-          h.span.key(key).class("inline-flex shrink-0 items-center gap-1.5").children(Kbd(h, key), label),
-        ),
-        h.span
-          .attr("role", "status")
-          .class(cn("ml-auto min-w-0 truncate", notice?.bad === true ? "text-destructive" : "text-foreground"))
-          .children(notice?.text ?? ""),
+    h.div.class("flex h-[34px] items-center gap-3.5 border-t bg-muted/40 px-3 text-[11.5px] text-muted-foreground").children(
+      hints.map(([key, label]) =>
+        h.span.key(key).class("inline-flex shrink-0 items-center gap-1.5").children(Kbd(h, key), label),
       ),
+      h.span
+        .attr("role", "status")
+        .class(cn("ml-auto min-w-0 truncate", notice?.bad === true ? "text-destructive" : "text-foreground"))
+        .children(notice?.text ?? ""),
+    ),
   );
 });
 
@@ -618,7 +613,7 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
 export type CommandPaletteMessage = typeof CommandPaletteMessage.Type;
 
 /** `RequestedToggleBacklog`: "Toggle backlog drawer" was run; the root owns the drawer. */
-export const CommandPaletteEvents = UiSchema.TaggedEnum({ RequestedToggleBacklog: {} });
+const CommandPaletteEvents = UiSchema.TaggedEnum({ RequestedToggleBacklog: {} });
 
 const CommandPaletteDef = Html.component({
   name: "CommandPalette",
@@ -645,33 +640,31 @@ const commandPaletteView = CommandPaletteDef.view((h, model) =>
       Settled: () => undefined,
     },
     view: (dialog) =>
-      dialog
-        .portal(h.dialog.class(PORTAL))
-        ?.children(
-          dialog.backdrop(h.div.class("fixed inset-0 z-50 bg-black/20")),
-          dialog
-            .popup(
-              h.div.class(
-                "fixed left-1/2 top-[14vh] z-50 w-[min(600px,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-xl border border-black/10 bg-popover text-[13px] shadow-[0_16px_48px_rgba(0,0,0,0.18),0_2px_6px_rgba(0,0,0,0.06)] outline-none",
-              ),
-            )
-            .children(
-              dialog.title(h.h2.class("sr-only")).children("Command palette"),
-              model.mode !== "closed" &&
-                PaletteBody(h, {
-                  props: {
-                    opened: model.mode,
-                    today: h.props.today,
-                    route: h.props.route,
-                    canCreate: h.props.canCreate,
-                  },
-                  onEmit: {
-                    Close: () => CommandPaletteMessage.ClosedBody(),
-                    RequestedToggleBacklog: () => CommandPaletteMessage.RequestedToggleBacklogFromBody(),
-                  },
-                }),
+      dialog.portal(h.dialog.class(PORTAL))?.children(
+        dialog.backdrop(h.div.class("fixed inset-0 z-50 bg-black/20")),
+        dialog
+          .popup(
+            h.div.class(
+              "fixed left-1/2 top-[14vh] z-50 w-[min(600px,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-xl border border-black/10 bg-popover text-[13px] shadow-[0_16px_48px_rgba(0,0,0,0.18),0_2px_6px_rgba(0,0,0,0.06)] outline-none",
             ),
-        ) ?? h.text(""),
+          )
+          .children(
+            dialog.title(h.h2.class("sr-only")).children("Command palette"),
+            model.mode !== "closed" &&
+              PaletteBody(h, {
+                props: {
+                  opened: model.mode,
+                  today: h.props.today,
+                  route: h.props.route,
+                  canCreate: h.props.canCreate,
+                },
+                onEmit: {
+                  Close: () => CommandPaletteMessage.ClosedBody(),
+                  RequestedToggleBacklog: () => CommandPaletteMessage.RequestedToggleBacklogFromBody(),
+                },
+              }),
+          ),
+      ) ?? h.text(""),
   }),
 );
 

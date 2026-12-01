@@ -9,7 +9,7 @@ import { EverhourTaskRef } from "@/integrations/everhour/plan";
 import { Button } from "../ui/Button";
 import { EverhourTaskSearch } from "./EverhourTaskSearch";
 
-export const EverhourTaskPickerMessage = UiSchema.TaggedEnum({
+const EverhourTaskPickerMessage = UiSchema.TaggedEnum({
   ClickedChoose: {},
   ClickedDontBook: {},
   ClickedMatchByKey: {},

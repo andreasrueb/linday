@@ -53,11 +53,7 @@ test("minutes read as hours and minutes", () => {
 
 test("a new version starts on the Monday after today by default, a week later on a Monday", () => {
   // Tuesday, Sunday and Monday.
-  expect(["2026-11-24", "2026-11-29", "2026-11-30"].map(nextMonday)).toEqual([
-    "2026-11-30",
-    "2026-11-30",
-    "2026-12-07",
-  ]);
+  expect(["2026-11-24", "2026-11-29", "2026-11-30"].map(nextMonday)).toEqual(["2026-11-30", "2026-11-30", "2026-12-07"]);
 });
 
 test("a week's hours are the sum of its days, also when the schedule changes on its Wednesday", () => {
@@ -99,10 +95,7 @@ test("working days read as a range only when they are consecutive", () => {
 });
 
 test("a schedule reads as its week, days and break; uneven days are listed", () => {
-  expect([
-    describeSchedule(fortyTwo),
-    describeSchedule({ ...DEFAULT_WORK_SCHEDULE, friMinutes: 240 }),
-  ]).toEqual([
+  expect([describeSchedule(fortyTwo), describeSchedule({ ...DEFAULT_WORK_SCHEDULE, friMinutes: 240 })]).toEqual([
     "42h a week · Mon to Fri, 8h 24m a day · 45m break",
     "36h a week · Mon 8h, Tue 8h, Wed 8h, Thu 8h, Fri 4h",
   ]);
@@ -151,7 +144,14 @@ test("the form spreads the typed week over the picked days, and takes typed days
     _tag: "Valid",
     schedule: { ...fortyTwo, monMinutes: 540, tueMinutes: 540, wedMinutes: 540, thuMinutes: 540, friMinutes: 0, breakMinutes: 0 },
   });
-  expect(custom._tag === "Valid" && [custom.schedule.monMinutes, custom.schedule.tueMinutes, custom.schedule.friMinutes, weeklyMinutesOf(custom.schedule)]).toEqual([540, 0, 390, 930]);
+  expect(
+    custom._tag === "Valid" && [
+      custom.schedule.monMinutes,
+      custom.schedule.tueMinutes,
+      custom.schedule.friMinutes,
+      weeklyMinutesOf(custom.schedule),
+    ],
+  ).toEqual([540, 0, 390, 930]);
 });
 
 test("the form says what is wrong instead of saving hours that cannot be", () => {
@@ -415,9 +415,9 @@ test("a version superseded before today covers only past days, and one day canno
     { _tag: "PastOnly", past: { from: null, until: "2026-11-23" } },
     { _tag: "Plain" },
   ]);
-  expect(
-    saved({ saved: versions, original: null, schedule: hours("2026-07-01", 30), today: TODAY, correctPast: false }),
-  ).toBe("Another version already starts on that day. Change that one instead.");
+  expect(saved({ saved: versions, original: null, schedule: hours("2026-07-01", 30), today: TODAY, correctPast: false })).toBe(
+    "Another version already starts on that day. Change that one instead.",
+  );
 });
 
 test("deleting a version says which past days change and what they follow", () => {

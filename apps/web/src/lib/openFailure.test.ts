@@ -47,11 +47,17 @@ test("each failure to open is told apart from the error it comes with", async ()
       }),
     ),
     // The data, read for the copy before an update, is damaged.
-    kindOf(Effect.fail(new DatabaseFileUnreadable({ reason: "Damaged", detail: "Tree 3 page 3: btreeInitPage() returns error code 11" }))),
+    kindOf(
+      Effect.fail(
+        new DatabaseFileUnreadable({ reason: "Damaged", detail: "Tree 3 page 3: btreeInitPage() returns error code 11" }),
+      ),
+    ),
     // Any other statement that fails, and a defect.
-    kindOf(Effect.gen(function* () {
-      yield* (yield* SqlClient.SqlClient)`SELECT * FROM missing_table`;
-    })),
+    kindOf(
+      Effect.gen(function* () {
+        yield* (yield* SqlClient.SqlClient)`SELECT * FROM missing_table`;
+      }),
+    ),
     kindOf(Effect.die(new Error("disk I/O error"))),
   ]);
   expect(kinds).toEqual(["elsewhere", "storage", "newer", "backup", "migration", "corrupt", "corrupt", "unknown", "unknown"]);

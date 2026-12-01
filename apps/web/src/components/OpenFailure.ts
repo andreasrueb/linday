@@ -37,7 +37,9 @@ export type OpenFailureMessage = typeof OpenFailureMessage.Type;
 export const ShowDataFolder = Command.make("app/ShowDataFolder", {}, () =>
   Effect.tryPromise(() => desktop?.showFolder("data") ?? Promise.resolve()).pipe(
     Effect.as(Component.noop),
-    Effect.catch(() => Effect.succeed(OpenFailureMessage.FailedShowDataFolder({ message: "The data folder could not be shown." }))),
+    Effect.catch(() =>
+      Effect.succeed(OpenFailureMessage.FailedShowDataFolder({ message: "The data folder could not be shown." })),
+    ),
   ),
 );
 
@@ -111,55 +113,56 @@ export const OpenFailure = OpenFailureDef.make({
     ClickedCancelWithoutCopy: ($) => $.evolve({ confirmText: null, updateError: null }),
     // The button is disabled until the word matches; the update checks it again.
     ClickedConfirmWithoutCopy: ($) =>
-      $.model.confirmText === WITHOUT_COPY_WORD
-        ? $.evolve({ updateError: null }).run(UpdateWithoutCopy.make())
-        : $.model,
+      $.model.confirmText === WITHOUT_COPY_WORD ? $.evolve({ updateError: null }).run(UpdateWithoutCopy.make()) : $.model,
     FailedUpdateWithoutCopy: ($, { message }) => $.evolve({ updateError: message }),
   },
   view: (h, { folderError, newestBackup, confirmText, updateError }) => {
     const { kind, reason, inDesktop } = h.props;
     const offers = offersUpdateWithoutCopy(kind);
-    return h.div.attr("role", "alert").class("flex h-screen flex-col items-center justify-center gap-3 text-[13px]").children(
-      h.p.class("font-medium").children("Your data could not be loaded."),
-      h.p.class("max-w-md text-center text-muted-foreground").children(openFailureText(kind, inDesktop)),
-      h.p.class("max-w-md text-center text-[11px] text-muted-foreground/70").children(reason),
-      h.div.class("flex gap-2").children(
-        // Retrying cannot open data from a newer version.
-        kind !== "newer" && Button(h, { size: "sm" }).on("click", OpenFailureMessage.ClickedRetry()).children("Retry"),
-        inDesktop &&
-          kind !== "elsewhere" &&
-          Button(h, { size: "sm", variant: "outline" })
-            .on("click", OpenFailureMessage.ClickedShowDataFolder())
-            .children("Show data folder"),
-        offers &&
-          confirmText === null &&
-          Button(h, { size: "sm", variant: "ghost", className: "text-muted-foreground" })
-            .on("click", OpenFailureMessage.ClickedUpdateWithoutCopy())
-            .children("Update without a copy"),
-      ),
-      folderError !== null && h.p.class("text-[12px] text-destructive").children(folderError),
-      offers &&
-        confirmText !== null &&
-        h.div.class("flex max-w-md flex-col gap-2 rounded border border-destructive/30 bg-destructive/5 p-3").children(
-          h.p
-            .class("text-[12px] text-destructive")
-            .children(`${withoutCopyRiskText(newestBackup)} Type ${WITHOUT_COPY_WORD} to confirm.`),
-          h.div.class("flex gap-2").children(
-            Input(h, { className: "h-8 max-w-[200px] text-[12px]" })
-              .attr("aria-label", `Type ${WITHOUT_COPY_WORD} to confirm`)
-              .attr("placeholder", `Type ${WITHOUT_COPY_WORD}`)
-              .value(confirmText)
-              .on("input", ({ value }) => OpenFailureMessage.TypedConfirmWord({ text: value })),
-            Button(h, { variant: "destructive", size: "sm", className: "text-[12px]" })
-              .disabled(confirmText !== WITHOUT_COPY_WORD)
-              .on("click", OpenFailureMessage.ClickedConfirmWithoutCopy())
+    return h.div
+      .attr("role", "alert")
+      .class("flex h-screen flex-col items-center justify-center gap-3 text-[13px]")
+      .children(
+        h.p.class("font-medium").children("Your data could not be loaded."),
+        h.p.class("max-w-md text-center text-muted-foreground").children(openFailureText(kind, inDesktop)),
+        h.p.class("max-w-md text-center text-[11px] text-muted-foreground/70").children(reason),
+        h.div.class("flex gap-2").children(
+          // Retrying cannot open data from a newer version.
+          kind !== "newer" && Button(h, { size: "sm" }).on("click", OpenFailureMessage.ClickedRetry()).children("Retry"),
+          inDesktop &&
+            kind !== "elsewhere" &&
+            Button(h, { size: "sm", variant: "outline" })
+              .on("click", OpenFailureMessage.ClickedShowDataFolder())
+              .children("Show data folder"),
+          offers &&
+            confirmText === null &&
+            Button(h, { size: "sm", variant: "ghost", className: "text-muted-foreground" })
+              .on("click", OpenFailureMessage.ClickedUpdateWithoutCopy())
               .children("Update without a copy"),
-            Button(h, { variant: "ghost", size: "sm", className: "text-[12px]" })
-              .on("click", OpenFailureMessage.ClickedCancelWithoutCopy())
-              .children("Cancel"),
-          ),
-          updateError !== null && h.p.class("text-[12px] text-destructive").children(updateError),
         ),
-    );
+        folderError !== null && h.p.class("text-[12px] text-destructive").children(folderError),
+        offers &&
+          confirmText !== null &&
+          h.div.class("flex max-w-md flex-col gap-2 rounded border border-destructive/30 bg-destructive/5 p-3").children(
+            h.p
+              .class("text-[12px] text-destructive")
+              .children(`${withoutCopyRiskText(newestBackup)} Type ${WITHOUT_COPY_WORD} to confirm.`),
+            h.div.class("flex gap-2").children(
+              Input(h, { className: "h-8 max-w-[200px] text-[12px]" })
+                .attr("aria-label", `Type ${WITHOUT_COPY_WORD} to confirm`)
+                .attr("placeholder", `Type ${WITHOUT_COPY_WORD}`)
+                .value(confirmText)
+                .on("input", ({ value }) => OpenFailureMessage.TypedConfirmWord({ text: value })),
+              Button(h, { variant: "destructive", size: "sm", className: "text-[12px]" })
+                .disabled(confirmText !== WITHOUT_COPY_WORD)
+                .on("click", OpenFailureMessage.ClickedConfirmWithoutCopy())
+                .children("Update without a copy"),
+              Button(h, { variant: "ghost", size: "sm", className: "text-[12px]" })
+                .on("click", OpenFailureMessage.ClickedCancelWithoutCopy())
+                .children("Cancel"),
+            ),
+            updateError !== null && h.p.class("text-[12px] text-destructive").children(updateError),
+          ),
+      );
   },
 });

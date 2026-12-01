@@ -58,9 +58,7 @@ export const MenuContent = <M, C extends View.Children<M>>(
   menu.mounted
     ? menu
         .positioner(h.div.class(POSITIONER))
-        .children(
-          menu.popup(h.div.class(cn((options.classes ?? DROPDOWN).popup, options.className))).children(options.children),
-        )
+        .children(menu.popup(h.div.class(cn((options.classes ?? DROPDOWN).popup, options.className))).children(options.children))
     : null;
 
 /** One item, reported by `Picked` with `value`; add its children. */

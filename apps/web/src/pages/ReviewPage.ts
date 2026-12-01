@@ -80,32 +80,35 @@ const CycleRow = (
   const phase = dayPhase(stat.day, today);
   const isCurrent = phase === "today";
   const isFutureDay = phase === "future";
-  const completionPct =
-    stat.plannedTasks > 0 ? Math.min(100, Math.round((stat.completedTasks / stat.plannedTasks) * 100)) : 0;
+  const completionPct = stat.plannedTasks > 0 ? Math.min(100, Math.round((stat.completedTasks / stat.plannedTasks) * 100)) : 0;
   const isComplete = stat.plannedTasks > 0 && stat.completedTasks >= stat.plannedTasks;
   const dot = isCurrent ? "current" : isComplete ? "complete" : isFutureDay ? "future" : "default";
   const badge = "text-[10px] px-1.5 py-0";
 
   return h.div.class("relative flex").children(
     // The date and the timeline's dot.
-    h.div.class("flex w-16 shrink-0 items-start pt-px").children(
-      h.span
-        .class("w-10 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground")
-        .children(date.month, h.br, date.day),
-      h.div.class("relative ml-2 flex w-3 shrink-0 flex-col items-center self-stretch").children(
-        !isFirst && h.div.class("absolute top-0 h-[9px] w-px bg-border"),
-        h.div.class(
-          cn(
-            "relative z-10 mt-[5px] h-2.5 w-2.5 shrink-0 rounded-full",
-            dot === "current" && "bg-primary",
-            dot === "complete" && "bg-green-500",
-            dot === "future" && "border-2 border-border bg-background",
-            dot === "default" && "bg-muted-foreground/40",
+    h.div
+      .class("flex w-16 shrink-0 items-start pt-px")
+      .children(
+        h.span
+          .class("w-10 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground")
+          .children(date.month, h.br, date.day),
+        h.div
+          .class("relative ml-2 flex w-3 shrink-0 flex-col items-center self-stretch")
+          .children(
+            !isFirst && h.div.class("absolute top-0 h-[9px] w-px bg-border"),
+            h.div.class(
+              cn(
+                "relative z-10 mt-[5px] h-2.5 w-2.5 shrink-0 rounded-full",
+                dot === "current" && "bg-primary",
+                dot === "complete" && "bg-green-500",
+                dot === "future" && "border-2 border-border bg-background",
+                dot === "default" && "bg-muted-foreground/40",
+              ),
+            ),
+            !isLast && h.div.class("w-px flex-1 bg-border"),
           ),
-        ),
-        !isLast && h.div.class("w-px flex-1 bg-border"),
       ),
-    ),
     h.div.class("min-w-0 flex-1 pb-6 pl-3").children(
       h.button
         .class("flex w-full items-center gap-3 py-0.5 transition-colors hover:opacity-80")
@@ -143,12 +146,14 @@ const CycleRow = (
           ),
         ),
       expanded &&
-        h.div.class("relative mt-3 rounded-lg border border-border bg-card").children(
-          !isCurrent &&
-            !isFutureDay &&
-            h.div.class("absolute right-2 top-2 z-10").children(CycleMenu(h, { key: stat.day, props: { day: stat.day } })),
-          CycleDetail(h, { key: stat.day, props: { stat, today } }),
-        ),
+        h.div
+          .class("relative mt-3 rounded-lg border border-border bg-card")
+          .children(
+            !isCurrent &&
+              !isFutureDay &&
+              h.div.class("absolute right-2 top-2 z-10").children(CycleMenu(h, { key: stat.day, props: { day: stat.day } })),
+            CycleDetail(h, { key: stat.day, props: { stat, today } }),
+          ),
     ),
   );
 };
@@ -168,19 +173,17 @@ const daysTimelineView = DaysTimelineDef.view((h, model) =>
       const sorted = days.toSorted((a, b) => b.day.localeCompare(a.day));
       return h.div.class("px-6 pt-6 pb-8").children(
         sorted.map((stat, i) => {
-          const row = h.div
-            .key(stat.day)
-            .children(
-              CycleRow(h, {
-                stat,
-                today,
-                expanded: model.expanded === stat.day,
-                isFirst: i === 0,
-                isLast: i === sorted.length - 1,
-                versions,
-                timeOff,
-              }),
-            );
+          const row = h.div.key(stat.day).children(
+            CycleRow(h, {
+              stat,
+              today,
+              expanded: model.expanded === stat.day,
+              isFirst: i === 0,
+              isLast: i === sorted.length - 1,
+              versions,
+              timeOff,
+            }),
+          );
           return dayPhase(stat.day, today) === "today" ? row.ref(TodayRow) : row;
         }),
       );
@@ -194,8 +197,7 @@ export const DaysTimelineNoDeps = DaysTimelineDef.make({
     // Today's day opens when it appears, unless another is open; the first read scrolls to it.
     ChangedStats: ($) => {
       if (!AsyncResult.isSuccess($.queries.stats)) return $.model;
-      const todays =
-        $.queries.stats.value.days.find((stat) => dayPhase(stat.day, $.props.today) === "today")?.day ?? null;
+      const todays = $.queries.stats.value.days.find((stat) => dayPhase(stat.day, $.props.today) === "today")?.day ?? null;
       const opened = $.evolve({
         seenToday: todays,
         expanded: (expanded) => (todays !== $.model.seenToday && expanded === null ? todays : expanded),
@@ -216,19 +218,17 @@ export const DaysTimelineNoDeps = DaysTimelineDef.make({
   view: daysTimelineView,
 });
 
-const DaysTimeline = DaysTimelineNoDeps.pipe(
-  Component.provide([GetStats.layer, GetWorkSchedules.layer, GetTimeOff.layer]),
-);
+const DaysTimeline = DaysTimelineNoDeps.pipe(Component.provide([GetStats.layer, GetWorkSchedules.layer, GetTimeOff.layer]));
 
 // ---------------------------------------------------------------------------
 // The page.
 // ---------------------------------------------------------------------------
 
-export const ReviewPageMessage = UiSchema.TaggedEnum({ ClickedMode: { mode: ReviewMode } });
+const ReviewPageMessage = UiSchema.TaggedEnum({ ClickedMode: { mode: ReviewMode } });
 export type ReviewPageMessage = typeof ReviewPageMessage.Type;
 
 /** `RequestedMode`: Balance or Days was chosen; the root keeps it while the app runs. */
-export const ReviewPageEvents = UiSchema.TaggedEnum({ RequestedMode: { mode: ReviewMode } });
+const ReviewPageEvents = UiSchema.TaggedEnum({ RequestedMode: { mode: ReviewMode } });
 
 const ReviewPageDef = Html.component({
   name: "ReviewPage",

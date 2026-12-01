@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type EverhourTimer, mondayOf, needsYouCount, pillOf, runningSeconds, weekDays } from "./status";
+import { type EverhourTimer, needsYouCount, pillOf, runningSeconds, weekDays } from "./status";
 
 const idle: EverhourTimer = { _tag: "Idle" };
 const running: EverhourTimer = {
@@ -30,15 +30,6 @@ test("the pill shows the most urgent state: unreachable, a problem, decisions, s
     { _tag: "Sending", toSendS: 0 },
     { _tag: "Sending", toSendS: 0 },
     { _tag: "InSync" },
-  ]);
-});
-
-test("a week starts on Monday, also seen from a Sunday and across the new year", () => {
-  expect([mondayOf("2026-11-09"), mondayOf("2026-11-12"), mondayOf("2026-11-15"), mondayOf("2027-01-01")]).toEqual([
-    "2026-11-09",
-    "2026-11-09",
-    "2026-11-09",
-    "2026-12-28",
   ]);
 });
 

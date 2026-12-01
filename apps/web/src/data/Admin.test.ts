@@ -38,7 +38,15 @@ const seed = Effect.gen(function* () {
     { _tag: "SetBalanceStart", start: { firstDay: "2026-11-01", openingMinutes: 1110, note: "HR statement" } },
     { _tag: "SaveBalanceCorrection", correction: { id: "c1", day: "2026-11-02", minutes: -600, note: "Paid out" } },
     { _tag: "SetDayChecked", day: "2026-11-02", checked: true },
-    { _tag: "SaveTimeOff", id: "t1", startDay: "2026-11-02", endDay: "2026-11-02", portion: "full", minutes: null, kind: "Public holiday" },
+    {
+      _tag: "SaveTimeOff",
+      id: "t1",
+      startDay: "2026-11-02",
+      endDay: "2026-11-02",
+      portion: "full",
+      minutes: null,
+      kind: "Public holiday",
+    },
     { _tag: "Start", taskId: "a" },
   ]);
   yield* setLocalTime("2026-11-03T09:30");
@@ -190,7 +198,15 @@ test("an import replaces the user's time off and keeps the integration's; twice 
       );
       // Entered after the backup was written: the import takes it back out.
       yield* run([
-        { _tag: "SaveTimeOff", id: "t2", startDay: "2026-11-13", endDay: "2026-11-13", portion: "full", minutes: null, kind: "Vacation" },
+        {
+          _tag: "SaveTimeOff",
+          id: "t2",
+          startDay: "2026-11-13",
+          endDay: "2026-11-13",
+          portion: "full",
+          minutes: null,
+          kind: "Vacation",
+        },
       ]);
       const admin = yield* Admin;
       const snapshot = yield* admin.parseSnapshot(json);
@@ -209,7 +225,14 @@ test("an import replaces the user's time off and keeps the integration's; twice 
     { source: "everhour", sourceId: "1", startDay: "2026-11-02" },
     { source: "linday", sourceId: "t1", startDay: "2026-11-02" },
   ];
-  expect(result).toEqual({ counts: [[1, 1], [1, 1]], afterFirst: rows, same: rows });
+  expect(result).toEqual({
+    counts: [
+      [1, 1],
+      [1, 1],
+    ],
+    afterFirst: rows,
+    same: rows,
+  });
 });
 
 test("a backup from before time off was entered imports without the user's, and keeps the integration's", async () => {
@@ -243,7 +266,15 @@ test("a backup from before time off was entered imports without the user's, and 
         { _tag: "Integration", integrationId: "everhour" },
       );
       yield* run([
-        { _tag: "SaveTimeOff", id: "t2", startDay: "2026-11-13", endDay: "2026-11-13", portion: "full", minutes: null, kind: "Vacation" },
+        {
+          _tag: "SaveTimeOff",
+          id: "t2",
+          startDay: "2026-11-13",
+          endDay: "2026-11-13",
+          portion: "full",
+          minutes: null,
+          kind: "Vacation",
+        },
       ]);
       const admin = yield* Admin;
       // @effect-diagnostics-next-line preferSchemaOverJson:off - the test edits the raw file
@@ -372,10 +403,16 @@ test("a file that is not a backup is refused with every problem listed", async (
   expect(issues).toEqual([["Expected a valid JSON string"], true]);
 });
 
-test("resetting deletes everything and stops commands until reload", async () => {
+test("resetting deletes everything, the integrations' own tables too, and stops commands until reload", async () => {
   const result = await runTest(
     Effect.gen(function* () {
       yield* seed;
+      // An Everhour account's state: left behind, a later connection would resume it.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO integration_connections (integration_id, settings) VALUES ('everhour', '{}')`;
+      yield* sql`INSERT INTO everhour_account (id, user_id, user_name, team_name) VALUES (1, 7, 'Someone', 'Team')`;
+      yield* sql`INSERT INTO everhour_bookings (task_id, day, booked_s, state) VALUES ('a', '2026-11-27', 600, 'synced')`;
+      yield* sql`INSERT INTO everhour_days (day, seconds) VALUES ('2026-11-27', 600)`;
       yield* (yield* Commands).execute({
         _tag: "ReplaceTimeOff",
         source: "everhour",
@@ -407,10 +444,14 @@ test("resetting deletes everything and stops commands until reload", async () =>
           snapshot.taskTransitions,
           snapshot.workSchedules,
           yield* admin.listTable("time_off"),
+          yield* admin.listTable("integration_connections"),
+          yield* admin.listTable("everhour_account"),
+          yield* admin.listTable("everhour_bookings"),
+          yield* admin.listTable("everhour_days"),
         ],
         reason: error.reason._tag,
       };
     }),
   );
-  expect(result).toEqual({ rows: [[], [], [], [], [], [], []], reason: "StorageReplaced" });
+  expect(result).toEqual({ rows: [[], [], [], [], [], [], [], [], [], [], []], reason: "StorageReplaced" });
 });

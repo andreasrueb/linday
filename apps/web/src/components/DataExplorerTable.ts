@@ -20,7 +20,7 @@ const formatCell = (value: unknown): string => {
   return String(value);
 };
 
-export const DataExplorerTableMessage = UiSchema.TaggedEnum({
+const DataExplorerTableMessage = UiSchema.TaggedEnum({
   ChoseTable: { table: Schema.String },
   ClickedRefresh: {},
 });
@@ -79,16 +79,18 @@ const DataExplorerTableNoDeps = DataExplorerTableDef.make({
           ? h.p.class("mt-4 text-[12px] text-muted-foreground").children("No rows found.")
           : h.div.class("mt-3 max-h-[400px] overflow-auto rounded border").children(
               h.table.class("w-full text-[11px]").children(
-                h.thead.class("sticky top-0 bg-muted/80 backdrop-blur-sm").children(
-                  h.tr.children(
-                    columns.map((column) =>
-                      h.th
-                        .key(column)
-                        .class("whitespace-nowrap px-2 py-1.5 text-left font-medium text-muted-foreground")
-                        .children(column),
+                h.thead
+                  .class("sticky top-0 bg-muted/80 backdrop-blur-sm")
+                  .children(
+                    h.tr.children(
+                      columns.map((column) =>
+                        h.th
+                          .key(column)
+                          .class("whitespace-nowrap px-2 py-1.5 text-left font-medium text-muted-foreground")
+                          .children(column),
+                      ),
                     ),
                   ),
-                ),
                 h.tbody.children(
                   rows.map((row, i) =>
                     h.tr
@@ -110,6 +112,4 @@ const DataExplorerTableNoDeps = DataExplorerTableDef.make({
   },
 });
 
-export const DataExplorerTable = DataExplorerTableNoDeps.pipe(
-  Component.provide([GetTableRows.layer, RefreshTableRows.layer]),
-);
+export const DataExplorerTable = DataExplorerTableNoDeps.pipe(Component.provide([GetTableRows.layer, RefreshTableRows.layer]));

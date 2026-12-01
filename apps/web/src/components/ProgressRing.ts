@@ -25,16 +25,14 @@ export const ProgressRing = <M>(
     .class("shrink-0")
     .attrs({ width: String(size), height: String(size), viewBox: `0 0 ${size} ${size}` })
     .children(
-      h.circle
-        .class("text-border")
-        .attrs({
-          cx: centre,
-          cy: centre,
-          r: String(radius),
-          fill: "none",
-          stroke: "currentColor",
-          "stroke-width": String(strokeWidth),
-        }),
+      h.circle.class("text-border").attrs({
+        cx: centre,
+        cy: centre,
+        r: String(radius),
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": String(strokeWidth),
+      }),
       options.value > 0 &&
         h.circle
           .class(

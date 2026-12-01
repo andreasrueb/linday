@@ -74,14 +74,10 @@ const boardContext = (items: ReadonlyArray<BoardItem>, day: string): Context => 
   };
 };
 
-const byStart = (a: TimeEntry, b: TimeEntry) =>
-  (a.startedAtMs ?? -1) - (b.startedAtMs ?? -1) || a.id.localeCompare(b.id);
+const byStart = (a: TimeEntry, b: TimeEntry) => (a.startedAtMs ?? -1) - (b.startedAtMs ?? -1) || a.id.localeCompare(b.id);
 
-const updateTask = (
-  items: ReadonlyArray<BoardItem>,
-  taskId: string,
-  update: (item: BoardItem) => BoardItem,
-): BoardItem[] => items.map((item) => (item.task.id === taskId ? update(item) : item));
+const updateTask = (items: ReadonlyArray<BoardItem>, taskId: string, update: (item: BoardItem) => BoardItem): BoardItem[] =>
+  items.map((item) => (item.task.id === taskId ? update(item) : item));
 
 /** Adds `sign` times the entry's time to its task's totals on the board. */
 const countEntry = (items: ReadonlyArray<BoardItem>, entry: TimeEntry, sign: 1 | -1, day: string) =>
@@ -114,9 +110,7 @@ const applyChange = (items: ReadonlyArray<BoardItem>, change: Change, day: strin
         task: { ...item.task, status: change.to, doneDay: change.doneDay },
       }));
     case "AppendTransition":
-      return change.day > day
-        ? [...items]
-        : updateTask(items, change.taskId, (item) => ({ ...item, statusAsOfDay: change.to }));
+      return change.day > day ? [...items] : updateTask(items, change.taskId, (item) => ({ ...item, statusAsOfDay: change.to }));
     case "StartTimer":
       return updateTask(items, change.taskId, (item) => ({ ...item, task: { ...item.task, runningSinceMs: change.atMs } }));
     case "StopTimer":

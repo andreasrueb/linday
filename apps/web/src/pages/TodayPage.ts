@@ -135,8 +135,7 @@ const TodayPageDef = Html.component({
     /** Whether there is any task at all: read only while the day's board is empty, for the first-run state. */
     hasTasks: {
       query: GetHasTasks,
-      args: ({ queries }) =>
-        AsyncResult.isSuccess(queries.board) && queries.board.value.length === 0 ? {} : undefined,
+      args: ({ queries }) => (AsyncResult.isSuccess(queries.board) && queries.board.value.length === 0 ? {} : undefined),
     },
     /**
      * The time cards are shown at, and a move is made at: a running card's
@@ -164,9 +163,7 @@ const cardsOf = (items: ReadonlyArray<BoardItem>, day: string, today: string, no
 
 /** Moves on `day`'s board at `nowMs`, shown at once as `decide` will write it. */
 const move = (day: string, commands: ReadonlyArray<LindayCommand>, nowMs: number) =>
-  MoveOnBoard.make({ day, commands, nowMs }).pipe(
-    reportRefusal((reason) => TodayPageMessage.FailedMoveOnBoard({ reason })),
-  );
+  MoveOnBoard.make({ day, commands, nowMs }).pipe(reportRefusal((reason) => TodayPageMessage.FailedMoveOnBoard({ reason })));
 
 interface DropState {
   readonly props: { readonly today: string };
@@ -204,12 +201,19 @@ const afterDrop = ($: DropState, taskId: string, result: BoardDrop) => ({
   fields: {
     // A move here keeps its gap until the board shows it; one waiting for "Start now" lands on today's board.
     drag: result._tag === "Move" ? droppedOnGap($.model.drag, taskId, idsIn(shownCards($))) : dropped($.model.drag),
-    pendingStart: (pending: ReadonlyArray<LindayCommand> | null) =>
-      result._tag === "ConfirmStart" ? result.commands : pending,
+    pendingStart: (pending: ReadonlyArray<LindayCommand> | null) => (result._tag === "ConfirmStart" ? result.commands : pending),
     error: (error: string | null) => (result._tag === "Move" ? null : error),
   },
   commands:
-    result._tag === "Move" ? [move($.model.day, result.commands, AsyncResult.getOrElse($.queries.now, () => 0))] : [],
+    result._tag === "Move"
+      ? [
+          move(
+            $.model.day,
+            result.commands,
+            AsyncResult.getOrElse($.queries.now, () => 0),
+          ),
+        ]
+      : [],
 });
 
 const DayHeader = (
@@ -230,7 +234,12 @@ const DayHeader = (
   const trackedMs = cards.reduce((sum, card) => sum + card.trackedMs, 0);
   const runningSinceMs =
     day === today ? (items.find((item) => item.task.runningSinceMs !== null)?.task.runningSinceMs ?? null) : null;
-  const work = workSpans(items.flatMap((item) => item.entries), runningSinceMs, nowMs, localZone);
+  const work = workSpans(
+    items.flatMap((item) => item.entries),
+    runningSinceMs,
+    nowMs,
+    localZone,
+  );
   // Booked time is not a task of the day's list.
   const listed = cards.filter((card) => card.item.task.presence === "listed");
   const done = listed.filter((card) => card.column === "done").length;
@@ -263,15 +272,15 @@ const DayHeader = (
           },
         }),
     ),
-    h.div.class("flex items-center gap-4 text-[11px] text-muted-foreground").children(
-      h.span(`${done}/${listed.length} done`),
-      h.span(`${formatMs(plannedMinutes * 60_000)} planned`),
-      h.span
-        .class("tabular-nums")
-        .children(
-          dayHoursText({ day, today, trackedMs, work, nowMs, versions, timeOff, zone: localZone }),
-        ),
-    ),
+    h.div
+      .class("flex items-center gap-4 text-[11px] text-muted-foreground")
+      .children(
+        h.span(`${done}/${listed.length} done`),
+        h.span(`${formatMs(plannedMinutes * 60_000)} planned`),
+        h.span
+          .class("tabular-nums")
+          .children(dayHoursText({ day, today, trackedMs, work, nowMs, versions, timeOff, zone: localZone })),
+      ),
   );
 };
 
@@ -289,7 +298,11 @@ const BoardColumnView = (
   },
 ) => {
   const { column, cards, drag, landing, day, keys, workdayMinutes } = options;
-  const gap = gapIn(drag, column.id, cards.map((card) => card.item.task.id));
+  const gap = gapIn(
+    drag,
+    column.id,
+    cards.map((card) => card.item.task.id),
+  );
   return h.section
     .key(column.id)
     .attr("aria-label", column.label)
@@ -299,23 +312,26 @@ const BoardColumnView = (
     .on("dragenter", TodayPageMessage.DraggedIntoColumn({ column: column.id, count: cards.length }))
     .on("dragleave", TodayPageMessage.DraggedOutOfColumn({ column: column.id }))
     .children(
-      h.div.class("border-b px-3 py-2").children(
-        h.div.class("flex items-center gap-2").children(
-          StatusBadge(h, column.badge, { size: 12, decorative: true }),
-          h.h3.class("text-[13px] font-medium").children(column.label),
-          h.span
-            .attr("aria-label", formatTaskCount(cards.length))
-            .class("text-[11px] text-muted-foreground")
-            .children(String(cards.length)),
-        ),
-      ),
       h.div
-        .class("min-h-0 flex-1 overflow-y-auto p-1 transition-colors", drag.over === column.id && "bg-accent/30")
+        .class("border-b px-3 py-2")
         .children(
-          h.div.class("flex flex-col").children(
-            cards.map((card, index) => {
-              const { task } = card.item;
-              return h.div
+          h.div
+            .class("flex items-center gap-2")
+            .children(
+              StatusBadge(h, column.badge, { size: 12, decorative: true }),
+              h.h3.class("text-[13px] font-medium").children(column.label),
+              h.span
+                .attr("aria-label", formatTaskCount(cards.length))
+                .class("text-[11px] text-muted-foreground")
+                .children(String(cards.length)),
+            ),
+        ),
+      h.div.class("min-h-0 flex-1 overflow-y-auto p-1 transition-colors", drag.over === column.id && "bg-accent/30").children(
+        h.div.class("flex flex-col").children(
+          cards.map((card, index) => {
+            const { task } = card.item;
+            return (
+              h.div
                 .key(task.id)
                 .class("pb-2", drag.source?.taskId === task.id && "drag-source", landing === task.id && "hidden")
                 .draggable({ [TASK_TYPE]: task.id, [FROM_DAY_TYPE]: day }, { effectAllowed: "move" })
@@ -337,11 +353,12 @@ const BoardColumnView = (
                     "click",
                     TodayPageMessage.ClickedCard({ taskId: task.id }),
                   ),
-                );
-            }),
-            DropGap(h, { open: gap === cards.length, animates: animates(drag), size: "card", at: "end" }),
-          ),
+                )
+            );
+          }),
+          DropGap(h, { open: gap === cards.length, animates: animates(drag), size: "card", at: "end" }),
         ),
+      ),
     );
 };
 
@@ -354,27 +371,33 @@ const StartNowDialog = (h: Html.H<TodayPageMessage>, day: string, today: string)
       // The page's shortcuts wait for the answer.
       .onMount(HoldModal())
       .children(
-        h.div.class("flex items-start gap-3").children(
-          h.div
-            .class("flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-100")
-            .children(Icon(h, AlertTriangle, "h-4 w-4 text-amber-600")),
-          h.div.class("space-y-1").children(
-            h.h3.class("text-[13px] font-semibold").children("Start now?"),
-            h.p
-              .class("text-[12px] text-muted-foreground")
+        h.div
+          .class("flex items-start gap-3")
+          .children(
+            h.div
+              .class("flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-100")
+              .children(Icon(h, AlertTriangle, "h-4 w-4 text-amber-600")),
+            h.div
+              .class("space-y-1")
               .children(
-                `This board is for ${formatDay(day, today).toLowerCase()} (${dayPhase(day, today)}). Starting work tracks time from now and puts the task on today's board.`,
+                h.h3.class("text-[13px] font-semibold").children("Start now?"),
+                h.p
+                  .class("text-[12px] text-muted-foreground")
+                  .children(
+                    `This board is for ${formatDay(day, today).toLowerCase()} (${dayPhase(day, today)}). Starting work tracks time from now and puts the task on today's board.`,
+                  ),
               ),
           ),
-        ),
-        h.div.class("mt-4 flex justify-end gap-2").children(
-          Button(h, { variant: "outline", size: "sm", className: "h-auto py-1.5 text-[12px] hover:bg-accent/60" })
-            .on("click", TodayPageMessage.ClickedCancelStart())
-            .children("Cancel"),
-          Button(h, { size: "sm", className: "h-auto py-1.5 text-[12px]" })
-            .on("click", TodayPageMessage.ClickedStartNow())
-            .children("Start now"),
-        ),
+        h.div
+          .class("mt-4 flex justify-end gap-2")
+          .children(
+            Button(h, { variant: "outline", size: "sm", className: "h-auto py-1.5 text-[12px] hover:bg-accent/60" })
+              .on("click", TodayPageMessage.ClickedCancelStart())
+              .children("Cancel"),
+            Button(h, { size: "sm", className: "h-auto py-1.5 text-[12px]" })
+              .on("click", TodayPageMessage.ClickedStartNow())
+              .children("Start now"),
+          ),
       ),
   );
 
@@ -409,8 +432,7 @@ const todayPageView = TodayPageDef.view((h, model) => {
   const nowMs = h.queries.now.value;
   return AsyncResult.match(h.queries.board, {
     onInitial: () => loading,
-    onFailure: () =>
-      Placeholder(h, "This day could not be loaded.", { error: true }),
+    onFailure: () => Placeholder(h, "This day could not be loaded.", { error: true }),
     onSuccess: ({ value: items }) => {
       const { today } = h.props;
       const { day } = model;
@@ -477,8 +499,7 @@ export const TodayPageNoDeps = TodayPageDef.make({
     ClickedPreviousDay: ($) => $.evolve(toDay(addDays($.model.day, -1))),
     ClickedNextDay: ($) => $.evolve(toDay(addDays($.model.day, 1))),
     ClickedDayName: ($) => $.evolve(toDay($.props.today)),
-    ClickedCard: ($, { taskId }) =>
-      $.run(openTask(taskId)),
+    ClickedCard: ($, { taskId }) => $.run(openTask(taskId)),
     DroppedOnCard: ($, drop) => {
       const { fields, commands } = afterDrop(
         $,
@@ -488,17 +509,12 @@ export const TodayPageNoDeps = TodayPageDef.make({
       return $.evolve(fields).run(...commands);
     },
     DroppedOnColumn: ($, drop) => {
-      const { fields, commands } = afterDrop(
-        $,
-        drop.taskId,
-        judgeDrop($, drop, { _tag: "Column", column: drop.column }),
-      );
+      const { fields, commands } = afterDrop($, drop.taskId, judgeDrop($, drop, { _tag: "Column", column: drop.column }));
       return $.evolve(fields).run(...commands);
     },
     DraggedIntoColumn: ($, { column, count }) => $.evolve({ drag: (drag) => enteredList(drag, column, count) }),
     DraggedIntoCard: ($, { column, index }) => $.evolve({ drag: (drag) => enteredTask(drag, column, index) }),
-    DraggedOverCard: ($, { column, index, lowerHalf }) =>
-      $.evolve({ drag: (drag) => overTask(drag, column, index, lowerHalf) }),
+    DraggedOverCard: ($, { column, index, lowerHalf }) => $.evolve({ drag: (drag) => overTask(drag, column, index, lowerHalf) }),
     DraggedOutOfColumn: ($, { column }) => $.evolve({ drag: (drag) => leftList(drag, column) }),
     StartedDraggingCard: ($, { taskId, column }) => $.evolve({ drag: (drag) => dragStarted(drag, taskId, column) }),
     EndedDraggingCard: ($) => $.evolve({ drag: dragEnded }),
@@ -507,16 +523,18 @@ export const TodayPageNoDeps = TodayPageDef.make({
       $.model.pendingStart === null
         ? $.model
         : $.evolve({ pendingStart: null, error: null }).run(
-            move($.model.day, $.model.pendingStart, AsyncResult.getOrElse($.queries.now, () => 0)),
+            move(
+              $.model.day,
+              $.model.pendingStart,
+              AsyncResult.getOrElse($.queries.now, () => 0),
+            ),
           ),
     FailedMoveOnBoard: ($, { reason }) => $.evolve({ error: refusalText(reason, MOVE_REFUSED), drag: dropped }),
     ClickedNewTask: ($) => $.evolve({ creating: true }),
     RequestedCloseCreateTask: ($) => $.evolve({ creating: false }),
     // On the board it was made from, unless that day is over: a new task goes to the backlog then.
     SubmittedCreateTask: ($, submitted) =>
-      $.evolve({ creating: false }).run(
-        createSubmitted(submitted, null, $.model.day >= $.props.today ? $.model.day : null),
-      ),
+      $.evolve({ creating: false }).run(createSubmitted(submitted, null, $.model.day >= $.props.today ? $.model.day : null)),
   },
   head: () => [Head.title("Today")],
   view: todayPageView,

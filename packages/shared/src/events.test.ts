@@ -72,11 +72,11 @@ test("deleting a task reports the time it removed per day and the discarded runn
 
 test("planning, rescheduling and finishing report planned and unplanned days, not carried or worked rows", () => {
   const ctx = context([snapshot(task("a"), { days: [row("a", "2026-11-04"), row("a", "2026-11-05", { kind: "worked" })] })]);
-  expect(
-    eventsOf(changes({ _tag: "Reschedule", taskId: "a", from: "2026-11-04", to: "2026-11-06" }, ctx, env(NOW))),
-  ).toEqual([
+  expect(eventsOf(changes({ _tag: "Reschedule", taskId: "a", from: "2026-11-04", to: "2026-11-06" }, ctx, env(NOW)))).toEqual([
     { _tag: "DayPlanned", taskId: "a", day: "2026-11-06" },
     { _tag: "DayUnplanned", taskId: "a", day: "2026-11-04" },
   ]);
-  expect(eventsOf(changes({ _tag: "DayChange" }, context([snapshot(task("b"), { days: [row("b", "2026-11-02")] })]), env(NOW)))).toEqual([]);
+  expect(
+    eventsOf(changes({ _tag: "DayChange" }, context([snapshot(task("b"), { days: [row("b", "2026-11-02")] })]), env(NOW))),
+  ).toEqual([]);
 });

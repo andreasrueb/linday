@@ -280,9 +280,7 @@ const lockingTitle = (mode: "locked" | "writeThrough", seen: Ref.Ref<Array<[Orig
       ownership: Effect.fn("ownership")(function* ({ taskIds }: OwnershipScope) {
         return {
           ...nothingOwned,
-          taskFields: new Map(
-            taskIds.filter((id) => id === "a").map((id) => [id, { title: { integrationId: "linear", mode } }]),
-          ),
+          taskFields: new Map(taskIds.filter((id) => id === "a").map((id) => [id, { title: { integrationId: "linear", mode } }])),
         };
       }),
       onChange: Effect.fn("onChange")(function* (events: ReadonlyArray<DomainEvent>, origin: Origin) {
@@ -303,7 +301,11 @@ test("a field locked by an integration rejects the user's edit and accepts the i
       );
       yield* exec({ _tag: "UpdateTask", taskId: "a", title: "Renamed in Linear" }, linear);
       const titles = yield* sql`SELECT title FROM tasks`;
-      return { reason: rejected.reason, titles, seen: (yield* Ref.get(seen)).map(([o, events]) => [o._tag, events.map((e) => e._tag)]) };
+      return {
+        reason: rejected.reason,
+        titles,
+        seen: (yield* Ref.get(seen)).map(([o, events]) => [o._tag, events.map((e) => e._tag)]),
+      };
     }),
     { hooks: lockingTitle("locked", seen) },
   );

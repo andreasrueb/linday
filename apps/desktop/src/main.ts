@@ -26,22 +26,8 @@ import { Channels } from "./channels";
 import { afterRendererGone } from "./crashes";
 import { startUpdater, readBuild, type Updater } from "./updater";
 import { readyVersion, RestartRequest, updatePolicy } from "./updates";
-import {
-  API_ORIGINS,
-  APP_ORIGIN,
-  APP_SCHEME,
-  contentSecurityPolicy,
-  devUrlOf,
-  routeRendererRequest,
-} from "./security";
-import {
-  type ContinueOffer,
-  ContinueReport,
-  RunningReport,
-  shortTitle,
-  trayTitle,
-  type RunningTimer,
-} from "./running";
+import { API_ORIGINS, APP_ORIGIN, APP_SCHEME, contentSecurityPolicy, devUrlOf, routeRendererRequest } from "./security";
+import { type ContinueOffer, ContinueReport, RunningReport, shortTitle, trayTitle, type RunningTimer } from "./running";
 
 /**
  * The packaged app serves the web build from app://linday. A standard, secure

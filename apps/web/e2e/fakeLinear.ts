@@ -60,7 +60,9 @@ export function fakeLinear(issues: FakeIssue[]) {
         case "state":
           return condition.type.in.includes(issue.state.type);
         case "assignee":
-          return "null" in condition ? (issue.assignee === null) === condition.null : (issue.assignee === ME) === condition.isMe.eq;
+          return "null" in condition
+            ? (issue.assignee === null) === condition.null
+            : (issue.assignee === ME) === condition.isMe.eq;
         case "team":
           return condition.id.in.includes(issue.team);
         default:
@@ -68,7 +70,6 @@ export function fakeLinear(issues: FakeIssue[]) {
       }
     });
   const page_ = (nodes: unknown[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
-
 
   const handle = async (route: Route) => {
     const request = route.request();
@@ -82,7 +83,9 @@ export function fakeLinear(issues: FakeIssue[]) {
       // left at 200 here because the browser logs every 401 as a console error,
       // which fails the test; the client recognizes the code either way.
       return route.fulfill({
-        json: { errors: [{ message: "Authentication required, not authenticated", extensions: { code: "AUTHENTICATION_ERROR" } }] },
+        json: {
+          errors: [{ message: "Authentication required, not authenticated", extensions: { code: "AUTHENTICATION_ERROR" } }],
+        },
       });
     }
     const operation = /query (\w+)/.exec(query)?.[1];

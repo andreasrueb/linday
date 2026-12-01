@@ -50,14 +50,7 @@ const shown = (overrides: Partial<BacklogView> = {}, query = "") =>
   visibleTasks(tasks, keys, view(overrides), query).map((t) => t.id);
 
 test("without search or filters every task shows, in backlog order whatever order they arrive in", () => {
-  expect(visibleTasks([...tasks].reverse(), keys, DEFAULT_VIEW, "").map((t) => t.id)).toEqual([
-    "a",
-    "b",
-    "c",
-    "d",
-    "e",
-    "f",
-  ]);
+  expect(visibleTasks([...tasks].reverse(), keys, DEFAULT_VIEW, "").map((t) => t.id)).toEqual(["a", "b", "c", "d", "e", "f"]);
 });
 
 test("the search needs every word, in the title, the Linear key or a label name", () => {

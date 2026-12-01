@@ -73,7 +73,11 @@ test("a start after the last day to count counts nothing and stands at the openi
 });
 
 test("time off takes its hours off the target, so a day off costs nothing and half a day needs half the hours", () => {
-  const timeOff = [off("1", "2026-11-03"), off("2", "2026-11-04", { portion: "half" }), off("3", "2026-11-05", { portion: "hours", minutes: 180 })];
+  const timeOff = [
+    off("1", "2026-11-03"),
+    off("2", "2026-11-04", { portion: "half" }),
+    off("3", "2026-11-05", { portion: "hours", minutes: 180 }),
+  ];
   const worked = new Map([
     ["2026-11-02", 504],
     ["2026-11-04", 252],
@@ -95,7 +99,14 @@ test("a change of hours counts from its day on", () => {
     ["2026-11-05", 504],
   ]);
   // 80% from Thursday: 6h43 a day (2016 / 5 = 403.2, the extra minute on Monday).
-  expect(balances({ versions: [hours42, part], worked, start: { firstDay: "2026-11-04", openingMinutes: 0, note: null }, through: "2026-11-05" })).toEqual([
+  expect(
+    balances({
+      versions: [hours42, part],
+      worked,
+      start: { firstDay: "2026-11-04", openingMinutes: 0, note: null },
+      through: "2026-11-05",
+    }),
+  ).toEqual([
     ["2026-11-04", 0],
     ["2026-11-05", 101],
   ]);
@@ -112,7 +123,9 @@ test("a correction counts on its day; one before the start or after the last cou
     ["2026-11-02", 504],
     ["2026-11-03", 504],
   ]);
-  expect(balances({ corrections, worked, start: { firstDay: "2026-11-02", openingMinutes: 1500, note: null }, through: "2026-11-03" })).toEqual([
+  expect(
+    balances({ corrections, worked, start: { firstDay: "2026-11-02", openingMinutes: 1500, note: null }, through: "2026-11-03" }),
+  ).toEqual([
     ["2026-11-02", 1500],
     ["2026-11-03", 360],
   ]);

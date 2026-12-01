@@ -87,10 +87,7 @@ export class GetTask extends Query.StreamService<GetTask>()("data/GetTask", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const reads = yield* Reads;
-      return yield* liveRead(
-        BOARD_TABLES,
-        ({ id }: { readonly id: string }) => reads.task(id),
-      );
+      return yield* liveRead(BOARD_TABLES, ({ id }: { readonly id: string }) => reads.task(id));
     }),
   );
 }
@@ -113,10 +110,7 @@ export class GetPlannedDays extends Query.StreamService<GetPlannedDays>()("data/
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const reads = yield* Reads;
-      return yield* liveRead(
-        ["task_days"],
-        ({ from }: { readonly from: string }) => reads.plannedDays(from),
-      );
+      return yield* liveRead(["task_days"], ({ from }: { readonly from: string }) => reads.plannedDays(from));
     }),
   );
 }
@@ -129,10 +123,7 @@ export class GetDayChart extends Query.StreamService<GetDayChart>()("data/GetDay
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const reads = yield* Reads;
-      return yield* liveRead(
-        ["tasks", "time_entries"],
-        ({ day }: { readonly day: string }) => reads.dayChart(day),
-      );
+      return yield* liveRead(["tasks", "time_entries"], ({ day }: { readonly day: string }) => reads.dayChart(day));
     }),
   );
 }
@@ -145,10 +136,7 @@ export class GetRecentEntries extends Query.StreamService<GetRecentEntries>()("d
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const reads = yield* Reads;
-      return yield* liveRead(
-        ["tasks", "time_entries"],
-        ({ day }: { readonly day: string }) => reads.recentEntries(day),
-      );
+      return yield* liveRead(["tasks", "time_entries"], ({ day }: { readonly day: string }) => reads.recentEntries(day));
     }),
   );
 }
@@ -202,7 +190,11 @@ export class RunCommand extends Command.Service<RunCommand>()("data/RunCommand",
   error: CommandRejected,
 }) {
   static readonly layer = this.toLayer(
-    Commands.useSync((commands) => ({ command }: { readonly command: LindayCommand }) => commands.execute(command)),
+    Commands.useSync(
+      (commands) =>
+        ({ command }: { readonly command: LindayCommand }) =>
+          commands.execute(command),
+    ),
   );
 }
 
@@ -242,9 +234,7 @@ export class StartDay extends Command.Service<StartDay>()("data/StartDay", {
       return Effect.fn("StartDay")(
         function* () {
           const day = yield* today;
-          yield* commands
-            .execute({ _tag: "DayChange" })
-            .pipe(Effect.catchTag("CommandRejected", () => Effect.void));
+          yield* commands.execute({ _tag: "DayChange" }).pipe(Effect.catchTag("CommandRejected", () => Effect.void));
           return day;
         },
         Effect.provideService(DateTime.CurrentTimeZone, zone),
@@ -291,8 +281,10 @@ export class RunCommands extends Command.Service<RunCommands>()("data/RunCommand
   error: CommandRejected,
 }) {
   static readonly layer = this.toLayer(
-    Commands.useSync((service) => ({ commands }: { readonly commands: ReadonlyArray<LindayCommand> }) =>
-      Effect.asVoid(service.executeAll(commands)),
+    Commands.useSync(
+      (service) =>
+        ({ commands }: { readonly commands: ReadonlyArray<LindayCommand> }) =>
+          Effect.asVoid(service.executeAll(commands)),
     ),
   );
 }
@@ -371,9 +363,7 @@ export const createSubmitted = (
  * refused title stays to be changed. Either way `settled` ends the busy state.
  */
 export const createFromSearch = <M>(title: string, settled: { readonly succeeded: M; readonly failed: M }) =>
-  CreateTask.make({ title }).pipe(
-    Command.match({ onSuccess: () => settled.succeeded, onFailure: () => settled.failed }),
-  );
+  CreateTask.make({ title }).pipe(Command.match({ onSuccess: () => settled.succeeded, onFailure: () => settled.failed }));
 
 /** Adds a time entry over an interval to a task. */
 export class AddTimeEntry extends Command.Service<AddTimeEntry>()("data/AddTimeEntry", {
@@ -385,10 +375,7 @@ export class AddTimeEntry extends Command.Service<AddTimeEntry>()("data/AddTimeE
     Effect.gen(function* () {
       const commands = yield* Commands;
       const random = yield* SecureRandom.SecureRandom;
-      return Effect.fn("AddTimeEntry")(function* (input: {
-        readonly taskId: string;
-        readonly time: typeof IntervalTime.Type;
-      }) {
+      return Effect.fn("AddTimeEntry")(function* (input: { readonly taskId: string; readonly time: typeof IntervalTime.Type }) {
         const id = yield* random.uuidV4();
         yield* commands.execute({ _tag: "AddTimeEntry", id, taskId: input.taskId, time: input.time });
       });

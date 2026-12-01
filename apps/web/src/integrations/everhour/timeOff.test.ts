@@ -74,7 +74,8 @@ test("a row of the user's own that cannot be read makes the whole answer unknown
 });
 
 test("hours that round to nothing take nothing off, and more than a day counts as a day", () => {
-  const hours = (id: number, time: number | undefined) => row(id, ME, { timeOffDurationType: "hours", timeOffPeriod: undefined, time });
+  const hours = (id: number, time: number | undefined) =>
+    row(id, ME, { timeOffDurationType: "hours", timeOffPeriod: undefined, time });
   expect(ownTimeOff([hours(1, 20), hours(2, undefined), hours(3, 20940), hours(4, 200_000)], ME)).toEqual(
     Option.some([entry("3", { portion: "hours", minutes: 349 }), entry("4", { portion: "hours", minutes: 1440 })]),
   );

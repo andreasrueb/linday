@@ -63,7 +63,9 @@ test("Backspace goes back only when the field is empty, and never closes the sea
 test("the arrows wrap around, and count from the last row shown after the list got shorter", () => {
   const start = initialPalette("search");
   expect(run(start, [key("ArrowUp", threeRows)]).state.selected).toBe(2);
-  expect(run(start, [key("ArrowDown", threeRows), key("ArrowDown", threeRows), key("ArrowDown", threeRows)]).state.selected).toBe(0);
+  expect(run(start, [key("ArrowDown", threeRows), key("ArrowDown", threeRows), key("ArrowDown", threeRows)]).state.selected).toBe(
+    0,
+  );
 
   // Row 4 was selected, then a filter left three rows: row 2 is the one shown as selected.
   const shrunk = { ...start, selected: 4 };
@@ -100,7 +102,10 @@ test("Tab opens the selected row's choices with a clean field; without choices i
     state: { ...initialPalette("search"), page: { _tag: "task", taskId: "t2" } },
     intent: { _tag: "None" },
   });
-  expect(paletteUpdate(before, key("Tab", rows, { meta: false, shift: true }))).toEqual({ state: before, intent: { _tag: "None" } });
+  expect(paletteUpdate(before, key("Tab", rows, { meta: false, shift: true }))).toEqual({
+    state: before,
+    intent: { _tag: "None" },
+  });
   expect(paletteUpdate({ ...before, selected: 0 }, key("Tab", rows)).intent).toEqual({ _tag: "None" });
 });
 
@@ -130,8 +135,11 @@ test("a created task clears the field for the next one and says where it went", 
 });
 
 test("⌘K or Ctrl+K toggles the palette, a bare C opens a new task unless typed into a field, other combinations do nothing", () => {
-  const press = (key: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}, typing = false) =>
-    paletteShortcut({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods }, () => typing);
+  const press = (
+    key: string,
+    mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {},
+    typing = false,
+  ) => paletteShortcut({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods }, () => typing);
   expect([
     press("k", { metaKey: true }),
     press("K", { ctrlKey: true }),

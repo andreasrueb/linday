@@ -80,8 +80,7 @@ const checkRows = Effect.fnUntraced(function* (anyZone: boolean) {
     SELECT id, day, started_at_ms, ended_at_ms FROM time_entries WHERE started_at_ms IS NOT NULL`;
   const misdated = intervals.filter(
     (e) =>
-      !fitsLocalDay(e.day, e.startedAtMs, e.endedAtMs, zone) &&
-      !(anyZone && fitsSomeLocalDay(e.day, e.startedAtMs, e.endedAtMs)),
+      !fitsLocalDay(e.day, e.startedAtMs, e.endedAtMs, zone) && !(anyZone && fitsSomeLocalDay(e.day, e.startedAtMs, e.endedAtMs)),
   );
   if (misdated.length > 0) {
     violations.push(`an interval is not within its local day: ${misdated.map((e) => e.id).join(", ")}`);

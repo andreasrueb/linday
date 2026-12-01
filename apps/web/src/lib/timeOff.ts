@@ -1,11 +1,6 @@
-import {
-  scheduledMinutesOn,
-  type TimeOff,
-  timeOffMinutesOn,
-  timeOffOn,
-  type WorkSchedule,
-} from "@linday/shared";
+import { scheduledMinutesOn, type TimeOff, timeOffMinutesOn, timeOffOn, type WorkSchedule } from "@linday/shared";
 import * as Schema from "effect/Schema";
+import { integrationName } from "./integrationNames";
 import { formatHours } from "./schedule";
 
 /** The time off of one day, as the screens say it. */
@@ -35,11 +30,7 @@ const unique = (values: ReadonlyArray<string>): string[] => [...new Set(values)]
  * to take off. Several entries on a day read as one: their names, and what
  * they take off together.
  */
-export const dayOffOn = (
-  versions: ReadonlyArray<WorkSchedule>,
-  day: string,
-  timeOff: ReadonlyArray<TimeOff>,
-): DayOff | null => {
+export const dayOffOn = (versions: ReadonlyArray<WorkSchedule>, day: string, timeOff: ReadonlyArray<TimeOff>): DayOff | null => {
   const entries = timeOffOn(timeOff, day);
   const offMinutes = timeOffMinutesOn(versions, day, entries);
   if (offMinutes === 0) return null;
@@ -67,7 +58,5 @@ export const dayOffOn = (
 /** The chip's text: "Vacation · half day", "Christmas · Holiday", "Vacation". */
 export const dayOffLabel = (off: DayOff): string => (off.detail === null ? off.name : `${off.name} · ${off.detail}`);
 
-const SOURCE_NAMES: Readonly<Record<string, string>> = { everhour: "Everhour" };
-
 /** The sources by name, e.g. "Everhour". */
-export const sourceNames = (off: DayOff): string => off.sources.map((source) => SOURCE_NAMES[source] ?? source).join(", ");
+export const sourceNames = (off: DayOff): string => off.sources.map(integrationName).join(", ");

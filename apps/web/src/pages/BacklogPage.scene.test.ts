@@ -35,7 +35,11 @@ test("scene: a group's fold button is named for what it does to which group, and
 test("scene: New task is in the page's header also when the list is not grouped, and creates the task without a label", () =>
   run(
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(BacklogPageNoDeps, { today: DAY, view: { ...DEFAULT_VIEW, grouped: false }, canCreate: true });
+      const s = yield* HtmlScene.make(BacklogPageNoDeps, {
+        today: DAY,
+        view: { ...DEFAULT_VIEW, grouped: false },
+        canCreate: true,
+      });
       s.loaded("backlog", [{ ...boardItem("w1", 1).task, title: "Write report", labels: [docs] }])
         .loaded("keys", new Map())
         .loaded("labels", [docs])
@@ -43,8 +47,10 @@ test("scene: New task is in the page's header also when the list is not grouped,
       // Ungrouped, there is no group header and so no "Add task" of a group.
       s.expect(HtmlLocator.role("button", { name: "Add task" })).toBeAbsent();
       s.click(HtmlLocator.role("button", { name: "New task" }));
-      s.childEmit(CreateTaskDialog, CreateTaskDialogEvents.Submitted({ title: "Plan the week", estimateMinutes: 30 }))
-        .expectExact(CreateTask);
+      s.childEmit(
+        CreateTaskDialog,
+        CreateTaskDialogEvents.Submitted({ title: "Plan the week", estimateMinutes: 30 }),
+      ).expectExact(CreateTask);
       expect(s.pending[0]?.command.args).toEqual({ title: "Plan the week", estimateMinutes: 30 });
       s.resolve(CreateTask, "t1");
     }),

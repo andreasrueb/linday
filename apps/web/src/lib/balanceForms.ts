@@ -23,7 +23,9 @@ export const BalanceStartDraft = Schema.Struct({
 });
 export type BalanceStartDraft = typeof BalanceStartDraft.Type;
 
-export type FormResult<A> = { readonly _tag: "Valid"; readonly value: A } | { readonly _tag: "Invalid"; readonly message: string };
+export type FormResult<A> =
+  | { readonly _tag: "Valid"; readonly value: A }
+  | { readonly _tag: "Invalid"; readonly message: string };
 
 /** The form's start as it was saved, or a guess for a new one: the first day linday knows time for, else today. */
 export const startDraftOf = (start: BalanceStart | null, today: string, knownFrom: string | null): BalanceStartDraft => {
@@ -102,7 +104,7 @@ export const startToSave = (draft: BalanceStartDraft, today: string): FormResult
 };
 
 /** A correction as typed: its day, the hours (signed) and why. */
-export interface CorrectionDraft {
+interface CorrectionDraft {
   readonly day: string;
   readonly hours: string;
   readonly note: string;
@@ -119,6 +121,6 @@ export const correctionToSave = (
     return { _tag: "Invalid", message: "Enter the hours to add or take off, e.g. -20h or +1h 30m." };
   }
   const note = draft.note.trim();
-  if (note === "") return { _tag: "Invalid", message: "Say why, e.g. \"Paid out with the March salary\"." };
+  if (note === "") return { _tag: "Invalid", message: 'Say why, e.g. "Paid out with the March salary".' };
   return { _tag: "Valid", value: { day, minutes, note } };
 };

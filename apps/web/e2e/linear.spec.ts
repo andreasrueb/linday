@@ -55,10 +55,7 @@ test("Linear issues become tasks and finish when they reach Testing", async ({ p
   // The title belongs to Linear.
   await main.getByText(issues[0]!.title).click();
   await expect(page.getByPlaceholder("Task title...")).not.toBeEditable();
-  await expect(page.getByRole("link", { name: "ENG-58" })).toHaveAttribute(
-    "href",
-    "https://linear.app/acme/issue/ENG-58",
-  );
+  await expect(page.getByRole("link", { name: "ENG-58" })).toHaveAttribute("href", "https://linear.app/acme/issue/ENG-58");
 
   // Moved to Testing in Linear: the next sync finishes the task.
   issues[0]!.state = ENG.testing;

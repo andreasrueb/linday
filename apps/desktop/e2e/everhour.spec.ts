@@ -18,7 +18,14 @@ test("Everhour's timer follows linday's and books the run once; the key stays en
   launchDesktop,
 }) => {
   const issues: FakeIssue[] = [
-    { id: "i-241", identifier: "WEB-241", title: "Add a dark mode toggle", state: states("web").ready, team: "web", assignee: ME },
+    {
+      id: "i-241",
+      identifier: "WEB-241",
+      title: "Add a dark mode toggle",
+      state: states("web").ready,
+      team: "web",
+      assignee: ME,
+    },
   ];
   const linear = fakeLinear(issues);
   const everhour = fakeEverhour([

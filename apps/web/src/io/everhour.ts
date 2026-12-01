@@ -13,19 +13,18 @@ import {
   EverhourOtherAccount,
   EverhourTaskLink,
   EverhourTimerNotStopped,
-} from "@/integrations/everhour/EverhourSync";
+} from "@/integrations/everhour/model";
 import { EverhourTaskRef } from "@/integrations/everhour/plan";
 import { EverhourStatus } from "@/integrations/everhour/status";
 import { liveRead } from "./live";
 
 /** Why Everhour could not be reached with the key: an Everhour error, or the Keychain refused the key. */
-export const EverhourFailure = Schema.Union([EverhourError, SecretUnavailable]);
+const EverhourFailure = Schema.Union([EverhourError, SecretUnavailable]);
 
 /** The Everhour connection (never the key), or `None` when not connected. */
-export class GetEverhourConnection extends Query.StreamService<GetEverhourConnection>()(
-  "data/GetEverhourConnection",
-  { success: Schema.Option(EverhourConnection) },
-) {
+export class GetEverhourConnection extends Query.StreamService<GetEverhourConnection>()("data/GetEverhourConnection", {
+  success: Schema.Option(EverhourConnection),
+}) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const everhour = yield* EverhourSync;
@@ -41,10 +40,7 @@ export class GetEverhourAttention extends Query.StreamService<GetEverhourAttenti
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const everhour = yield* EverhourSync;
-      return yield* liveRead(
-        ["everhour_bookings", "everhour_task_links", "time_entries", "tasks"],
-        () => everhour.attention,
-      );
+      return yield* liveRead(["everhour_bookings", "everhour_task_links", "time_entries", "tasks"], () => everhour.attention);
     }),
   );
 }
@@ -80,10 +76,7 @@ export class GetEverhourLink extends Query.StreamService<GetEverhourLink>()("dat
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const everhour = yield* EverhourSync;
-      return yield* liveRead(
-        ["everhour_task_links"],
-        ({ taskId }: { readonly taskId: string }) => everhour.taskLink(taskId),
-      );
+      return yield* liveRead(["everhour_task_links"], ({ taskId }: { readonly taskId: string }) => everhour.taskLink(taskId));
     }),
   );
 }
@@ -146,7 +139,11 @@ export class SearchEverhourTasks extends Command.Service<SearchEverhourTasks>()(
   error: EverhourFailure,
 }) {
   static readonly layer = this.toLayer(
-    EverhourSync.useSync((everhour) => ({ query }: { readonly query: string }) => everhour.searchTasks(query)),
+    EverhourSync.useSync(
+      (everhour) =>
+        ({ query }: { readonly query: string }) =>
+          everhour.searchTasks(query),
+    ),
   );
 }
 
@@ -168,7 +165,11 @@ export class ClearEverhourTask extends Command.Service<ClearEverhourTask>()("dat
   args: { taskId: Schema.String },
 }) {
   static readonly layer = this.toLayer(
-    EverhourSync.useSync((everhour) => ({ taskId }: { readonly taskId: string }) => everhour.clearTask(taskId)),
+    EverhourSync.useSync(
+      (everhour) =>
+        ({ taskId }: { readonly taskId: string }) =>
+          everhour.clearTask(taskId),
+    ),
   );
 }
 

@@ -24,7 +24,7 @@ test("a release builds only from the tag of its version, with every secret and n
 test("the upgrade test's migration and the main process's test hooks are found in built files", () => {
   expect(
     testCodeIn([
-      { path: "renderer/assets/index.js", text: 'yield* sql`CREATE TABLE e2e_upgrade (id INTEGER PRIMARY KEY)`' },
+      { path: "renderer/assets/index.js", text: "yield* sql`CREATE TABLE e2e_upgrade (id INTEGER PRIMARY KEY)`" },
       { path: "main.js", text: "Object.assign(globalThis, { lindayTray: {} }); process.env.LINDAY_E2E_RENDERER" },
       { path: "preload.cjs", text: 'contextBridge.exposeInMainWorld("lindayDesktop", {})' },
     ]),

@@ -14,12 +14,7 @@ const run = (body: Effect.Effect<void, never, Scope.Scope>) => Effect.runPromise
 /** The page on `initialDay`'s board, loaded at 09:00 with `items`. */
 const page = (initialDay: string, items: typeof board) =>
   Effect.map(Story.make(TodayPageNoDeps, { initialDay, today: DAY, canCreate: true }), (s) =>
-    s
-      .loaded("board", items)
-      .loaded("keys", new Map())
-      .loaded("schedules", [])
-      .loaded("timeOff", [])
-      .loaded("now", NINE),
+    s.loaded("board", items).loaded("keys", new Map()).loaded("schedules", []).loaded("timeOff", []).loaded("now", NINE),
   );
 
 test("story: a backlog task dropped on In Progress moves with the time of the drop, and a refusal is shown", () =>
@@ -27,9 +22,7 @@ test("story: a backlog task dropped on In Progress moves with the time of the dr
     Effect.gen(function* () {
       const s = yield* page(DAY, board);
       s.loaded("now", NINE + 60_000);
-      s.send(TodayPageMessage.DroppedOnColumn({ taskId: "new", from: null, column: "inProgress" })).expectExact(
-        MoveOnBoard,
-      );
+      s.send(TodayPageMessage.DroppedOnColumn({ taskId: "new", from: null, column: "inProgress" })).expectExact(MoveOnBoard);
       expect(s.pending[0]?.command.args).toEqual({
         day: DAY,
         commands: [
@@ -55,7 +48,9 @@ test("story: the time is read as a running card's time changes, else by the minu
       s.loaded("board", board);
       expect(nowArgs()).toEqual({ since: NINE });
 
-      s.loaded("now", NINE + 1_000).send(TodayPageMessage.ClickedNextDay()).loaded("board", tomorrowsBoard);
+      s.loaded("now", NINE + 1_000)
+        .send(TodayPageMessage.ClickedNextDay())
+        .loaded("board", tomorrowsBoard);
       expect(nowArgs()).toEqual(EVERY_MINUTE);
       s.loaded("now", NINE + 60_000);
     }),

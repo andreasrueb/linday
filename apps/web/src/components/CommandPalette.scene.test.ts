@@ -48,7 +48,12 @@ test("scene: off the task's page, Delete asks for a second Enter, then deletes a
     Effect.gen(function* () {
       const field = HtmlLocator.role("combobox");
       const confirm = Locator.text("Press again to delete for good");
-      const s = yield* HtmlScene.make(PaletteBodyNoDeps, { opened: "search", today: DAY, route: AppRoute.Backlog(), canCreate: true });
+      const s = yield* HtmlScene.make(PaletteBodyNoDeps, {
+        opened: "search",
+        today: DAY,
+        route: AppRoute.Backlog(),
+        canCreate: true,
+      });
       s.loaded("tasks", [backlogTask])
         .loaded("keys", new Map())
         .loaded("labels", [])

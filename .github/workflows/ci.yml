@@ -1,4 +1,4 @@
-# Checks, unit tests and both browser suites on every pull request and on
+# Checks, lint, unit tests and both browser suites on every pull request and on
 # master. Plain setup actions, not devenv: Bun comes at the exact version in
 # package.json's packageManager (devenv's nixpkgs Bun lags behind it), and a
 # run spends no minutes installing Nix.
@@ -36,6 +36,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun run check
+      - run: bun run lint
       - run: bun run test
 
   web-e2e:

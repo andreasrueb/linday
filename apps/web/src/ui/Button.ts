@@ -2,10 +2,10 @@ import type * as Html from "@effect/ui/html/Html";
 import { cn } from "@/lib/utils";
 
 /** A button's looks. */
-export type ButtonVariant = "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
-export type ButtonSize = "default" | "sm" | "lg" | "icon";
+type ButtonVariant = "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
+type ButtonSize = "default" | "sm" | "lg" | "icon";
 
-export interface ButtonOptions {
+interface ButtonOptions {
   readonly variant?: ButtonVariant | undefined;
   readonly size?: ButtonSize | undefined;
   /** Classes that win over the variant's and size's. */

@@ -19,7 +19,7 @@ import { GetLastWorked, GetRunningTimer, RunCommand, runIgnoringRefusal } from "
 import { continueOfferAt } from "../model/continueOffer";
 
 /** What the desktop app's preload adds to the window (`window.lindayDesktop`). */
-export class MenuBar extends Context.Service<MenuBar, DesktopBridge>()("desktop/MenuBar") {
+class MenuBar extends Context.Service<MenuBar, DesktopBridge>()("desktop/MenuBar") {
   /** The window's bridge; only built where it exists (`desktop !== undefined`). */
   static readonly layer = Layer.effect(
     MenuBar,
@@ -117,7 +117,12 @@ const menuBarTimer = (data: MenuBarData): typeof MenuBarTimer.Type | null | unde
 const NO_KEYS: ReadonlyMap<string, string> = new Map();
 
 const offerOf = (data: MenuBarData, nowMs: number | null): typeof MenuBarContinue.Type | null => {
-  const offer = continueOfferAt(data.lastWorked, data.running, AsyncResult.getOrElse(data.keys, () => NO_KEYS), nowMs);
+  const offer = continueOfferAt(
+    data.lastWorked,
+    data.running,
+    AsyncResult.getOrElse(data.keys, () => NO_KEYS),
+    nowMs,
+  );
   return offer === null ? null : { taskId: offer.taskId, name: offer.name };
 };
 
@@ -146,7 +151,10 @@ export const DesktopSyncNoDeps = DesktopSyncDef.make({
     /** Tells the menu bar the offer as of now, if it changed (or `always`), once the timer is known. */
     const offerNow = (always: boolean) => {
       if (AsyncResult.getOrElse($.queries.running, () => undefined) === undefined) return $.set($.model);
-      const offer = offerOf($.queries, AsyncResult.getOrElse($.queries.now, () => null));
+      const offer = offerOf(
+        $.queries,
+        AsyncResult.getOrElse($.queries.now, () => null),
+      );
       return !always && sameOffer(offer, $.model.shownOffer)
         ? $.set($.model)
         : $.evolve({ shownOffer: offer }).run(ShowContinueOfferInMenuBar.make({ offer }));

@@ -18,17 +18,13 @@ interface QueryOptions<Req extends Schema.Constraint, Res extends Schema.Constra
 }
 
 /** A query returning every matching row. */
-export const findAll = <Req extends Schema.Constraint, Res extends Schema.Constraint, R>(
-  options: QueryOptions<Req, Res, R>,
-) => {
+export const findAll = <Req extends Schema.Constraint, Res extends Schema.Constraint, R>(options: QueryOptions<Req, Res, R>) => {
   const query = SqlSchema.findAll(options);
   return (request: Req["Type"]) => Effect.orDie(query(request));
 };
 
 /** A query returning the first matching row, if any. */
-export const findOne = <Req extends Schema.Constraint, Res extends Schema.Constraint, R>(
-  options: QueryOptions<Req, Res, R>,
-) => {
+export const findOne = <Req extends Schema.Constraint, Res extends Schema.Constraint, R>(options: QueryOptions<Req, Res, R>) => {
   const query = SqlSchema.findOneOption(options);
   return (request: Req["Type"]) => Effect.orDie(query(request));
 };

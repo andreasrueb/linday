@@ -66,9 +66,7 @@ const labelPickerView = LabelPickerDef.view((h, model) => {
           })
           .children(
             Icon(h, Tag, "h-3.5 w-3.5"),
-            currentLabels.length > 0
-              ? `${currentLabels.length} label${currentLabels.length > 1 ? "s" : ""}`
-              : "Add label",
+            currentLabels.length > 0 ? `${currentLabels.length} label${currentLabels.length > 1 ? "s" : ""}` : "Add label",
           ),
         PopoverContent(h, popover, {
           className: "w-64 p-2",
@@ -160,6 +158,4 @@ export const LabelPickerNoDeps = LabelPickerDef.make({
   view: labelPickerView,
 });
 
-export const LabelPicker = LabelPickerNoDeps.pipe(
-  Component.provide([GetLabels.layer, AddLabelByName.layer, RunCommand.layer]),
-);
+export const LabelPicker = LabelPickerNoDeps.pipe(Component.provide([GetLabels.layer, AddLabelByName.layer, RunCommand.layer]));

@@ -105,9 +105,7 @@ export const eventsOf = (changes: ReadonlyArray<Change>): DomainEvent[] =>
       case "CorrectTimerStart":
         return [{ _tag: "TimerStartCorrected", taskId: change.taskId, from: change.from, to: change.to }];
       case "InsertEntry":
-        return [
-          { _tag: "TimeEntryAdded", entryId: change.entry.id, taskId: change.entry.taskId, time: dayTime(change.entry) },
-        ];
+        return [{ _tag: "TimeEntryAdded", entryId: change.entry.id, taskId: change.entry.taskId, time: dayTime(change.entry) }];
       case "UpdateEntry":
         return [
           {
@@ -119,9 +117,7 @@ export const eventsOf = (changes: ReadonlyArray<Change>): DomainEvent[] =>
           },
         ];
       case "DeleteEntry":
-        return [
-          { _tag: "TimeEntryDeleted", entryId: change.entry.id, taskId: change.entry.taskId, time: dayTime(change.entry) },
-        ];
+        return [{ _tag: "TimeEntryDeleted", entryId: change.entry.id, taskId: change.entry.taskId, time: dayTime(change.entry) }];
       case "InsertDay":
         return change.row.kind === "planned" ? [{ _tag: "DayPlanned", taskId: change.row.taskId, day: change.row.day }] : [];
       case "UpdateDay": {

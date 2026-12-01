@@ -30,14 +30,9 @@ function fractionalHour(time: DateTime.Zoned): number {
   return hour + minute / 60 + second / 3600 + millisecond / 3600000;
 }
 
-const inZone = (ms: number, zone: DateTime.TimeZone): DateTime.Zoned =>
-  DateTime.makeZonedUnsafe(ms, { timeZone: zone });
+const inZone = (ms: number, zone: DateTime.TimeZone): DateTime.Zoned => DateTime.makeZonedUnsafe(ms, { timeZone: zone });
 
-function resolveEntryEnd(
-  entry: PlotEntry,
-  isToday: boolean,
-  now: DateTime.Zoned,
-): { endAt: DateTime.Zoned; isClosed: boolean } {
+function resolveEntryEnd(entry: PlotEntry, isToday: boolean, now: DateTime.Zoned): { endAt: DateTime.Zoned; isClosed: boolean } {
   if (entry.endedAtMs !== null) return { endAt: inZone(entry.endedAtMs, now.zone), isClosed: true };
   if (isToday) return { endAt: now, isClosed: false };
   return { endAt: inZone(entry.startedAtMs, now.zone), isClosed: false };
@@ -47,11 +42,7 @@ function resolveEntryEnd(
  * Entries as hours of the day in `now`'s time zone. Overlapping entries are
  * laid end to end, so the chart never counts the same time twice.
  */
-export function normalizeOverlappingEntries(
-  entries: PlotEntry[],
-  isToday: boolean,
-  now: DateTime.Zoned,
-): NormalizedEntry[] {
+export function normalizeOverlappingEntries(entries: PlotEntry[], isToday: boolean, now: DateTime.Zoned): NormalizedEntry[] {
   if (entries.length === 0) return [];
 
   const sorted = [...entries].sort((a, b) => a.startedAtMs - b.startedAtMs);
@@ -63,10 +54,7 @@ export function normalizeOverlappingEntries(
     const startAt = inZone(entry.startedAtMs, now.zone);
     const startHour = fractionalHour(startAt);
     const { endAt, isClosed } = resolveEntryEnd(entry, isToday, now);
-    const durationMinutes = Math.max(
-      0,
-      (DateTime.toEpochMillis(endAt) - DateTime.toEpochMillis(startAt)) / 60000,
-    );
+    const durationMinutes = Math.max(0, (DateTime.toEpochMillis(endAt) - DateTime.toEpochMillis(startAt)) / 60000);
 
     const normalizedStart = Math.max(startHour, cursorHour);
     const normalizedEnd = normalizedStart + durationMinutes / 60;
@@ -96,12 +84,7 @@ export function pacePoints(plan: WorkdayPlan): Point[] {
   const end = { x: plan.endMinutes / 60, y: plan.targetMinutes };
   if (plan.pause === null) return [start, end];
   const workedBefore = plan.pause.startMinutes - plan.startMinutes;
-  return [
-    start,
-    { x: plan.pause.startMinutes / 60, y: workedBefore },
-    { x: plan.pause.endMinutes / 60, y: workedBefore },
-    end,
-  ];
+  return [start, { x: plan.pause.startMinutes / 60, y: workedBefore }, { x: plan.pause.endMinutes / 60, y: workedBefore }, end];
 }
 
 /** A stretch of the day in hours of the clock, e.g. 12:00 to 12:45 is 12 to 12.75. */
@@ -126,11 +109,7 @@ export function pauseSpans(entries: PlotEntry[], isToday: boolean, now: DateTime
   return spans;
 }
 
-export function computeCumulativeCurve(
-  entries: PlotEntry[],
-  isToday: boolean,
-  now: DateTime.Zoned,
-): Point[] {
+export function computeCumulativeCurve(entries: PlotEntry[], isToday: boolean, now: DateTime.Zoned): Point[] {
   const normalized = normalizeOverlappingEntries(entries, isToday, now);
   if (normalized.length === 0) return [];
 
@@ -208,25 +187,15 @@ export function computeAverageCurve(entries: PlotEntry[], zone: DateTime.TimeZon
   return samplePoints;
 }
 
-export function computeEarnedValueCurve(
-  entries: PlotEntry[],
-  isToday: boolean,
-  now: DateTime.Zoned,
-): Point[] {
+export function computeEarnedValueCurve(entries: PlotEntry[], isToday: boolean, now: DateTime.Zoned): Point[] {
   const normalized = normalizeOverlappingEntries(entries, isToday, now);
   if (normalized.length === 0) return [];
 
   const itemActual = new Map<string, number>();
-  const itemMeta = new Map<
-    string,
-    { done: boolean; estimateMinutes: number | null; lastEndHour: number }
-  >();
+  const itemMeta = new Map<string, { done: boolean; estimateMinutes: number | null; lastEndHour: number }>();
 
   for (const entry of normalized) {
-    itemActual.set(
-      entry.taskId,
-      (itemActual.get(entry.taskId) ?? 0) + entry.durationMinutes,
-    );
+    itemActual.set(entry.taskId, (itemActual.get(entry.taskId) ?? 0) + entry.durationMinutes);
 
     const existing = itemMeta.get(entry.taskId);
     if (existing) {
@@ -244,12 +213,7 @@ export function computeEarnedValueCurve(
 
   const completionOffsets = new Map<string, { hour: number; delta: number }>();
   for (const [itemId, meta] of itemMeta) {
-    if (
-      !meta.done ||
-      meta.estimateMinutes == null ||
-      meta.estimateMinutes <= 0 ||
-      meta.lastEndHour < 0
-    ) {
+    if (!meta.done || meta.estimateMinutes == null || meta.estimateMinutes <= 0 || meta.lastEndHour < 0) {
       continue;
     }
     const actual = itemActual.get(itemId) ?? 0;
@@ -271,12 +235,7 @@ export function computeEarnedValueCurve(
     points.push({ x: entry.endHour, y: realCumulative + offset });
 
     const completion = completionOffsets.get(entry.taskId);
-    if (
-      completion &&
-      !appliedOffsets.has(entry.taskId) &&
-      entry.isClosed &&
-      Math.abs(entry.endHour - completion.hour) < 0.001
-    ) {
+    if (completion && !appliedOffsets.has(entry.taskId) && entry.isClosed && Math.abs(entry.endHour - completion.hour) < 0.001) {
       offset += completion.delta;
       appliedOffsets.add(entry.taskId);
       points.push({ x: entry.endHour, y: realCumulative + offset });

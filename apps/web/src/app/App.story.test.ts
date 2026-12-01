@@ -32,9 +32,7 @@ test("story: past midnight the day is started again, and the wait for the next m
       expect(s.model.today).toBe(MONDAY);
       expect(s.subscriptions).toContain(midnight(MONDAY));
 
-      s.subscription(midnight(MONDAY), AppMessage.PassedMidnight())
-        .expectExact(StartDay)
-        .resolve(StartDay, TUESDAY);
+      s.subscription(midnight(MONDAY), AppMessage.PassedMidnight()).expectExact(StartDay).resolve(StartDay, TUESDAY);
       expect(s.model.today).toBe(TUESDAY);
       // A wait keyed on Monday would end at once again, or never re-arm.
       expect(s.subscriptions).toContain(midnight(TUESDAY));

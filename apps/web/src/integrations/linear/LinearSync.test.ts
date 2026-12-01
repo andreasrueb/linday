@@ -76,20 +76,23 @@ const move = (ws: Workspace, n: number, overrides: Partial<LinearIssue>) =>
 /** Answers like Linear does, filtering candidates the way the real query asks for. */
 const fakeLinear = (ws: Workspace) => {
   const check = (call: keyof LinearApi["Service"], key: LinearKey) =>
-    Effect.sync(() => ws.asked.push(call)).pipe(Effect.andThen(
-    ws.unavailable.includes(call)
-      ? Effect.fail(new LinearError({ reason: "unavailable", message: "Linear is not available (503)." }))
-      : ws.limited.calls.includes(call)
-        ? Effect.fail(
-            new LinearError({
-              reason: "rateLimited",
-              message: "Slow down.",
-              ...(ws.limited.retryAfterMs === undefined ? {} : { retryAfterMs: ws.limited.retryAfterMs }),
-            }),
-          )
-      : Redacted.value(key) === KEY
-        ? Effect.void
-        : Effect.fail(new LinearError({ reason: "unauthorized", message: "Linear did not accept the API key." }))));
+    Effect.sync(() => ws.asked.push(call)).pipe(
+      Effect.andThen(
+        ws.unavailable.includes(call)
+          ? Effect.fail(new LinearError({ reason: "unavailable", message: "Linear is not available (503)." }))
+          : ws.limited.calls.includes(call)
+            ? Effect.fail(
+                new LinearError({
+                  reason: "rateLimited",
+                  message: "Slow down.",
+                  ...(ws.limited.retryAfterMs === undefined ? {} : { retryAfterMs: ws.limited.retryAfterMs }),
+                }),
+              )
+            : Redacted.value(key) === KEY
+              ? Effect.void
+              : Effect.fail(new LinearError({ reason: "unauthorized", message: "Linear did not accept the API key." })),
+      ),
+    );
   return Layer.succeed(
     LinearApi,
     LinearApi.of({
@@ -686,7 +689,12 @@ test("while Linear is connected the user's new task is refused, again on retry; 
       const whileConnected = (yield* state).tasks.map((task) => task.id);
       yield* linear.disconnect;
       yield* commands.execute(create);
-      return { refused: refused.reason, retried: retried.reason, whileConnected, after: (yield* state).tasks.map((task) => task.id) };
+      return {
+        refused: refused.reason,
+        retried: retried.reason,
+        whileConnected,
+        after: (yield* state).tasks.map((task) => task.id),
+      };
     }),
   );
   const reason = { _tag: "TasksFromIntegration", integrationId: "linear" };

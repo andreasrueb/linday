@@ -11,7 +11,10 @@ import * as Ref from "effect/Ref";
 export class StorageGuard extends Context.Service<StorageGuard, { readonly replaced: Ref.Ref<boolean> }>()(
   "linday/data/StorageGuard",
 ) {
-  static readonly layer = Layer.effect(StorageGuard, Effect.map(Ref.make(false), (replaced) => ({ replaced })));
+  static readonly layer = Layer.effect(
+    StorageGuard,
+    Effect.map(Ref.make(false), (replaced) => ({ replaced })),
+  );
 }
 
 /**

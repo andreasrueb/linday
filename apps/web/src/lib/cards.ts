@@ -1,6 +1,7 @@
 import { boardColumn, type BoardColumn, runningMs, runningMsOn, statusOnDay } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import type { BadgeStatus } from "./badge";
+import { bookedBy } from "./integrationNames";
 import type { PlanItem } from "@/data/Reads";
 
 const localZone = DateTime.zoneMakeLocal();
@@ -40,4 +41,10 @@ export const toCard = <I extends PlanItem>(item: I, day: string, today: string, 
 
 /** The note on a card: time booked outside the list, or a task carried over from an earlier day. */
 export const cardBadge = (card: Card): string | undefined =>
-  card.item.task.presence === "booked" ? "Booked in Everhour" : card.item.kind === "carried" ? "Carried over" : undefined;
+  card.item.task.presence === "booked"
+    ? bookedBy === null
+      ? "Booked"
+      : `Booked in ${bookedBy}`
+    : card.item.kind === "carried"
+      ? "Carried over"
+      : undefined;

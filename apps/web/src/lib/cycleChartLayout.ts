@@ -18,7 +18,7 @@ export const MARGIN = { top: 16, right: 12, bottom: 32, left: 36 } as const;
 export const DAY_START = 6;
 const DAY_END = 23;
 
-export interface ChartBounds {
+interface ChartBounds {
   readonly minHour: number;
   readonly maxHour: number;
   /** The top of the minutes axis, a whole hour. */
@@ -79,9 +79,7 @@ export const formatMinutesTick = (value: number): string => `${Math.round(value 
 export const describePlan = (plan: WorkdayPlan | null): string => {
   if (plan === null) return "Tracked time on a day without hours";
   const pause =
-    plan.pause === null
-      ? ""
-      : `, break ${formatTimeOfDay(plan.pause.startMinutes)} to ${formatTimeOfDay(plan.pause.endMinutes)}`;
+    plan.pause === null ? "" : `, break ${formatTimeOfDay(plan.pause.startMinutes)} to ${formatTimeOfDay(plan.pause.endMinutes)}`;
   return `Tracked time against ${formatHours(plan.targetMinutes)}, ${formatTimeOfDay(plan.startMinutes)} to ${formatTimeOfDay(plan.endMinutes % 1440)}${pause}`;
 };
 

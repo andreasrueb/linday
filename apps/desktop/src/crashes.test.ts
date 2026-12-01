@@ -38,7 +38,15 @@ describe("afterRendererGone", () => {
   });
 
   test("counts every other way the renderer can go as a crash", () => {
-    const reasons = ["abnormal-exit", "killed", "crashed", "oom", "launch-failed", "integrity-failure", "memory-eviction"] as const;
+    const reasons = [
+      "abnormal-exit",
+      "killed",
+      "crashed",
+      "oom",
+      "launch-failed",
+      "integrity-failure",
+      "memory-eviction",
+    ] as const;
     expect(reasons.map((reason) => afterRendererGone([], reason, 5_000))).toEqual(
       reasons.map(() => ({ crashes: [5_000], reload: true })),
     );

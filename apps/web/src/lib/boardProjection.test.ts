@@ -50,7 +50,10 @@ const today: Setup = Effect.gen(function* () {
     { _tag: "Start", taskId: "b" },
   ]);
   yield* setLocalTime("2026-11-03T08:30");
-  yield* run([{ _tag: "Pause", taskId: "b" }, { _tag: "Finish", taskId: "d" }]);
+  yield* run([
+    { _tag: "Pause", taskId: "b" },
+    { _tag: "Finish", taskId: "d" },
+  ]);
   yield* setLocalTime("2026-11-03T09:00");
   yield* run([{ _tag: "Start", taskId: "a" }]);
   yield* setLocalTime("2026-11-03T10:00");

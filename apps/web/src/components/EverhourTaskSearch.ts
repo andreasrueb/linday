@@ -16,7 +16,7 @@ const SearchStep = Schema.Union([
   Schema.TaggedStruct("Failed", { message: Schema.String }),
 ]);
 
-export const EverhourTaskSearchMessage = UiSchema.TaggedEnum({
+const EverhourTaskSearchMessage = UiSchema.TaggedEnum({
   UpdatedQuery: { query: Schema.String },
   SubmittedSearch: {},
   SucceededSearch: { tasks: Schema.Array(EverhourTaskRef) },
@@ -27,7 +27,7 @@ export const EverhourTaskSearchMessage = UiSchema.TaggedEnum({
 export type EverhourTaskSearchMessage = typeof EverhourTaskSearchMessage.Type;
 
 /** `Picked`: the Everhour task chosen. `Cancelled`: "Cancel". */
-export const EverhourTaskSearchEvents = UiSchema.TaggedEnum({
+const EverhourTaskSearchEvents = UiSchema.TaggedEnum({
   Picked: { task: EverhourTaskRef },
   Cancelled: {},
 });
@@ -87,8 +87,7 @@ const everhourTaskSearchView = EverhourTaskSearchDef.view((h, { query, step }) =
  * has focus when it appears.
  */
 const EverhourTaskSearchNoDeps = EverhourTaskSearchDef.make({
-  init: ($) =>
-    $.set({ query: "", step: { _tag: "Idle" } }).run(HtmlCommand.focus(SearchField, () => Component.noop)),
+  init: ($) => $.set({ query: "", step: { _tag: "Idle" } }).run(HtmlCommand.focus(SearchField, () => Component.noop)),
   update: {
     UpdatedQuery: ($, { query }) => $.evolve({ query }),
     SubmittedSearch: ($) =>

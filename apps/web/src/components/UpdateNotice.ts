@@ -55,10 +55,7 @@ export const UpdateNoticeNoDeps = UpdateNoticeDef.make({
     FailedRestart: ($, { message }) => $.evolve({ restarting: false, error: message }),
   },
   subscriptions: () => [
-    Subscription.make(
-      "updates",
-      readyUpdates.pipe(Stream.map((version) => UpdateNoticeMessage.DownloadedUpdate({ version }))),
-    ),
+    Subscription.make("updates", readyUpdates.pipe(Stream.map((version) => UpdateNoticeMessage.DownloadedUpdate({ version })))),
   ],
   view: (h, { version, restarting, error }) => {
     if (version === null) return h.text("");

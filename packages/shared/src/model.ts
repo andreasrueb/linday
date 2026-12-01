@@ -22,12 +22,10 @@ export const Millis = Schema.Int;
 export const Minutes = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 /** Minutes that fit in one day. */
-export const DayMinutes = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1440 }));
+const DayMinutes = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1440 }));
 
 /** Text that is not empty once trimmed. */
-export const Title = Schema.String.check(
-  Schema.makeFilter((text: string) => text.trim().length > 0 || "must not be empty"),
-);
+export const Title = Schema.String.check(Schema.makeFilter((text: string) => text.trim().length > 0 || "must not be empty"));
 
 /**
  * `ready`: never worked on. `started`: work has begun; the timer runs when
@@ -88,7 +86,7 @@ export const TaskDay = Schema.Struct({
 });
 export type TaskDay = typeof TaskDay.Type;
 
-export const EntrySource = Schema.Literals(["timer", "manual", "integration"]);
+const EntrySource = Schema.Literals(["timer", "manual", "integration"]);
 export type EntrySource = typeof EntrySource.Type;
 
 /**
@@ -108,13 +106,12 @@ export const TimeEntry = Schema.Struct({
 export type TimeEntry = typeof TimeEntry.Type;
 
 /** An interval entry: both ends set. */
-export interface IntervalEntry extends TimeEntry {
+interface IntervalEntry extends TimeEntry {
   readonly startedAtMs: number;
   readonly endedAtMs: number;
 }
 
-export const isInterval = (entry: TimeEntry): entry is IntervalEntry =>
-  entry.startedAtMs !== null && entry.endedAtMs !== null;
+export const isInterval = (entry: TimeEntry): entry is IntervalEntry => entry.startedAtMs !== null && entry.endedAtMs !== null;
 
 /** One status change of a task, in order of `seq`. */
 export const TaskTransition = Schema.Struct({

@@ -64,7 +64,7 @@ test("the schedule table is added to data written before it, and that data is le
   );
   expect(result.applied).toEqual([4, 5, 6, 7, 8, 9, 10, 11]);
   // Left alone: the only difference is the presence every task gets, listed.
-  const [before, after] = result.unchanged as [typeof result.unchanged[0], typeof result.unchanged[0]];
+  const [before, after] = result.unchanged as [(typeof result.unchanged)[0], (typeof result.unchanged)[0]];
   expect(after).toEqual({ ...before, tasks: before.tasks.map((task) => ({ ...task, presence: "listed" })) });
   expect(result.unchanged[1]!.entries).toHaveLength(1);
   expect(result.schedules).toEqual([]);

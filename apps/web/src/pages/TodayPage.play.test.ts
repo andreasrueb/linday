@@ -133,9 +133,7 @@ test("play: a pause is a break, so it shortens what is left of the usual break a
       yield* play.expect(Locator.text("40m of 8h 24m · 15m break · done by 17:09")).toExist();
     }).pipe(
       // The page reads the usual start in the local time zone, so the test's clock uses it too.
-      Effect.provide(
-        Layer.mergeAll(testLayer({ timeZone: DateTime.zoneToString(DateTime.zoneMakeLocal()) }), TestHost.layer()),
-      ),
+      Effect.provide(Layer.mergeAll(testLayer({ timeZone: DateTime.zoneToString(DateTime.zoneMakeLocal()) }), TestHost.layer())),
       Effect.scoped,
     ),
   ));

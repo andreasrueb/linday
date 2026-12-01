@@ -28,7 +28,7 @@ export const TimeOffBadge = <M>(h: Html.H<M>, off: DayOff, className?: string) =
     .class(cn(CHIP, className))
     .children(ChipText(h, off));
 
-export const TimeOffChipMessage = UiSchema.TaggedEnum({
+const TimeOffChipMessage = UiSchema.TaggedEnum({
   RequestedOpenDetails: {},
   RequestedCloseDetails: {},
 });
@@ -64,18 +64,18 @@ const timeOffChipView = TimeOffChipDef.view((h, { open }) => {
           className: "w-60 p-3 text-[12px]",
           children: [
             h.p.class("mb-1.5 text-[12.5px] font-semibold").children(off.name),
-            h.dl.class("grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5").children(
-              h.dt.class("text-muted-foreground").children("Amount"),
-              h.dd.class("text-right tabular-nums").children(off.amount),
-              h.dt.class("text-muted-foreground").children("Hours that day"),
-              h.dd
-                .class("text-right tabular-nums")
-                .children(
-                  `${formatHours(off.scheduledMinutes - off.offMinutes)} of ${formatHours(off.scheduledMinutes)}`,
-                ),
-              h.dt.class("text-muted-foreground").children("From"),
-              h.dd.class("text-right").children(sourceNames(off)),
-            ),
+            h.dl
+              .class("grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5")
+              .children(
+                h.dt.class("text-muted-foreground").children("Amount"),
+                h.dd.class("text-right tabular-nums").children(off.amount),
+                h.dt.class("text-muted-foreground").children("Hours that day"),
+                h.dd
+                  .class("text-right tabular-nums")
+                  .children(`${formatHours(off.scheduledMinutes - off.offMinutes)} of ${formatHours(off.scheduledMinutes)}`),
+                h.dt.class("text-muted-foreground").children("From"),
+                h.dd.class("text-right").children(sourceNames(off)),
+              ),
           ],
         }),
       ),

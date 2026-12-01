@@ -1,5 +1,5 @@
 import type * as Html from "@effect/ui/html/Html";
-import { mondayOf } from "@/integrations/everhour/status";
+import { mondayOf } from "@/lib/time";
 import { type Balance, formatBalance } from "@/lib/balance";
 import { formatWeekday } from "@/lib/format";
 import { formatHours } from "@/lib/schedule";

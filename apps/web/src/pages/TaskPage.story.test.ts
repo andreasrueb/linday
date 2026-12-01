@@ -56,7 +56,9 @@ test("story: the title is saved trimmed when it changed; a blank or unchanged on
       const s = yield* page;
       expect(s.current.model.title).toBe("Write the report");
 
-      s.send(TaskPageMessage.UpdatedTitle({ title: "   " })).send(TaskPageMessage.BlurredTitle()).expectNone();
+      s.send(TaskPageMessage.UpdatedTitle({ title: "   " }))
+        .send(TaskPageMessage.BlurredTitle())
+        .expectNone();
       expect(s.current.model.title).toBe("Write the report");
       s.send(TaskPageMessage.UpdatedTitle({ title: " Write the report  " }))
         .send(TaskPageMessage.BlurredTitle())
@@ -85,7 +87,9 @@ test("story: a task Linear owns saves no title or description", () =>
     Effect.gen(function* () {
       const s = yield* page;
       s.loaded("link", linked);
-      s.send(TaskPageMessage.UpdatedTitle({ title: "Something else" })).send(TaskPageMessage.BlurredTitle()).expectNone();
+      s.send(TaskPageMessage.UpdatedTitle({ title: "Something else" }))
+        .send(TaskPageMessage.BlurredTitle())
+        .expectNone();
       s.send(TaskPageMessage.UpdatedDescription({ description: "Other" }))
         .send(TaskPageMessage.BlurredDescription())
         .expectNone();

@@ -1,12 +1,4 @@
-import {
-  type Change,
-  Command,
-  CommandRejected,
-  decide,
-  eventsOf,
-  type Origin,
-  userOrigin,
-} from "@linday/shared";
+import { type Change, Command, CommandRejected, decide, eventsOf, type Origin, userOrigin } from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -37,10 +29,7 @@ export class Commands extends Context.Service<
     /** The writes the command made, in order; empty when it changed nothing. */
     execute(command: Command, origin?: Origin): Effect.Effect<ReadonlyArray<Change>, CommandRejected>;
     /** Several commands as one: if one is refused, none of them is written. */
-    executeAll(
-      commands: ReadonlyArray<Command>,
-      origin?: Origin,
-    ): Effect.Effect<ReadonlyArray<Change>, CommandRejected>;
+    executeAll(commands: ReadonlyArray<Command>, origin?: Origin): Effect.Effect<ReadonlyArray<Change>, CommandRejected>;
   }
 >()("linday/data/Commands") {
   static readonly layer = Layer.effect(
@@ -93,14 +82,14 @@ export class Commands extends Context.Service<
         transactional,
       );
 
-      const executeAll = Effect.fn("Commands.executeAll")(
-        function* (commands: ReadonlyArray<Command>, origin: Origin = userOrigin) {
-          const changes: Change[] = [];
-          for (const command of commands) changes.push(...(yield* execute(command, origin)));
-          return changes;
-        },
-        transactional,
-      );
+      const executeAll = Effect.fn("Commands.executeAll")(function* (
+        commands: ReadonlyArray<Command>,
+        origin: Origin = userOrigin,
+      ) {
+        const changes: Change[] = [];
+        for (const command of commands) changes.push(...(yield* execute(command, origin)));
+        return changes;
+      }, transactional);
 
       return Commands.of({ execute, executeAll });
     }),

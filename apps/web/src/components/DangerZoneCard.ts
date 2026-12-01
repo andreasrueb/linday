@@ -13,7 +13,7 @@ import { Input } from "../ui/Input";
 /** What has to be typed before everything is deleted. */
 const CONFIRM_TEXT = "DELETE ALL DATA";
 
-export const DangerZoneCardMessage = UiSchema.TaggedEnum({
+const DangerZoneCardMessage = UiSchema.TaggedEnum({
   ClickedReset: {},
   TypedConfirm: { text: Schema.String },
   ClickedConfirm: {},
@@ -85,14 +85,16 @@ const DangerZoneCardNoDeps = DangerZoneCardDef.make({
           ),
         step === "resetting" && h.p.class("text-[12px] text-muted-foreground").children("Resetting..."),
         step === "done" &&
-          h.div.class("flex flex-col gap-2").children(
-            h.div
-              .class("flex items-center gap-1.5 text-[12px] font-medium text-green-600")
-              .children(Icon(h, Check, "size-3.5"), "All data has been deleted."),
-            Button(h, { variant: "outline", size: "sm", className: "w-fit text-[12px]" })
-              .on("click", DangerZoneCardMessage.ClickedReload())
-              .children("Reload"),
-          ),
+          h.div
+            .class("flex flex-col gap-2")
+            .children(
+              h.div
+                .class("flex items-center gap-1.5 text-[12px] font-medium text-green-600")
+                .children(Icon(h, Check, "size-3.5"), "All data has been deleted."),
+              Button(h, { variant: "outline", size: "sm", className: "w-fit text-[12px]" })
+                .on("click", DangerZoneCardMessage.ClickedReload())
+                .children("Reload"),
+            ),
       ),
     ),
 });

@@ -29,7 +29,7 @@ const LatestRow = Schema.Struct({ latest: Schema.NullOr(Schema.Int) });
 const Range = Schema.Struct({ startMs: Schema.Int, endMs: Schema.Int });
 
 /** Everything in `Context` except ownership, which the integration hooks supply. */
-export type LoadedContext = Omit<Context, "ownership">;
+type LoadedContext = Omit<Context, "ownership">;
 
 const group = <A>(rows: ReadonlyArray<A>, key: (row: A) => string) => {
   const groups = new Map<string, A[]>();
@@ -91,8 +91,7 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
   const intervalsIntersecting = findAll({
     Request: Range,
     Result: TimeEntry,
-    execute: ({ startMs, endMs }) =>
-      sql`SELECT * FROM time_entries WHERE ended_at_ms > ${startMs} AND started_at_ms < ${endMs}`,
+    execute: ({ startMs, endMs }) => sql`SELECT * FROM time_entries WHERE ended_at_ms > ${startMs} AND started_at_ms < ${endMs}`,
   });
   const allSchedules = findAll({
     Request: Schema.Void,
@@ -157,11 +156,7 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
     );
   });
 
-  return Effect.fnUntraced(function* (
-    command: Command,
-    nowMs: number,
-    zone: DateTime.TimeZone,
-  ): Effect.fn.Return<LoadedContext> {
+  return Effect.fnUntraced(function* (command: Command, nowMs: number, zone: DateTime.TimeZone): Effect.fn.Return<LoadedContext> {
     const today = dayOf(nowMs, zone);
     const taskIds = new Set<string>();
     const days = new Set<string>([today]);
@@ -282,4 +277,3 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
     };
   });
 };
-

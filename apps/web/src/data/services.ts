@@ -1,9 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { EverhourApi } from "@/integrations/everhour/EverhourApi";
-import { everhourDescriptor, EverhourSync } from "@/integrations/everhour/EverhourSync";
+import { EverhourSync } from "@/integrations/everhour/EverhourSync";
 import { LinearApi } from "@/integrations/linear/LinearApi";
-import { linearDescriptor, LinearSync } from "@/integrations/linear/LinearSync";
+import { INSTALLED } from "@/integrations/installed";
+import { LinearSync } from "@/integrations/linear/LinearSync";
 import { Admin } from "./Admin";
 import { Commands } from "./Commands";
 import { IntegrationHooks, Integrations, IssueFollower } from "./integrations";
@@ -11,7 +12,7 @@ import { Reads } from "./Reads";
 import { StorageGuard } from "./StorageGuard";
 
 /** The integrations this build ships; ownership of linked tasks follows their descriptors. */
-export const installedIntegrations = Integrations.layer([linearDescriptor, everhourDescriptor]);
+export const installedIntegrations = Integrations.layer(INSTALLED);
 
 /**
  * Every data service with the installed integrations; needs a migrated

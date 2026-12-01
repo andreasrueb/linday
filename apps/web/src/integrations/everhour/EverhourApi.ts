@@ -29,7 +29,7 @@ const RETRY_AFTER_LONGEST_MS = 60 * 60_000;
 
 const EVERHOUR_API_URL = "https://api.everhour.com";
 
-export interface EverhourUser {
+interface EverhourUser {
   readonly id: number;
   readonly name: string;
   readonly teamName: string;
@@ -69,15 +69,7 @@ export interface RunningTimer {
  * have happened. `invalidResponse`: an answer this client does not understand.
  */
 export class EverhourError extends Schema.TaggedError<EverhourError>()("EverhourError", {
-  reason: Schema.Literals([
-    "unauthorized",
-    "forbidden",
-    "dateLocked",
-    "locked",
-    "rejected",
-    "unavailable",
-    "invalidResponse",
-  ]),
+  reason: Schema.Literals(["unauthorized", "forbidden", "dateLocked", "locked", "rejected", "unavailable", "invalidResponse"]),
   message: Schema.String,
   /** The HTTP status of an answer Everhour gave, if any. */
   status: Schema.optional(Schema.Number),
@@ -87,6 +79,10 @@ export class EverhourError extends Schema.TaggedError<EverhourError>()("Everhour
 
 /** Whether Everhour refused the user access to this, rather than failing: 403 or 404. */
 export const isNoAccess = (error: EverhourError) => error.status === 403 || error.status === 404;
+
+/** Everhour refused the request itself; sending it again as it is changes nothing for now. */
+export const isRefusal = (error: EverhourError) =>
+  error.reason === "dateLocked" || error.reason === "locked" || error.reason === "rejected";
 
 /**
  * The wait a `Retry-After` header asks for, in milliseconds: delta seconds or
@@ -113,12 +109,7 @@ export class EverhourApi extends Context.Service<
     /** Tasks whose name contains `query`, closed ones included. */
     searchTasks(key: EverhourKey, query: string): Effect.Effect<ReadonlyArray<EverhourTaskRef>, EverhourError>;
     /** The user's records of the days `from` to `to`, both included. */
-    records(
-      key: EverhourKey,
-      userId: number,
-      from: string,
-      to: string,
-    ): Effect.Effect<ReadonlyArray<TimeRecord>, EverhourError>;
+    records(key: EverhourKey, userId: number, from: string, to: string): Effect.Effect<ReadonlyArray<TimeRecord>, EverhourError>;
     /**
      * The user's approved time off that touches the days `from` to `to`. Everhour
      * answers with the whole team's; only the user's own rows are read.
@@ -234,9 +225,7 @@ export class EverhourApi extends Context.Service<
         records: Effect.fn("EverhourApi.records")(function* (key: EverhourKey, userId: number, from: string, to: string) {
           const records = yield* call(
             key,
-            HttpClientRequest.get(`/users/${userId}/time`).pipe(
-              HttpClientRequest.setUrlParams({ from, to, limit: "1000" }),
-            ),
+            HttpClientRequest.get(`/users/${userId}/time`).pipe(HttpClientRequest.setUrlParams({ from, to, limit: "1000" })),
             Schema.Array(RecordNode),
           );
           return records.map(normalizeRecord);
@@ -250,8 +239,7 @@ export class EverhourApi extends Context.Service<
             Schema.Array(Schema.Unknown),
           );
           return yield* Option.match(ownTimeOff(rows, userId), {
-            onNone: () =>
-              new EverhourError({ reason: "invalidResponse", message: "Everhour's time off could not be read." }),
+            onNone: () => new EverhourError({ reason: "invalidResponse", message: "Everhour's time off could not be read." }),
             onSome: (entries) => Effect.succeed(entries),
           });
         }),
@@ -343,7 +331,7 @@ const HistoryNode = Schema.Struct({
   previousTime: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 
-export const RecordNode = Schema.Struct({
+const RecordNode = Schema.Struct({
   id: Schema.Number,
   time: Schema.Number,
   date: Schema.String,
@@ -361,14 +349,15 @@ export const normalizeRecord = (record: typeof RecordNode.Type): TimeRecord => (
   seconds: record.time,
   locked: record.isLocked === true,
   lockReasons: record.lockReasons ?? [],
-  history: (record.history ?? null)?.map((entry) => ({
-    id: entry.id,
-    action: entry.action,
-    time: entry.time,
-    createdAt: entry.createdAt,
-    createdBy: entry.createdBy,
-    previousTime: entry.previousTime ?? null,
-  })) ?? null,
+  history:
+    (record.history ?? null)?.map((entry) => ({
+      id: entry.id,
+      action: entry.action,
+      time: entry.time,
+      createdAt: entry.createdAt,
+      createdBy: entry.createdBy,
+      previousTime: entry.previousTime ?? null,
+    })) ?? null,
 });
 
 const TimerNode = Schema.Struct({

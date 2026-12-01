@@ -6,8 +6,8 @@ import type { LinearTeamStates } from "@/integrations/linear/LinearSync";
  * team, whose value is "automatic", "none" or a started state's id.
  */
 
-export const AUTOMATIC = "automatic";
-export const NONE = "none";
+const AUTOMATIC = "automatic";
+const NONE = "none";
 
 /** The select's value for `choice`; a chosen state the team no longer has shows as automatic, as the sync treats it. */
 export const handOffValue = (team: LinearTeamStates, choice: HandOffChoice | undefined): string =>

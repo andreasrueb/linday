@@ -27,12 +27,7 @@ test("scene: the drawer offers + and a search's Create, and with Linear connecte
       s.expect(addTask).toExist().expect(createDeploy).toExist();
 
       s.props({ today: DAY, view: DEFAULT_VIEW, canCreate: false });
-      s.expect(addTask)
-        .toBeAbsent()
-        .expect(Locator.text("No task matches."))
-        .toExist()
-        .expect(createDeploy)
-        .toBeAbsent();
+      s.expect(addTask).toBeAbsent().expect(Locator.text("No task matches.")).toExist().expect(createDeploy).toBeAbsent();
     }),
   ));
 

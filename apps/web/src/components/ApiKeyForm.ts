@@ -118,19 +118,24 @@ export const ApiKeyFormNoDeps = ApiKeyFormDef.make({
         h.p.class("text-[11px] text-muted-foreground").children(hint),
         step._tag === "Failed" && h.p.attr("role", "alert").class("text-[12px] text-destructive").children(step.message),
         step._tag === "ConfirmStartClean" &&
-          h.div.attr("role", "alert").class("flex flex-col gap-2 rounded-md border p-3 text-[12px]").children(
-            h.p.class("text-foreground").children(step.message),
-            h.div.class("flex gap-1.5").children(
-              Button(h, { size: "sm", className: "h-7 text-[12px]" })
-                .attr("type", "button")
-                .on("click", ApiKeyFormMessage.ConfirmedStartClean())
-                .children("Start clean and connect"),
-              Button(h, { variant: "ghost", size: "sm", className: "h-7 text-[12px]" })
-                .attr("type", "button")
-                .on("click", ApiKeyFormMessage.CancelledStartClean())
-                .children("Cancel"),
+          h.div
+            .attr("role", "alert")
+            .class("flex flex-col gap-2 rounded-md border p-3 text-[12px]")
+            .children(
+              h.p.class("text-foreground").children(step.message),
+              h.div
+                .class("flex gap-1.5")
+                .children(
+                  Button(h, { size: "sm", className: "h-7 text-[12px]" })
+                    .attr("type", "button")
+                    .on("click", ApiKeyFormMessage.ConfirmedStartClean())
+                    .children("Start clean and connect"),
+                  Button(h, { variant: "ghost", size: "sm", className: "h-7 text-[12px]" })
+                    .attr("type", "button")
+                    .on("click", ApiKeyFormMessage.CancelledStartClean())
+                    .children("Cancel"),
+                ),
             ),
-          ),
       );
   },
 });

@@ -28,7 +28,7 @@ import { ConnectionHeader, DisconnectButton } from "./ConnectionHeader";
 // ends in each team, disconnect.
 // ---------------------------------------------------------------------------
 
-export const LinearConnectedMessage = UiSchema.TaggedEnum({
+const LinearConnectedMessage = UiSchema.TaggedEnum({
   ClickedSync: {},
   ClickedRetryTeams: {},
   ClickedDisconnect: {},
@@ -60,9 +60,7 @@ const LinearConnectedNoDeps = LinearConnectedDef.make({
   update: {
     // A sync is a try with Linear too: teams that failed to load are asked for again.
     ClickedSync: ($) =>
-      AsyncResult.isFailure($.queries.teams)
-        ? $.run(SyncLinear.make(), ReloadLinearTeams.make())
-        : $.run(SyncLinear.make()),
+      AsyncResult.isFailure($.queries.teams) ? $.run(SyncLinear.make(), ReloadLinearTeams.make()) : $.run(SyncLinear.make()),
     ClickedRetryTeams: ($) => $.run(ReloadLinearTeams.make()),
     ClickedDisconnect: ($) => $.run(DisconnectLinear.make()),
     UpdatedFilter: ($, { value }) => $.evolve({ filter: value }),

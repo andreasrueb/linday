@@ -37,12 +37,7 @@ describe("trayTitle", () => {
 
 describe("formatElapsed", () => {
   test("rolls seconds and minutes over at 60", () => {
-    expect([59_999, 60_000, 3_599_999, 3_600_000].map(formatElapsed)).toEqual([
-      "0:00:59",
-      "0:01:00",
-      "0:59:59",
-      "1:00:00",
-    ]);
+    expect([59_999, 60_000, 3_599_999, 3_600_000].map(formatElapsed)).toEqual(["0:00:59", "0:01:00", "0:59:59", "1:00:00"]);
   });
 
   test("keeps counting hours past a day", () => {

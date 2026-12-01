@@ -117,7 +117,9 @@ test("scene: a workload typed into the version in force starts today, and deleti
           "Deleting this changes past days: every day up to Mon, Nov 23, 2026 would follow 33h 36m a week (80% of 42h) · Mon to Fri, about 6h 43m a day · 45m break.",
         );
       expect(s.pending).toEqual([]);
-      s.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Keep" }))).expect(confirm).toBeAbsent();
+      s.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Keep" })))
+        .expect(confirm)
+        .toBeAbsent();
       expect(s.pending).toEqual([]);
 
       s.click(deleteFromStart)

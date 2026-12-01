@@ -49,9 +49,7 @@ test("scene: ⌘1 to ⌘3 open the tabs and ⌘B toggles the drawer, also while 
       expect(s.pending[0]?.command.args).toEqual({ route: AppRoute.Review() });
       s.resolve(Router.Push, "navigated");
 
-      s.fireDocument("keydown", { key: "b", meta: true, editable: true }).emitted(
-        TopBarEvents.RequestedToggleBacklog(),
-      );
+      s.fireDocument("keydown", { key: "b", meta: true, editable: true }).emitted(TopBarEvents.RequestedToggleBacklog());
 
       // They work behind a dialog too (the palette, New task).
       s.fireDocument("keydown", { key: "1", meta: true, modal: true }).expectExact(Router.Push);
@@ -158,8 +156,9 @@ test("scene: New task creates the task in the backlog", () =>
     Effect.gen(function* () {
       const s = yield* bar(null, null);
       s.click(HtmlLocator.role("button", { name: "New task" }));
-      s.childEmit(CreateTaskDialog, CreateTaskDialogEvents.Submitted({ title: "Write report", estimateMinutes: 30 }))
-        .expectExact(CreateTask);
+      s.childEmit(CreateTaskDialog, CreateTaskDialogEvents.Submitted({ title: "Write report", estimateMinutes: 30 })).expectExact(
+        CreateTask,
+      );
       expect(s.pending[0]?.command.args).toEqual({ title: "Write report", estimateMinutes: 30 });
       s.resolve(CreateTask, "t1");
     }),

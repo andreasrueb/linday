@@ -68,8 +68,9 @@ test("scene: a card dropped on another day is rescheduled to the day it lands on
   run(
     Effect.gen(function* () {
       const s = yield* week();
-      s.drop(Locator.text("Task b"), { data: { [TASK_TYPE]: "a", [FROM_DAY_TYPE]: DAY }, y: 30, height: 40 })
-        .expectExact(RunCommand);
+      s.drop(Locator.text("Task b"), { data: { [TASK_TYPE]: "a", [FROM_DAY_TYPE]: DAY }, y: 30, height: 40 }).expectExact(
+        RunCommand,
+      );
       expect(s.pending[0]?.command.args).toEqual({
         command: { _tag: "Reschedule", taskId: "a", from: DAY, to: TOMORROW, placement: { afterTaskId: "b" } },
       });
@@ -99,13 +100,11 @@ test("scene: each day has the hours of the schedule version in force on it", () 
           breakMinutes: 0,
         }),
       ]);
-      const hours = s
-        .all(HtmlLocator.role("region"))
-        .map((region) => [
-          Locator.textOf(Locator.get(region, Locator.tag("h2"))),
-          // The day's hours are the first thing named by a title in it.
-          Locator.all(region, Locator.attr("title")).map(Locator.textOf)[0],
-        ]);
+      const hours = s.all(HtmlLocator.role("region")).map((region) => [
+        Locator.textOf(Locator.get(region, Locator.tag("h2"))),
+        // The day's hours are the first thing named by a title in it.
+        Locator.all(region, Locator.attr("title")).map(Locator.textOf)[0],
+      ]);
       expect(hours).toEqual([
         ["Today", "1h / 8h 24m"],
         ["Tomorrow", "Day off"],

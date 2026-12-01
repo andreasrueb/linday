@@ -10,7 +10,7 @@ import { Icon } from "../ui/Icon";
 import { MoreHorizontal } from "../ui/icons";
 import { MenuContent, MenuItem } from "../ui/Menu";
 
-export const CycleMenuMessage = UiSchema.TaggedEnum({
+const CycleMenuMessage = UiSchema.TaggedEnum({
   RequestedOpenMenu: {},
   RequestedCloseMenu: {},
   PickedItem: { value: Schema.String },

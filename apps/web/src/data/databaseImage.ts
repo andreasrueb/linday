@@ -31,7 +31,7 @@ const HEADER = "SQLite format 3\u0000";
  * cut short), or `undefined` when they are. Every page SQLite may read is then
  * inside the bytes, so reading the imported copy cannot go past them.
  */
-export const imageProblem = (bytes: Uint8Array): DatabaseFileUnreadable | undefined => {
+const imageProblem = (bytes: Uint8Array): DatabaseFileUnreadable | undefined => {
   if (bytes.length < 100 || new TextDecoder().decode(bytes.subarray(0, 16)) !== HEADER) {
     return new DatabaseFileUnreadable({ reason: "NotSqlite", detail: "no SQLite header" });
   }
@@ -44,7 +44,8 @@ export const imageProblem = (bytes: Uint8Array): DatabaseFileUnreadable | undefi
   const pages = view.getUint32(28);
   // The page count in the header is valid only when written with the change counter.
   if (view.getUint32(92) !== view.getUint32(24)) return damaged("no valid page count");
-  if (pages === 0 || pages * pageSize !== bytes.length) return damaged(`${pages} pages of ${pageSize} bytes in ${bytes.length} bytes`);
+  if (pages === 0 || pages * pageSize !== bytes.length)
+    return damaged(`${pages} pages of ${pageSize} bytes in ${bytes.length} bytes`);
   return undefined;
 };
 
@@ -53,7 +54,7 @@ const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 /** SQLite's default limit for parameters in one statement is 32766; stay well below it. */
 const PARAMETERS_PER_STATEMENT = 999;
 
-export interface OpenImageOptions {
+interface OpenImageOptions {
   /** The new database's client options, such as name transforms. */
   readonly config: SqliteClient.SqliteClientMemoryConfig;
   /** Tables created without their rows, so the copy never holds them, not even in free pages. */
@@ -69,56 +70,60 @@ export interface OpenImageOptions {
  */
 const damaged = (cause: unknown) => new DatabaseFileUnreadable({ reason: "Damaged", detail: detailOf(cause) });
 
-export const openImage = Effect.fn("databaseImage.open")(function* (bytes: Uint8Array, options: OpenImageOptions) {
-  const problem = imageProblem(bytes);
-  if (problem !== undefined) return yield* problem;
+export const openImage = Effect.fn("databaseImage.open")(
+  function* (bytes: Uint8Array, options: OpenImageOptions) {
+    const problem = imageProblem(bytes);
+    if (problem !== undefined) return yield* problem;
 
-  const target = yield* SqliteClient.makeMemory(options.config);
-  const skipRows = new Set(options.withoutRowsOf ?? []);
-  yield* Effect.scoped(
-    Effect.gen(function* () {
-      const source = yield* SqliteClient.makeMemory({});
-      yield* source.import(bytes.slice());
-      const [check] = yield* source.unsafe<{ quick_check: string }>("PRAGMA quick_check(1)");
-      if (check?.quick_check !== "ok") return yield* damaged(check?.quick_check ?? "no answer to quick_check");
+    const target = yield* SqliteClient.makeMemory(options.config);
+    const skipRows = new Set(options.withoutRowsOf ?? []);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const source = yield* SqliteClient.makeMemory({});
+        yield* source.import(bytes.slice());
+        const [check] = yield* source.unsafe<{ quick_check: string }>("PRAGMA quick_check(1)");
+        if (check?.quick_check !== "ok") return yield* damaged(check?.quick_check ?? "no answer to quick_check");
 
-      const objects = yield* source.unsafe<{ type: string; name: string; sql: string }>(
-        "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND substr(name, 1, 7) <> 'sqlite_' ORDER BY rowid",
-      );
-      const tables = objects.filter((object) => object.type === "table");
-      const hasSequence =
-        (yield* source.unsafe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")).length > 0;
-      const [version] = yield* source.unsafe<{ user_version: number }>("PRAGMA user_version");
+        const objects = yield* source.unsafe<{ type: string; name: string; sql: string }>(
+          "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND substr(name, 1, 7) <> 'sqlite_' ORDER BY rowid",
+        );
+        const tables = objects.filter((object) => object.type === "table");
+        const hasSequence =
+          (yield* source.unsafe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")).length > 0;
+        const [version] = yield* source.unsafe<{ user_version: number }>("PRAGMA user_version");
 
-      yield* target.withTransaction(
-        Effect.gen(function* () {
-          for (const table of tables) yield* target.unsafe(table.sql).raw;
-          for (const table of tables) {
-            if (skipRows.has(table.name)) continue;
-            const columns = (yield* source.unsafe<{ name: string }>("SELECT name FROM pragma_table_info(?)", [table.name])).map(
-              (column) => quote(column.name),
-            );
-            const rows = yield* source.unsafe(`SELECT ${columns.join(", ")} FROM ${quote(table.name)}`).values;
-            const perStatement = Math.max(1, Math.floor(PARAMETERS_PER_STATEMENT / columns.length));
-            const placeholders = `(${columns.map(() => "?").join(", ")})`;
-            for (let start = 0; start < rows.length; start += perStatement) {
-              const chunk = rows.slice(start, start + perStatement);
-              yield* target.unsafe(
-                `INSERT INTO ${quote(table.name)} (${columns.join(", ")}) VALUES ${chunk.map(() => placeholders).join(", ")}`,
-                chunk.flat(),
-              ).raw;
+        yield* target.withTransaction(
+          Effect.gen(function* () {
+            for (const table of tables) yield* target.unsafe(table.sql).raw;
+            for (const table of tables) {
+              if (skipRows.has(table.name)) continue;
+              const columns = (yield* source.unsafe<{ name: string }>("SELECT name FROM pragma_table_info(?)", [table.name])).map(
+                (column) => quote(column.name),
+              );
+              const rows = yield* source.unsafe(`SELECT ${columns.join(", ")} FROM ${quote(table.name)}`).values;
+              const perStatement = Math.max(1, Math.floor(PARAMETERS_PER_STATEMENT / columns.length));
+              const placeholders = `(${columns.map(() => "?").join(", ")})`;
+              for (let start = 0; start < rows.length; start += perStatement) {
+                const chunk = rows.slice(start, start + perStatement);
+                yield* target.unsafe(
+                  `INSERT INTO ${quote(table.name)} (${columns.join(", ")}) VALUES ${chunk.map(() => placeholders).join(", ")}`,
+                  chunk.flat(),
+                ).raw;
+              }
             }
-          }
-          if (hasSequence) {
-            const counters = yield* source.unsafe("SELECT name, seq FROM sqlite_sequence").values;
-            yield* target.unsafe("DELETE FROM sqlite_sequence").raw;
-            for (const counter of counters) yield* target.unsafe("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", counter).raw;
-          }
-          for (const object of objects) if (object.type !== "table") yield* target.unsafe(object.sql).raw;
-          yield* target.unsafe(`PRAGMA user_version = ${Math.trunc(version?.user_version ?? 0)}`).raw;
-        }),
-      );
-    }),
-  );
-  return target;
-}, Effect.catchTag("SqlError", (error) => Effect.fail(damaged(error))));
+            if (hasSequence) {
+              const counters = yield* source.unsafe("SELECT name, seq FROM sqlite_sequence").values;
+              yield* target.unsafe("DELETE FROM sqlite_sequence").raw;
+              for (const counter of counters)
+                yield* target.unsafe("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", counter).raw;
+            }
+            for (const object of objects) if (object.type !== "table") yield* target.unsafe(object.sql).raw;
+            yield* target.unsafe(`PRAGMA user_version = ${Math.trunc(version?.user_version ?? 0)}`).raw;
+          }),
+        );
+      }),
+    );
+    return target;
+  },
+  Effect.catchTag("SqlError", (error) => Effect.fail(damaged(error))),
+);

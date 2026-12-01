@@ -13,6 +13,7 @@ import { AutomaticBackups } from "./backups";
 import { namingTransforms } from "./Database";
 import { openImage } from "./databaseImage";
 import { detailOf, SnapshotInvalid } from "./errors";
+import { Integrations } from "./integrations";
 import { migrations } from "./migrations";
 import { migrateGuarded, storedMigration } from "./openDatabase";
 import { StorageGuard } from "./StorageGuard";
@@ -48,7 +49,9 @@ export const snapshotFromDatabaseFile = Effect.fn("snapshotFromDatabaseFile")(fu
   const refuse = (refusal: Refusal) => (error: unknown) => new Refused({ refusal, detail: detailOf(error) });
   const read = Effect.gen(function* () {
     const client = yield* openImage(bytes, { config: { ...namingTransforms } }).pipe(
-      Effect.mapError((error) => new Refused({ refusal: error.reason === "NotSqlite" ? "NotLinday" : "Damaged", detail: error.detail })),
+      Effect.mapError(
+        (error) => new Refused({ refusal: error.reason === "NotSqlite" ? "NotLinday" : "Damaged", detail: error.detail }),
+      ),
     );
     const services = Context.make(SqliteClient.SqliteClient, client).pipe(Context.add(SqlClient.SqlClient, client));
     const stored = yield* storedMigration.pipe(Effect.provide(services), Effect.mapError(refuse("Damaged")));
@@ -56,13 +59,22 @@ export const snapshotFromDatabaseFile = Effect.fn("snapshotFromDatabaseFile")(fu
     yield* migrateGuarded(loader).pipe(
       Effect.provide(services),
       Effect.catchTag("DatabaseNewer", (error) =>
-        Effect.fail(new Refused({ refusal: "Newer", detail: `migration ${error.storedMigration}, this version knows ${error.knownMigration}` })),
+        Effect.fail(
+          new Refused({
+            refusal: "Newer",
+            detail: `migration ${error.storedMigration}, this version knows ${error.knownMigration}`,
+          }),
+        ),
       ),
-      Effect.catchIf((error) => !(error instanceof Refused), (error) => Effect.fail(refuse("UpgradeFailed")(error))),
+      Effect.catchIf(
+        (error) => !(error instanceof Refused),
+        (error) => Effect.fail(refuse("UpgradeFailed")(error)),
+      ),
     );
     // Fresh: the app's own Admin, over the opened database, must not be reused.
+    // It only exports, which no integration's tables are part of.
     const admin = yield* Admin.pipe(
-      Effect.provide(Layer.fresh(Admin.layer.pipe(Layer.provide(StorageGuard.layer)))),
+      Effect.provide(Layer.fresh(Admin.layer.pipe(Layer.provide(Layer.mergeAll(StorageGuard.layer, Integrations.none))))),
       Effect.provide(services),
     );
     return yield* admin.exportSnapshot.pipe(Effect.mapError(refuse("UpgradeFailed")));
@@ -73,10 +85,15 @@ export const snapshotFromDatabaseFile = Effect.fn("snapshotFromDatabaseFile")(fu
     Effect.scoped,
     Effect.catchCause((cause): Effect.Effect<Snapshot, SnapshotInvalid> => {
       const error = Cause.squash(cause);
-      const { refusal, detail } = error instanceof Refused ? error : { refusal: "UpgradeFailed" as const, detail: detailOf(error) };
+      const { refusal, detail } =
+        error instanceof Refused ? error : { refusal: "UpgradeFailed" as const, detail: detailOf(error) };
       return Effect.annotateCurrentSpan({ "restore.refusal": refusal, "restore.detail": detail }).pipe(
         Effect.andThen(
-          Effect.fail(new SnapshotInvalid({ issues: refusal === "Newer" ? [REFUSALS[refusal]] : [REFUSALS[refusal], `Details: ${detail}`] })),
+          Effect.fail(
+            new SnapshotInvalid({
+              issues: refusal === "Newer" ? [REFUSALS[refusal]] : [REFUSALS[refusal], `Details: ${detail}`],
+            }),
+          ),
         ),
       );
     }),

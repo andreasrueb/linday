@@ -21,7 +21,7 @@ export const startOfDay = (day: string, zone: DateTime.TimeZone): number =>
     DateTime.startOf(DateTime.makeZonedUnsafe(`${day}T12:00:00`, { timeZone: zone, adjustForTimeZone: true }), "day"),
   );
 
-export interface DaySegment {
+interface DaySegment {
   readonly day: string;
   readonly startedAtMs: number;
   readonly endedAtMs: number;

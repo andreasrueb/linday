@@ -25,7 +25,12 @@ export function testCodeIn(files: ReadonlyArray<BuiltFile>): ReadonlyArray<{ rea
 }
 
 /** Variables that turn a build into a test build; none may be set for a release. */
-export const TEST_BUILD_VARIABLES = ["VITE_LINDAY_E2E_UPGRADE", "LINDAY_E2E", "LINDAY_E2E_RENDERER", "LINDAY_TEST_BUILD"] as const;
+export const TEST_BUILD_VARIABLES = [
+  "VITE_LINDAY_E2E_UPGRADE",
+  "LINDAY_E2E",
+  "LINDAY_E2E_RENDERER",
+  "LINDAY_TEST_BUILD",
+] as const;
 
 /**
  * What signing (`CSC_*`) and notarisation (`APPLE_API_*`, the key as a file

@@ -2,16 +2,7 @@ import { expect, test } from "bun:test";
 import { toCard } from "@/lib/cards";
 import { groupByLabel } from "@/lib/backlogView";
 import { dragEnded, dragStarted, droppedOnGap, enteredTask, NO_DRAG, overTask } from "@/lib/dragState";
-import {
-  boardDrop,
-  commandsForDrop,
-  DRAWER_LIST,
-  drawerDrop,
-  drawerGap,
-  listDrop,
-  listGap,
-  planningDrop,
-} from "./drop";
+import { boardDrop, commandsForDrop, DRAWER_LIST, drawerDrop, drawerGap, listDrop, listGap, planningDrop } from "./drop";
 import { board, boardItem, DAY, NINE, TOMORROW } from "./testBoard";
 
 const cards = board.map((item) => toCard(item, DAY, DAY, NINE + 60_000));
@@ -44,7 +35,6 @@ test("the running card dropped on Todo is paused and placed first", () => {
 test("a card from another day's board is not moved by this board", () => {
   expect(commandsForDrop(cards, "a", "2026-11-01", { _tag: "Column", column: "done" }, DAY)).toEqual([]);
 });
-
 
 const tomorrowsCards = board.map((item) => toCard({ ...item, day: TOMORROW }, TOMORROW, DAY, NINE));
 
@@ -177,13 +167,7 @@ const task = (id: string, position: number, labels: ReadonlyArray<typeof work> =
 });
 /** No label: n. Home: h1. Work: w1, w2 (urgent too), w3. */
 const groups = groupByLabel(
-  [
-    task("w1", 1, [work]),
-    task("n", 2),
-    task("w2", 3, [work, urgent]),
-    task("h1", 4, [home]),
-    task("w3", 5, [work]),
-  ],
+  [task("w1", 1, [work]), task("n", 2), task("w2", 3, [work, urgent]), task("h1", 4, [home]), task("w3", 5, [work])],
   true,
 );
 

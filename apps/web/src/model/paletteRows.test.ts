@@ -50,10 +50,14 @@ const input = (tasks: ReadonlyArray<PaletteTask>, page: PalettePage, overrides: 
 test("on a running task's page its own row comes first and pauses it, without a second pause row; paused work leads today's", () => {
   const running = task("r", { status: "started", runningSinceMs: NINE - 60_000 });
   const rows = paletteRows(
-    input([task("a"), task("p", { status: "started" }), running], { _tag: "root" }, {
-      running: { taskId: "r", title: "Task r", runningSinceMs: NINE - 60_000 },
-      shownTaskId: "r",
-    }),
+    input(
+      [task("a"), task("p", { status: "started" }), running],
+      { _tag: "root" },
+      {
+        running: { taskId: "r", title: "Task r", runningSinceMs: NINE - 60_000 },
+        shownTaskId: "r",
+      },
+    ),
   );
   expect(rows.filter((row) => row.section !== "Go to" && row.section !== "Create").map((row) => [row.section, row.id])).toEqual([
     ["This task", "task:r"],
@@ -92,7 +96,17 @@ test("planning a planned task moves it from its day; its own day only closes, an
 test("a task's actions: delete waits for a second Enter, and taking it off today says so", () => {
   const page: PalettePage = { _tag: "task", taskId: "a" };
   const first = paletteRows(input([task("a")], page));
-  expect(first.map((row) => row.id)).toEqual(["start", "finish", "open", "plan", "estimate", "label", "time", "unplan", "delete"]);
+  expect(first.map((row) => row.id)).toEqual([
+    "start",
+    "finish",
+    "open",
+    "plan",
+    "estimate",
+    "label",
+    "time",
+    "unplan",
+    "delete",
+  ]);
   expect(first.find((row) => row.id === "unplan")?.label).toEqual({ _tag: "Text", text: "Remove from today" });
   const last = (rows: typeof first) => ({ hints: rows.at(-1)?.hints, action: rows.at(-1)?.action });
   expect(last(first)).toEqual({ hints: [["↵", "Delete"]], action: { _tag: "Delete", taskId: "a", armed: false } });
@@ -106,14 +120,21 @@ test("a task's actions: delete waits for a second Enter, and taking it off today
 
 test("a timer started at 23:00 and seen at 02:00 counts 1h, to the midnight it stopped at, in its pause row and its task's time", () => {
   const since = Date.UTC(2026, 10, 2, 23);
-  const running = { ...task("r", { status: "started", runningSinceMs: since, plannedDay: TOMORROW }), trackedTotalMs: 30 * 60_000 };
+  const running = {
+    ...task("r", { status: "started", runningSinceMs: since, plannedDay: TOMORROW }),
+    trackedTotalMs: 30 * 60_000,
+  };
   const at = (query: string) =>
     paletteRows({
-      ...input([running], { _tag: "root" }, {
-        today: TOMORROW,
-        running: { taskId: "r", title: "Task r", runningSinceMs: since },
-        nowMs: Date.UTC(2026, 10, 3, 2),
-      }),
+      ...input(
+        [running],
+        { _tag: "root" },
+        {
+          today: TOMORROW,
+          running: { taskId: "r", title: "Task r", runningSinceMs: since },
+          nowMs: Date.UTC(2026, 10, 3, 2),
+        },
+      ),
       state: { ...initialPalette("search"), page: { _tag: "root" }, query },
     }).flatMap((row) => (row.id === "pause" || row.id === "task:r" ? [[row.id, row.detail]] : []));
   expect([...at(""), ...at("Task r")]).toEqual([

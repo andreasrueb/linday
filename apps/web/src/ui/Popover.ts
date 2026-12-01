@@ -20,15 +20,11 @@ export const PopoverContent = <M, C extends View.Children<M>>(
   popover: PopoverParts,
   options: { readonly className?: string; readonly children: C },
 ) =>
-  popover
-    .portal(h.dialog)
-    ?.children(
+  popover.portal(h.dialog)?.children(
+    popover.positioner(h.div).children(
       popover
-        .positioner(h.div)
-        .children(
-          popover
-            .popup(h.div.class(cn(POPUP, options.className)))
-            // The kit's parts have mounts of their own; an element takes one.
-            .children(h.div.class("contents").onMount(HoldModal()).children(options.children)),
-        ),
-    );
+        .popup(h.div.class(cn(POPUP, options.className)))
+        // The kit's parts have mounts of their own; an element takes one.
+        .children(h.div.class("contents").onMount(HoldModal()).children(options.children)),
+    ),
+  );

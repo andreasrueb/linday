@@ -1,12 +1,5 @@
 import path from "node:path";
-import {
-  _electron,
-  type BrowserContext,
-  type ElectronApplication,
-  expect,
-  type Page,
-  test as base,
-} from "@playwright/test";
+import { _electron, type BrowserContext, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
 
 const MAIN = path.resolve(import.meta.dirname, "../dist/main.js");
 /**

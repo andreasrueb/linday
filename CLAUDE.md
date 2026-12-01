@@ -26,6 +26,9 @@ shell around the same web build.
 - `bun run test:e2e` — run the Playwright browser tests
 - `bun run test:e2e:desktop` — run the Playwright Electron tests
 - `bun run check` — run TypeScript checks
+- `bun run lint` — run Biome's lint rules (unused imports and variables, focused tests)
+- `bun run format` — format with Biome (`biome.json`: double quotes, semicolons, trailing commas,
+  130 columns; migrations are never reformatted)
 
 ## Dev Environment
 
@@ -77,13 +80,33 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
 - `apps/web/src/data`: `Commands` (the only write path: loads the context, runs `decide`, writes,
   calls the integration hooks, invalidates the touched tables after commit), `Reads` (one statement
   per screen), `Admin` (backup, checked import, reset), `invariants.ts` (rules across rows),
-  `integrations.ts` (empty hooks for later integrations), migrations, `AppLayer` (browser) and
-  `testing.ts` (in-memory database, `TestClock`, fixed time zone, `countStatements`).
+  `integrations.ts` (what an integration declares, its `IntegrationDescriptor`, and the hooks the
+  core calls), migrations, `AppLayer` (browser) and `testing.ts` (in-memory database, `TestClock`,
+  fixed time zone, `countStatements`).
+- Integrations: the core (`packages/shared`, `data/`, generic components and pages) knows them only
+  through their descriptors, listed once in `integrations/installed.ts`: owned task fields, whether
+  it owns the time it pulls (its entries are `<id>:...`) or the new tasks, its own tables (emptied
+  by a reset, never in a backup), `onChange` (inside every command's transaction) and `onImport`
+  (after an import replaced the tasks). Screens take an integration's name from there
+  (`lib/integrationNames.ts`). The composition root (`data/services.ts`, `AppLayer`, `app/`) wires
+  each integration's service by name. Still named directly, until a descriptor can say it: the
+  balance read (`everhour_days`, whether Everhour is connected) with its screens' wording, the
+  task screens' Linear keys and connection (`GetLinearKeys`, `createsTasks`), and the table names in
+  `data/schema.ts` and the migrations.
+- `integrations/everhour/`: `EverhourSync.ts` is the service and the order of a sync; each part
+  has a module over a shared `context.ts` and the queries in `store.ts`: `timers.ts` (Everhour's
+  timer follows linday's and the other way round), `corrections.ts` (linday's changes sent in
+  whole minutes, lost answers, refused days), `pull.ts` (totals read back, history), `links.ts`
+  (which task books to which), `timeOffSync.ts`, `connection.ts`, `views.ts` (status, attention),
+  `descriptor.ts`. The pure rules are in `plan.ts` and `pullPlan.ts`, the API in `EverhourApi.ts`.
+  Their tests sit beside them over the fake Everhour in `testing.ts`. `integrations/linear/` has
+  the same shape in fewer files (`LinearSync.ts`, `plan.ts`, `descriptor.ts`).
 - `apps/web/src/io`: the screens' queries and commands over those services (see "Effect UI").
 
 - A task's `presence`: `listed` tasks are the user's list (backlog, carried over until done);
   `booked` tasks hold an integration's time on work outside that list and show only on days with
-  time (never in the backlog, never carried, shown as done with "Booked in Everhour"). Linear
+  time (never in the backlog, never carried, shown as done with "Booked in Everhour", the name from
+  the descriptor that owns pulled time). Linear
   decides what is listed: every sync lists linked issues in scope and books open ones out of it
   (`linear/plan.ts`). For Everhour time on an issue linday has no task for, the pull asks Linear
   through `IssueFollower` to take the issue in by its key as a booked task (`LinearSync.follow`);
@@ -116,8 +139,9 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   in Settings (`TimeOffCard`, `TimeOffForm`, `lib/timeOffForm.ts`) or with "Day off" on a day the
   balance points out. While Everhour is connected it is the source: the card offers no form (the
   same day would count twice) and only lists earlier entries to delete. The Everhour sync reads it
-  about hourly, and at once on "Sync now" (`integrations/everhour/timeOff.ts`: Everhour answers
-  with the whole team's, only the user's own rows are read; a read that fails changes nothing).
+  about hourly, and at once on "Sync now" (`integrations/everhour/timeOffSync.ts`; parsing in
+  `timeOff.ts`: Everhour answers with the whole team's, only the user's own rows are read; a read
+  that fails changes nothing).
 
 - `apps/web/src/components/CommandPalette.ts`: the command palette (⌘K, or C for a new task),
   mounted once by `App`. What it computes from typed text (ranking, durations, days) is pure and

@@ -29,7 +29,7 @@ type Submenu = typeof Submenu.Type;
 /** The value of the "No Label" item; label ids are uuids. */
 const NO_LABEL_ITEM = "none";
 
-export const BacklogContextMenuMessage = UiSchema.TaggedEnum({
+const BacklogContextMenuMessage = UiSchema.TaggedEnum({
   RequestedOpenMenu: {},
   RequestedCloseMenu: {},
   RequestedOpenSubmenu: { submenu: Submenu },
@@ -43,7 +43,7 @@ export const BacklogContextMenuMessage = UiSchema.TaggedEnum({
 export type BacklogContextMenuMessage = typeof BacklogContextMenuMessage.Type;
 
 /** `Clicked`: the row was clicked, to open the task. */
-export const BacklogContextMenuEvents = UiSchema.TaggedEnum({ Clicked: {} });
+const BacklogContextMenuEvents = UiSchema.TaggedEnum({ Clicked: {} });
 
 const BacklogContextMenuProps = Schema.Struct({
   task: TaskSummary,
@@ -76,9 +76,7 @@ const BacklogContextMenuDef = Html.component({
 /** `text` with the words of the search marked. */
 const Highlighted = (h: Html.H<BacklogContextMenuMessage>, text: string, query: string) =>
   highlight(text, query).map((part, i) =>
-    part.match
-      ? h.mark.key(String(i)).class("rounded-[2px] bg-primary/15 text-inherit").children(part.text)
-      : h.text(part.text),
+    part.match ? h.mark.key(String(i)).class("rounded-[2px] bg-primary/15 text-inherit").children(part.text) : h.text(part.text),
   );
 
 const NO_VERSIONS: ReadonlyArray<WorkSchedule> = [];
@@ -99,13 +97,12 @@ const choicesOf = (
   today: string,
 ): Choices => ({
   labels: AsyncResult.getOrElse(queries.labels, () => []),
-  estimates: estimateOptionsOn(AsyncResult.getOrElse(queries.schedules, () => NO_VERSIONS), today),
+  estimates: estimateOptionsOn(
+    AsyncResult.getOrElse(queries.schedules, () => NO_VERSIONS),
+    today,
+  ),
   days: [
-    ...new Set([
-      today,
-      addDays(today, 1),
-      ...AsyncResult.getOrElse(queries.plannedDays, () => []).map((planned) => planned.day),
-    ]),
+    ...new Set([today, addDays(today, 1), ...AsyncResult.getOrElse(queries.plannedDays, () => []).map((planned) => planned.day)]),
   ].sort((a, b) => a.localeCompare(b)),
 });
 
@@ -133,81 +130,76 @@ const submenus = (
   const square = "mr-2 inline-block h-3 w-3 shrink-0 rounded-sm border";
   return [
     Menu(h, {
-              key: "labels",
-              props: {
-                open: model.submenu === "labels",
-                parentItem: "labels",
-                items: [
-                  { value: NO_LABEL_ITEM, label: "No Label" },
-                  ...labels.map((label) => ({ value: label.id, label: label.name })),
-                ],
-              },
-              onEmit: submenuEvents("labels", (value) => BacklogContextMenuMessage.PickedLabel({ value })),
-              view: (submenu) =>
-                h.div(
-                  MenuSubTrigger(h, contextMenu, submenu, "labels", { classes: CONTEXT, children: ["Set Label"] }),
-                  MenuContent(h, submenu, {
-                    classes: CONTEXT,
-                    className: "w-48",
-                    children: [
-                      MenuItem(h, submenu, NO_LABEL_ITEM, { classes: CONTEXT }).children(
-                        h.span.class(square, "border-muted-foreground/40"),
-                        "No Label",
-                      ),
-                      ...labels.map((label) =>
-                        MenuItem(h, submenu, label.id, { classes: CONTEXT }).children(
-                          h.span.class(square).style({
-                            backgroundColor: assigned.includes(label.id) ? label.color : "transparent",
-                            borderColor: label.color,
-                          }),
-                          label.name,
-                        ),
-                      ),
-                    ],
+      key: "labels",
+      props: {
+        open: model.submenu === "labels",
+        parentItem: "labels",
+        items: [{ value: NO_LABEL_ITEM, label: "No Label" }, ...labels.map((label) => ({ value: label.id, label: label.name }))],
+      },
+      onEmit: submenuEvents("labels", (value) => BacklogContextMenuMessage.PickedLabel({ value })),
+      view: (submenu) =>
+        h.div(
+          MenuSubTrigger(h, contextMenu, submenu, "labels", { classes: CONTEXT, children: ["Set Label"] }),
+          MenuContent(h, submenu, {
+            classes: CONTEXT,
+            className: "w-48",
+            children: [
+              MenuItem(h, submenu, NO_LABEL_ITEM, { classes: CONTEXT }).children(
+                h.span.class(square, "border-muted-foreground/40"),
+                "No Label",
+              ),
+              ...labels.map((label) =>
+                MenuItem(h, submenu, label.id, { classes: CONTEXT }).children(
+                  h.span.class(square).style({
+                    backgroundColor: assigned.includes(label.id) ? label.color : "transparent",
+                    borderColor: label.color,
                   }),
+                  label.name,
                 ),
-            }),
+              ),
+            ],
+          }),
+        ),
+    }),
     Menu(h, {
-              key: "estimate",
-              props: {
-                open: model.submenu === "estimate",
-                parentItem: "estimate",
-                items: estimates.map((option) => ({ value: option.label, label: option.label })),
-              },
-              onEmit: submenuEvents("estimate", (value) => BacklogContextMenuMessage.PickedEstimate({ value })),
-              view: (submenu) =>
-                h.div(
-                  MenuSubTrigger(h, contextMenu, submenu, "estimate", { classes: CONTEXT, children: ["Set Estimate"] }),
-                  MenuContent(h, submenu, {
-                    classes: CONTEXT,
-                    children: estimates.map((option) =>
-                      MenuItem(h, submenu, option.label, { classes: CONTEXT }).children(
-                        option.label,
-                        option.value === task.estimateMinutes ? " *" : "",
-                      ),
-                    ),
-                  }),
-                ),
-            }),
+      key: "estimate",
+      props: {
+        open: model.submenu === "estimate",
+        parentItem: "estimate",
+        items: estimates.map((option) => ({ value: option.label, label: option.label })),
+      },
+      onEmit: submenuEvents("estimate", (value) => BacklogContextMenuMessage.PickedEstimate({ value })),
+      view: (submenu) =>
+        h.div(
+          MenuSubTrigger(h, contextMenu, submenu, "estimate", { classes: CONTEXT, children: ["Set Estimate"] }),
+          MenuContent(h, submenu, {
+            classes: CONTEXT,
+            children: estimates.map((option) =>
+              MenuItem(h, submenu, option.label, { classes: CONTEXT }).children(
+                option.label,
+                option.value === task.estimateMinutes ? " *" : "",
+              ),
+            ),
+          }),
+        ),
+    }),
     Menu(h, {
-              key: "plan",
-              props: {
-                open: model.submenu === "plan",
-                parentItem: "plan",
-                items: days.map((day) => ({ value: day, label: formatDay(day, today) })),
-              },
-              onEmit: submenuEvents("plan", (value) => BacklogContextMenuMessage.PickedPlanDay({ value })),
-              view: (submenu) =>
-                h.div(
-                  MenuSubTrigger(h, contextMenu, submenu, "plan", { classes: CONTEXT, children: ["Plan for"] }),
-                  MenuContent(h, submenu, {
-                    classes: CONTEXT,
-                    children: days.map((day) =>
-                      MenuItem(h, submenu, day, { classes: CONTEXT }).children(formatDay(day, today)),
-                    ),
-                  }),
-                ),
-            })
+      key: "plan",
+      props: {
+        open: model.submenu === "plan",
+        parentItem: "plan",
+        items: days.map((day) => ({ value: day, label: formatDay(day, today) })),
+      },
+      onEmit: submenuEvents("plan", (value) => BacklogContextMenuMessage.PickedPlanDay({ value })),
+      view: (submenu) =>
+        h.div(
+          MenuSubTrigger(h, contextMenu, submenu, "plan", { classes: CONTEXT, children: ["Plan for"] }),
+          MenuContent(h, submenu, {
+            classes: CONTEXT,
+            children: days.map((day) => MenuItem(h, submenu, day, { classes: CONTEXT }).children(formatDay(day, today))),
+          }),
+        ),
+    }),
   ];
 };
 
@@ -216,9 +208,7 @@ type RowProps = typeof BacklogContextMenuProps.Type;
 /** What the drawer's card shows: the key, the title and the estimate. */
 const cardLook = (h: Html.H<BacklogContextMenuMessage>, props: RowProps): View.Children<BacklogContextMenuMessage, never> => [
   props.linearKey !== null &&
-    h.span
-      .class("shrink-0 font-mono text-[10px] text-muted-foreground")
-      .children(Highlighted(h, props.linearKey, props.query)),
+    h.span.class("shrink-0 font-mono text-[10px] text-muted-foreground").children(Highlighted(h, props.linearKey, props.query)),
   h.span.class("min-w-0 flex-1 truncate").children(Highlighted(h, props.task.title, props.query)),
   props.estimate !== null && h.span.class("shrink-0 text-[11px] text-muted-foreground").children(props.estimate),
 ];
@@ -231,15 +221,17 @@ const rowLook = (h: Html.H<BacklogContextMenuMessage>, props: RowProps): View.Ch
     linearKey !== null &&
       h.span.class("shrink-0 font-mono text-[11px] text-muted-foreground").children(Highlighted(h, linearKey, query)),
     h.span.class("min-w-0 flex-1 truncate font-medium text-foreground").children(Highlighted(h, task.title, query)),
-    h.div.class("flex shrink-0 items-center gap-2").children(
-      task.labels.length > 0 &&
-        h.div.class("flex items-center gap-1").children(task.labels.map((label) => LabelBadge(h, label).key(label.id))),
-      estimate !== null &&
-        h.span
-          .class("inline-flex items-center gap-0.5 text-[11px] text-muted-foreground")
-          .children(Icon(h, Triangle, "h-3 w-3"), estimate),
-      h.span.class("w-14 text-right text-[11px] text-muted-foreground/60").children(formatShortDate(task.createdAtMs)),
-    ),
+    h.div
+      .class("flex shrink-0 items-center gap-2")
+      .children(
+        task.labels.length > 0 &&
+          h.div.class("flex items-center gap-1").children(task.labels.map((label) => LabelBadge(h, label).key(label.id))),
+        estimate !== null &&
+          h.span
+            .class("inline-flex items-center gap-0.5 text-[11px] text-muted-foreground")
+            .children(Icon(h, Triangle, "h-3 w-3"), estimate),
+        h.span.class("w-14 text-right text-[11px] text-muted-foreground/60").children(formatShortDate(task.createdAtMs)),
+      ),
   ];
 };
 

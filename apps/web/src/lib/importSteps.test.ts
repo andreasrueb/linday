@@ -38,7 +38,10 @@ test("an invalid backup lists every problem when read or previewed; other failur
   expect(importUpdate(IMPORT_IDLE, importFailure(invalid, "read"))).toEqual({ step: "validation_errors", errors: issues });
   expect(importUpdate(selected, importFailure(invalid, "preview"))).toEqual({ step: "validation_errors", errors: issues });
 
-  expect(importUpdate(IMPORT_IDLE, importFailure("not an error", "read"))).toEqual({ step: "error", message: "Failed to read file" });
+  expect(importUpdate(IMPORT_IDLE, importFailure("not an error", "read"))).toEqual({
+    step: "error",
+    message: "Failed to read file",
+  });
   expect(importUpdate(selected, importFailure(new Error(""), "preview"))).toEqual({ step: "error", message: "Preview failed" });
   const importing: ImportStep = { step: "importing" };
   expect(importUpdate(importing, importFailure(new Error("The disk is full"), "import"))).toEqual({

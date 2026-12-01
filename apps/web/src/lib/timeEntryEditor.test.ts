@@ -24,10 +24,17 @@ test("Save sends what the open editor holds, as times on the entry's day in the 
   expect(write(editing)).toEqual({
     _tag: "Command",
     editorId: 1,
-    command: { _tag: "EditTimeEntry", entryId: "e1", time: { _tag: "Interval", startedAtMs: at("08:00"), endedAtMs: at("09:45") } },
+    command: {
+      _tag: "EditTimeEntry",
+      entryId: "e1",
+      time: { _tag: "Interval", startedAtMs: at("08:00"), endedAtMs: at("09:45") },
+    },
   });
 
-  const running = after([{ _tag: "EditRunning", start: "14:10" }, { _tag: "Changed", field: "start", value: "13:55" }]);
+  const running = after([
+    { _tag: "EditRunning", start: "14:10" },
+    { _tag: "Changed", field: "start", value: "13:55" },
+  ]);
   expect(write(running)).toEqual({
     _tag: "Command",
     editorId: 1,

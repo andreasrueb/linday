@@ -50,7 +50,7 @@ const AXIS_FONT = "Inter, system-ui, sans-serif";
 const AXIS = "#E8E8E8";
 const LABEL = "#6B6B6B";
 
-export const CycleDetailMessage = UiSchema.TaggedEnum({
+const CycleDetailMessage = UiSchema.TaggedEnum({
   Measured: { width: Schema.Number },
 });
 export type CycleDetailMessage = typeof CycleDetailMessage.Type;
@@ -103,8 +103,7 @@ interface ChartData {
 
 /** The day's chart in plain SVG. */
 const ChartSvg = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
-  const { width, plan, todayCurve, earnedCurve, avgCurve, pauses, minHour, maxHour, maxMinutes, isToday, nowHour } =
-    data;
+  const { width, plan, todayCurve, earnedCurve, avgCurve, pauses, minHour, maxHour, maxMinutes, isToday, nowHour } = data;
   const innerWidth = width - MARGIN.left - MARGIN.right;
   const innerHeight = CHART_HEIGHT - MARGIN.top - MARGIN.bottom;
   const x = linearScale([minHour, maxHour], [0, innerWidth]);
@@ -116,13 +115,9 @@ const ChartSvg = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
   const targetMinutes = plan?.targetMinutes ?? 0;
   const span = (from: number, to: number, attrs: Record<string, string>) =>
     h.rect.attrs({ x: String(from), y: "0", width: String(to - from), height: String(innerHeight), ...attrs });
-  const line = (
-    points: ReadonlyArray<Point>,
-    stroke: string,
-    attrs: Record<string, string> = {},
-  ) => h.path.attrs({ d: linePath(points, x, y), fill: "transparent", stroke, ...attrs });
-  const dot = (point: Point, fill: string) =>
-    h.circle.attrs({ cx: String(x(point.x)), cy: String(y(point.y)), r: "3.5", fill });
+  const line = (points: ReadonlyArray<Point>, stroke: string, attrs: Record<string, string> = {}) =>
+    h.path.attrs({ d: linePath(points, x, y), fill: "transparent", stroke, ...attrs });
+  const dot = (point: Point, fill: string) => h.circle.attrs({ cx: String(x(point.x)), cy: String(y(point.y)), r: "3.5", fill });
   const crisp = (x1: number, y1: number, x2: number, y2: number, stroke: string, strokeWidth: string) =>
     h.line.attrs({
       x1: String(x1),
@@ -237,13 +232,11 @@ const ChartSvg = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
         // The hours along the bottom, with ticks 4 long.
         h.g.attr("transform", `translate(0, ${innerHeight})`).children(
           hourTicks(minHour, maxHour).map((hour) =>
-            h.g
-              .key(String(hour))
-              .children(
-                crisp(x(hour), 0, x(hour), 4, AXIS, "1").attr("stroke-linecap", "square"),
-                // 0.25em below the tick's end and the font's size.
-                label(formatHourTick(hour), { x: x(hour), y: 4 + 10 + 2.5, anchor: "middle" }),
-              ),
+            h.g.key(String(hour)).children(
+              crisp(x(hour), 0, x(hour), 4, AXIS, "1").attr("stroke-linecap", "square"),
+              // 0.25em below the tick's end and the font's size.
+              label(formatHourTick(hour), { x: x(hour), y: 4 + 10 + 2.5, anchor: "middle" }),
+            ),
           ),
           crisp(0.5, 0, innerWidth + 0.5, 0, AXIS, "1"),
         ),
@@ -264,11 +257,14 @@ const ChartSvg = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
 };
 
 const StatRow = <M>(h: Html.H<M>, color: string, label: string, value: string) =>
-  h.div.attrs({ role: "group", "aria-label": label }).class("flex items-center gap-2.5").children(
-    h.div.class(`h-2.5 w-2.5 shrink-0 rounded-sm ${color}`),
-    h.span.class("text-[12px] text-muted-foreground").children(label),
-    h.span.class("ml-auto text-[12px] font-medium tabular-nums text-foreground").children(value),
-  );
+  h.div
+    .attrs({ role: "group", "aria-label": label })
+    .class("flex items-center gap-2.5")
+    .children(
+      h.div.class(`h-2.5 w-2.5 shrink-0 rounded-sm ${color}`),
+      h.span.class("text-[12px] text-muted-foreground").children(label),
+      h.span.class("ml-auto text-[12px] font-medium tabular-nums text-foreground").children(value),
+    );
 
 /** Planned, worked on, completed, the day's hours, breaks taken and the time tracked (`CycleStatsPanel`). */
 const StatsPanel = (
@@ -290,13 +286,10 @@ const StatsPanel = (
       h,
       "bg-green-500",
       "Completed",
-      stat.completedTasks > 0 && stat.plannedTasks > 0
-        ? `${stat.completedTasks} · ${donePct}%`
-        : `${stat.completedTasks}`,
+      stat.completedTasks > 0 && stat.plannedTasks > 0 ? `${stat.completedTasks} · ${donePct}%` : `${stat.completedTasks}`,
     ),
     StatRow(h, "bg-muted-foreground/20", "Hours", targetMinutes === 0 ? "None" : formatHours(targetMinutes)),
-    breakTakenMs >= 60_000 &&
-      StatRow(h, "bg-sky-300", "Breaks", formatMinutes(Math.floor(breakTakenMs / 1000))),
+    breakTakenMs >= 60_000 && StatRow(h, "bg-sky-300", "Breaks", formatMinutes(Math.floor(breakTakenMs / 1000))),
     h.div.class("flex items-center gap-2.5").children(
       // A day without hours has nothing to fill.
       capacityPct !== null &&
@@ -394,11 +387,13 @@ const cycleDetailView = CycleDetailDef.view((h, model) => {
       );
   };
 
-  return h.div.class("flex items-stretch").children(
-    h.div.class("min-w-0 flex-1 p-4").children(chart()),
-    h.div.class("border-l border-border"),
-    StatsPanel(h, { ...stat, trackedMs: stat.trackedMs + runningMs }, targetMinutes, pausedMs(work)),
-  );
+  return h.div
+    .class("flex items-stretch")
+    .children(
+      h.div.class("min-w-0 flex-1 p-4").children(chart()),
+      h.div.class("border-l border-border"),
+      StatsPanel(h, { ...stat, trackedMs: stat.trackedMs + runningMs }, targetMinutes, pausedMs(work)),
+    );
 });
 
 /**

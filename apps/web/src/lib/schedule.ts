@@ -198,8 +198,7 @@ export const draftOf = (schedule: WorkSchedule): ScheduleDraft => ({
   breakText: schedule.breakMinutes === 0 ? "" : formatHours(schedule.breakMinutes),
   startText: schedule.startMinutes === null ? "" : formatTimeOfDay(schedule.startMinutes),
   breakStartText: schedule.breakStartMinutes === null ? "" : formatTimeOfDay(schedule.breakStartMinutes),
-  percentText:
-    schedule.fullTimeMinutes === null ? "" : formatPercent(weeklyMinutesOf(schedule), schedule.fullTimeMinutes),
+  percentText: schedule.fullTimeMinutes === null ? "" : formatPercent(weeklyMinutesOf(schedule), schedule.fullTimeMinutes),
   fullTimeText: schedule.fullTimeMinutes === null ? "" : formatHours(schedule.fullTimeMinutes),
 });
 
@@ -234,8 +233,7 @@ export const withPercent = (draft: ScheduleDraft, percentText: string): Schedule
   });
 
 /** The draft with the full-time week typed; the hours follow the share. */
-export const withFullTime = (draft: ScheduleDraft, fullTimeText: string): ScheduleDraft =>
-  withShare({ ...draft, fullTimeText });
+export const withFullTime = (draft: ScheduleDraft, fullTimeText: string): ScheduleDraft => withShare({ ...draft, fullTimeText });
 
 /** The draft with the hours a week typed by hand, which ends them being a share. */
 export const withWeeklyHours = (draft: ScheduleDraft, weeklyHours: string): ScheduleDraft => ({
@@ -244,7 +242,7 @@ export const withWeeklyHours = (draft: ScheduleDraft, weeklyHours: string): Sche
   percentText: "",
 });
 
-export type ScheduleResult =
+type ScheduleResult =
   | { readonly _tag: "Valid"; readonly schedule: WorkSchedule }
   | { readonly _tag: "Invalid"; readonly message: string };
 
@@ -304,8 +302,7 @@ const hoursOf = (draft: ScheduleDraft): ScheduleResult => {
   }
 
   if (asShare && fullTimeMinutes === null) return invalid("Type the full-time week in hours, e.g. 42.");
-  if (asShare && parsePercent(draft.percentText) === null)
-    return invalid("Type the workload as a percentage, e.g. 80.");
+  if (asShare && parsePercent(draft.percentText) === null) return invalid("Type the workload as a percentage, e.g. 80.");
   const weeklyMinutes = asShare ? shareMinutesOf(draft) : parseHours(draft.weeklyHours);
   if (weeklyMinutes === null) return invalid("Type the hours a week, e.g. 42 or 42:30.");
   if (weeklyMinutes > 0 && draft.workdays.length === 0) return invalid("Pick at least one working day.");
@@ -331,20 +328,13 @@ export interface PastDays {
 }
 
 /** The days before `today` that `version` is in force on, or null when it has none. */
-const pastDaysOf = (
-  versions: ReadonlyArray<WorkSchedule>,
-  version: WorkSchedule,
-  today: string,
-): PastDays | null => {
+const pastDaysOf = (versions: ReadonlyArray<WorkSchedule>, version: WorkSchedule, today: string): PastDays | null => {
   const yesterday = addDays(today, -1);
   const isEarliest = versions.every((other) => other.effectiveFrom >= version.effectiveFrom);
   if (!isEarliest && version.effectiveFrom > yesterday) return null;
   const next = versions
     .filter((other) => other.effectiveFrom > version.effectiveFrom)
-    .reduce<string | null>(
-      (first, other) => (first === null || other.effectiveFrom < first ? other.effectiveFrom : first),
-      null,
-    );
+    .reduce<string | null>((first, other) => (first === null || other.effectiveFrom < first ? other.effectiveFrom : first), null);
   const lastDay = next === null ? yesterday : addDays(next, -1);
   return {
     from: isEarliest ? null : version.effectiveFrom,
@@ -375,7 +365,7 @@ export const editModeOf = (saved: ReadonlyArray<WorkSchedule>, original: WorkSch
     : { _tag: "PastOnly", past };
 };
 
-export type SaveResult =
+type SaveResult =
   | { readonly _tag: "Save"; readonly commands: ReadonlyArray<Command> }
   | { readonly _tag: "Invalid"; readonly message: string };
 
@@ -400,8 +390,7 @@ export const saveCommands = (input: {
   });
 
   if (original !== null && !input.correctPast && editModeOf(saved, original, today)._tag === "FromToday") {
-    if (sameSchedule({ ...schedule, effectiveFrom: original.effectiveFrom }, original))
-      return { _tag: "Save", commands: [] };
+    if (sameSchedule({ ...schedule, effectiveFrom: original.effectiveFrom }, original)) return { _tag: "Save", commands: [] };
     const fromToday = set({ ...schedule, effectiveFrom: today });
     if (original.effectiveFrom < today) return { _tag: "Save", commands: [fromToday] };
     // The earliest version, starting today or later, covers the past only by being the earliest:

@@ -39,8 +39,7 @@ test("scene: a timer running for 3 hours is offered a stop at a time typed on th
 
       // Tuesday 01:00: the timer stopped at midnight, so it counts 4 hours, not 5.
       s.loaded("now", startedMs + 5 * HOUR);
-      s.expect(Locator.inside(banner, Locator.text("“Write the report” has been running since 20:00 (4h).")))
-        .toExist();
+      s.expect(Locator.inside(banner, Locator.text("“Write the report” has been running since 20:00 (4h)."))).toExist();
 
       // 23:30 is Monday's, the day it started, not Tuesday's (which is still to come).
       s.type(stoppedAt, "23:30")
@@ -61,7 +60,9 @@ test("scene: Stop at waits for a valid time, and Stop now pauses at once", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(RunningTimerBannerNoDeps, {});
       s.loaded("running", running).loaded("now", startedMs + 4 * HOUR);
-      s.type(stoppedAt, "25:00").expect(HtmlLocator.role("button", { name: "Stop at" })).toBeDisabled();
+      s.type(stoppedAt, "25:00")
+        .expect(HtmlLocator.role("button", { name: "Stop at" }))
+        .toBeDisabled();
 
       s.click(HtmlLocator.role("button", { name: "Stop now" })).expectExact(RunCommand);
       expect(s.pending[0]?.command.args).toEqual({ command: { _tag: "Pause", taskId: "t1" } });
@@ -75,7 +76,9 @@ test("scene: a time typed and refused for one forgotten timer is gone when the n
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(RunningTimerBannerNoDeps, {});
       s.loaded("running", running).loaded("now", startedMs + 4 * HOUR);
-      s.type(stoppedAt, "23:30").click(HtmlLocator.role("button", { name: "Stop at" })).expectExact(RunCommand);
+      s.type(stoppedAt, "23:30")
+        .click(HtmlLocator.role("button", { name: "Stop at" }))
+        .expectExact(RunCommand);
       s.fail(RunCommand, new CommandRejected({ reason: { _tag: "InvalidInterval" } }));
       s.expect(HtmlLocator.role("alert")).toExist();
 

@@ -70,9 +70,7 @@ test("story: on a task's page, its deletion takes a second Enter and then shows 
       s.resolve(HtmlCommand.Focus, { found: true });
 
       // The shown task comes first; Tab opens its actions.
-      s.send(PaletteBodyMessage.PressedKey({ key: "Tab", meta: false, shift: false })).expectExact(
-        HtmlCommand.ScrollIntoView,
-      );
+      s.send(PaletteBodyMessage.PressedKey({ key: "Tab", meta: false, shift: false })).expectExact(HtmlCommand.ScrollIntoView);
       s.resolve(HtmlCommand.ScrollIntoView, { found: true });
       s.send(PaletteBodyMessage.Typed({ query: "delete" })).expectExact(HtmlCommand.ScrollIntoView);
       s.resolve(HtmlCommand.ScrollIntoView, { found: true });

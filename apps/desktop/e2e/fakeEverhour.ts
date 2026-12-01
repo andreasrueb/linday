@@ -70,7 +70,14 @@ export function fakeEverhour(tasks: ReadonlyArray<{ id: string; name: string }>)
       record = { id: nextId++, task, date, time: 0, history: [] };
       records.push(record);
     }
-    record.history.push({ id: nextId++, action, time: seconds, createdAt: stamp(Date.now()), createdBy: ME, previousTime: record.time });
+    record.history.push({
+      id: nextId++,
+      action,
+      time: seconds,
+      createdAt: stamp(Date.now()),
+      createdBy: ME,
+      previousTime: record.time,
+    });
     record.time += seconds;
     return record;
   };

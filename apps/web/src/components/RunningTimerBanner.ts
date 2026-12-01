@@ -23,7 +23,7 @@ const LONG_RUNNING_MS = 3 * 3_600_000;
 const localZone = DateTime.zoneMakeLocal();
 
 /** Each names the running segment by its start, so what was typed for one never carries over to the next. */
-export const RunningTimerBannerMessage = UiSchema.TaggedEnum({
+const RunningTimerBannerMessage = UiSchema.TaggedEnum({
   UpdatedStopAt: { since: Schema.Number, stopAt: Schema.String },
   ClickedStopAt: { taskId: Schema.String, since: Schema.Number, atMs: Schema.Number },
   ClickedStopNow: { taskId: Schema.String, since: Schema.Number },
@@ -60,9 +60,7 @@ const RunningTimerBannerDef = Html.component({
       query: GetNow,
       args: ({ queries }) => {
         const running = AsyncResult.getOrElse(queries.running, () => null);
-        return running === null
-          ? undefined
-          : { since: running.runningSinceMs, from: running.runningSinceMs + LONG_RUNNING_MS };
+        return running === null ? undefined : { since: running.runningSinceMs, from: running.runningSinceMs + LONG_RUNNING_MS };
       },
     },
   },
@@ -74,9 +72,7 @@ const RunningTimerBannerDef = Html.component({
  * `null`. Its time counts only up to the midnight it stops at.
  */
 const longRunning = (running: RunningTimer | null, nowMs: number | null): RunningTimer | null =>
-  running !== null && nowMs !== null && runningMs(running.runningSinceMs, nowMs, localZone) >= LONG_RUNNING_MS
-    ? running
-    : null;
+  running !== null && nowMs !== null && runningMs(running.runningSinceMs, nowMs, localZone) >= LONG_RUNNING_MS ? running : null;
 
 /** Pauses the timer of the segment started at `since`, at `atMs` when given; the message says whether it was refused. */
 const pause = (taskId: string, since: number, atMs?: number) =>
@@ -93,7 +89,10 @@ const draftFor = (draft: Draft, since: number) =>
 
 const runningTimerBannerView = RunningTimerBannerDef.view((h, { draft }) => {
   const nowMs = AsyncResult.getOrElse(h.queries.now, () => null);
-  const running = longRunning(AsyncResult.getOrElse(h.queries.running, () => null), nowMs);
+  const running = longRunning(
+    AsyncResult.getOrElse(h.queries.running, () => null),
+    nowMs,
+  );
   if (running === null || nowMs === null) return h.text("");
   const since = running.runningSinceMs;
   const { stopAt, error } = draftFor(draft, since);

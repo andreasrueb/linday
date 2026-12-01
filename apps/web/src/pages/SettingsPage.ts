@@ -17,7 +17,7 @@ import { WorkScheduleCard } from "../components/WorkScheduleCard";
 const TABS = ["General", "Admin Explorer"] as const;
 const Tab = Schema.Literals(TABS);
 
-export const SettingsPageMessage = UiSchema.TaggedEnum({ ClickedTab: { tab: Tab } });
+const SettingsPageMessage = UiSchema.TaggedEnum({ ClickedTab: { tab: Tab } });
 export type SettingsPageMessage = typeof SettingsPageMessage.Type;
 
 /**
@@ -57,13 +57,14 @@ export const SettingsPage = Html.component({
       ),
       h.div.class("flex-1 overflow-y-auto p-6").children(
         tab === "General"
-          ? h.div
-              .class("mx-auto flex max-w-3xl flex-col gap-5")
-              .children(
-                WorkScheduleCard(h, { props: { today: h.props.today } }),
-                TimeOffCard(h, { props: { today: h.props.today } }),
-                BalanceCard(h, { props: { today: h.props.today } }),
-                h.section.attr("aria-label", "Integrations").class("mt-3 flex flex-col gap-3").children(
+          ? h.div.class("mx-auto flex max-w-3xl flex-col gap-5").children(
+              WorkScheduleCard(h, { props: { today: h.props.today } }),
+              TimeOffCard(h, { props: { today: h.props.today } }),
+              BalanceCard(h, { props: { today: h.props.today } }),
+              h.section
+                .attr("aria-label", "Integrations")
+                .class("mt-3 flex flex-col gap-3")
+                .children(
                   h.div.children(
                     h.h2.class("text-[13px] font-semibold text-foreground").children("Integrations"),
                     h.p
@@ -73,8 +74,8 @@ export const SettingsPage = Html.component({
                   LinearCard(h, { props: {} }),
                   EverhourCard(h, { props: {} }),
                 ),
-                h.p.class("mt-3 text-[12px] text-muted-foreground").children(`Linday ${APP_VERSION}`),
-              )
+              h.p.class("mt-3 text-[12px] text-muted-foreground").children(`Linday ${APP_VERSION}`),
+            )
           : h.div
               .class("mx-auto flex max-w-3xl flex-col gap-5")
               .children(

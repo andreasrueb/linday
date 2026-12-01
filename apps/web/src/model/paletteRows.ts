@@ -305,9 +305,7 @@ export const paletteRows = (input: PaletteInput): ReadonlyArray<PaletteRow> => {
     if (typed === "") {
       const shown = tasks.find((task) => task.id === input.shownTaskId);
       const todays = tasks
-        .filter(
-          (task) => sectionOf(task, today) === "Today" && task.runningSinceMs === null && task.id !== input.shownTaskId,
-        )
+        .filter((task) => sectionOf(task, today) === "Today" && task.runningSinceMs === null && task.id !== input.shownTaskId)
         // Paused work first: it is the likeliest to be resumed.
         .toSorted((a, b) => Number(b.status === "started") - Number(a.status === "started"))
         .slice(0, TODAY_LIMIT);
@@ -340,9 +338,14 @@ export const paletteRows = (input: PaletteInput): ReadonlyArray<PaletteRow> => {
       chevron: true,
     });
     const rows: Array<PaletteRow & { readonly label: { readonly _tag: "Text"; readonly text: string } }> = [];
-    const row = (id: string, name: RowIconName, label: string, rest: Omit<PaletteRow, "id" | "icon" | "label" | "detail"> & {
-      readonly detail?: ReadonlyArray<RowDetail>;
-    }) => rows.push({ id, icon: icon(name), label: { _tag: "Text", text: label }, detail: [], ...rest });
+    const row = (
+      id: string,
+      name: RowIconName,
+      label: string,
+      rest: Omit<PaletteRow, "id" | "icon" | "label" | "detail"> & {
+        readonly detail?: ReadonlyArray<RowDetail>;
+      },
+    ) => rows.push({ id, icon: icon(name), label: { _tag: "Text", text: label }, detail: [], ...rest });
     if (done) {
       row("reopen", "RotateCcw", "Reopen", { hints: apply, action: execute([{ _tag: "Reopen", taskId }]) });
     } else {
@@ -369,9 +372,7 @@ export const paletteRows = (input: PaletteInput): ReadonlyArray<PaletteRow> => {
       });
     }
     row("estimate", "Triangle", "Set estimate…", {
-      detail: [
-        detailText(task.estimateMinutes === null ? "None" : formatEstimate(task.estimateMinutes, workdayMinutes)),
-      ],
+      detail: [detailText(task.estimateMinutes === null ? "None" : formatEstimate(task.estimateMinutes, workdayMinutes))],
       ...submenu("estimate"),
     });
     row("label", "Tag", "Set label…", {

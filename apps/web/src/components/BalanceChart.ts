@@ -20,7 +20,7 @@ import { formatHours } from "@/lib/schedule";
 import { BalanceDay } from "@linday/shared";
 import { TrackWidth } from "../ui/trackWidth";
 
-export const BalanceChartMessage = UiSchema.TaggedEnum({
+const BalanceChartMessage = UiSchema.TaggedEnum({
   Measured: { width: Schema.Number },
   EnteredChart: { x: Schema.Number },
   MeasuredChart: { left: Schema.NullOr(Schema.Number), x: Schema.Number },
@@ -49,8 +49,7 @@ const ChartSvg = Html.ref("BalanceChartSvg", "svg");
 /** Distinct per chart: the clip paths and the hatch are looked up by id. */
 const ID = "balance-chart";
 
-const month = (day: string) =>
-  DateTime.formatUtc(DateTime.makeUnsafe(`${day}T12:00:00Z`), { locale: "en-US", month: "short" });
+const month = (day: string) => DateTime.formatUtc(DateTime.makeUnsafe(`${day}T12:00:00Z`), { locale: "en-US", month: "short" });
 
 const balanceChartView = BalanceChartDef.view((h, model) => {
   const { days, today } = h.props;
@@ -100,18 +99,16 @@ const balanceChartView = BalanceChartDef.view((h, model) => {
               .children(h.rect.attrs({ width: "1", height: "5", fill: "rgb(27 27 27 / 0.3)" })),
           ),
           ticks.map((value) =>
-            h.g
-              .key(String(value))
-              .children(
-                h.line.attrs({
-                  x1: String(MARGIN.left),
-                  x2: String(width - MARGIN.right),
-                  y1: String(y(value)),
-                  y2: String(y(value)),
-                  stroke: value === 0 ? "#BDBDBD" : "#F0F0F0",
-                }),
-                text(formatBalance(value * 60), { x: MARGIN.left - 6, y: y(value) + 3, anchor: "end" }),
-              ),
+            h.g.key(String(value)).children(
+              h.line.attrs({
+                x1: String(MARGIN.left),
+                x2: String(width - MARGIN.right),
+                y1: String(y(value)),
+                y2: String(y(value)),
+                stroke: value === 0 ? "#BDBDBD" : "#F0F0F0",
+              }),
+              text(formatBalance(value * 60), { x: MARGIN.left - 6, y: y(value) + 3, anchor: "end" }),
+            ),
           ),
           days.map(
             (day, index) =>
@@ -187,16 +184,20 @@ const balanceChartView = BalanceChartDef.view((h, model) => {
           .style({ left: `${position.left}px`, top: `${position.top}px` })
           .children(
             h.p.class("font-semibold").children(formatDay(hovered.day, today)),
-            h.p.class("tabular-nums").children(
-              "Balance ",
-              h.b.children(formatBalance(hovered.balanceMinutes)),
-              ` · that day ${formatBalance(hovered.workedMinutes - hovered.targetMinutes)}`,
-              hovered.correctionMinutes !== 0 && ` · correction ${formatBalance(hovered.correctionMinutes)}`,
-            ),
-            h.p.class("tabular-nums text-muted-foreground").children(
-              `${formatHours(hovered.workedMinutes)} worked of ${formatHours(hovered.targetMinutes)}`,
-              hovered.offMinutes > 0 && ` · ${formatHours(hovered.offMinutes)} off`,
-            ),
+            h.p
+              .class("tabular-nums")
+              .children(
+                "Balance ",
+                h.b.children(formatBalance(hovered.balanceMinutes)),
+                ` · that day ${formatBalance(hovered.workedMinutes - hovered.targetMinutes)}`,
+                hovered.correctionMinutes !== 0 && ` · correction ${formatBalance(hovered.correctionMinutes)}`,
+              ),
+            h.p
+              .class("tabular-nums text-muted-foreground")
+              .children(
+                `${formatHours(hovered.workedMinutes)} worked of ${formatHours(hovered.targetMinutes)}`,
+                hovered.offMinutes > 0 && ` · ${formatHours(hovered.offMinutes)} off`,
+              ),
           ),
     ),
   );

@@ -45,9 +45,7 @@ test("a task is planned by dragging it from the backlog drawer onto today's boar
   await expect(page.getByRole("link", { name: `Running timer: ${title}` })).toBeVisible();
 });
 
-test("a card dragged over a task in the drawer keeps the drawer lit, and dropped there leaves the board", async ({
-  page,
-}) => {
+test("a card dragged over a task in the drawer keeps the drawer lit, and dropped there leaves the board", async ({ page }) => {
   await page.clock.install({ time: new Date(2026, 10, 2, 9, 0) });
   await page.goto("/today");
   const main = page.getByRole("main");

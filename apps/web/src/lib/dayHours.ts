@@ -28,10 +28,10 @@ export const workSpans = (
   nowMs: number,
   zone: DateTime.TimeZone,
 ): ReadonlyArray<Span> => [
-  ...entries.flatMap((entry) =>
-    isInterval(entry) ? [{ startedAtMs: entry.startedAtMs, endedAtMs: entry.endedAtMs }] : [],
-  ),
-  ...(runningSinceMs === null ? [] : [{ startedAtMs: runningSinceMs, endedAtMs: Math.max(runningSinceMs, runningEndMs(runningSinceMs, nowMs, zone)) }]),
+  ...entries.flatMap((entry) => (isInterval(entry) ? [{ startedAtMs: entry.startedAtMs, endedAtMs: entry.endedAtMs }] : [])),
+  ...(runningSinceMs === null
+    ? []
+    : [{ startedAtMs: runningSinceMs, endedAtMs: Math.max(runningSinceMs, runningEndMs(runningSinceMs, nowMs, zone)) }]),
 ];
 
 /**

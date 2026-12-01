@@ -146,6 +146,4 @@ const tablesOf = (change: Change): ReadonlyArray<TableName> => {
 };
 
 /** The tables `changes` write, including cascade targets, each once. */
-export const tablesTouched = (changes: ReadonlyArray<Change>): TableName[] => [
-  ...new Set(changes.flatMap(tablesOf)),
-];
+export const tablesTouched = (changes: ReadonlyArray<Change>): TableName[] => [...new Set(changes.flatMap(tablesOf))];

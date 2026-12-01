@@ -28,7 +28,8 @@ const days = [day("2026-10-31", -180), day("2026-11-01", 0), day("2026-11-02", 7
 
 const chart = HtmlLocator.role("img");
 
-const rect = (left: number) => Option.some({ x: left, y: 0, width: 252, height: 170, top: 0, right: left + 252, bottom: 170, left });
+const rect = (left: number) =>
+  Option.some({ x: left, y: 0, width: 252, height: 170, top: 0, right: left + 252, bottom: 170, left });
 
 test("scene: the day hovered is found from the chart's own left edge, read as the pointer comes in", () =>
   run(

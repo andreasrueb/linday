@@ -2,12 +2,7 @@ import * as Component from "@effect/ui/Component";
 import * as Head from "@effect/ui/Head";
 import * as UiSchema from "@effect/ui/UiSchema";
 import * as Html from "@effect/ui/html/Html";
-import {
-  type Command as LindayCommand,
-  targetMinutesOn,
-  type TimeOff,
-  type WorkSchedule,
-} from "@linday/shared";
+import { type Command as LindayCommand, targetMinutesOn, type TimeOff, type WorkSchedule } from "@linday/shared";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { PlanItem } from "@/data/Reads";
@@ -48,7 +43,7 @@ import { MOVE_REFUSED, refusalText } from "@/lib/refusals";
 import { DropGap } from "../ui/DropGap";
 import { Placeholder } from "../ui/Placeholder";
 
-export const PlanningPageMessage = UiSchema.TaggedEnum({
+const PlanningPageMessage = UiSchema.TaggedEnum({
   ClickedCard: { taskId: Schema.String },
   DroppedOnCard: {
     taskId: Schema.String,
@@ -109,15 +104,10 @@ const NO_VERSIONS: ReadonlyArray<WorkSchedule> = [];
 const NO_TIME_OFF: ReadonlyArray<TimeOff> = [];
 
 /** The planning days, from today. */
-const daysFrom = (today: string): ReadonlyArray<string> =>
-  Array.from({ length: PLANNING_DAYS }, (_, i) => addDays(today, i));
+const daysFrom = (today: string): ReadonlyArray<string> => Array.from({ length: PLANNING_DAYS }, (_, i) => addDays(today, i));
 
 /** Each day's cards, in board order. */
-const cardsByDay = (
-  items: ReadonlyArray<PlanItem>,
-  today: string,
-  nowMs: number,
-): ReadonlyMap<string, ReadonlyArray<Card>> => {
+const cardsByDay = (items: ReadonlyArray<PlanItem>, today: string, nowMs: number): ReadonlyMap<string, ReadonlyArray<Card>> => {
   const byDay = new Map<string, Card[]>(daysFrom(today).map((day) => [day, []]));
   for (const item of items) byDay.get(item.day)?.push(toCard(item, item.day, today, nowMs));
   return byDay;
@@ -143,7 +133,13 @@ const judgeDrop = (
   target: DayTarget,
 ) => {
   // Which cards a day shows does not depend on the time.
-  const ids = idsByDay(cardsByDay(AsyncResult.getOrElse($.queries.planning, () => NO_ITEMS), $.props.today, 0));
+  const ids = idsByDay(
+    cardsByDay(
+      AsyncResult.getOrElse($.queries.planning, () => NO_ITEMS),
+      $.props.today,
+      0,
+    ),
+  );
   const command = planningDrop(ids, drop.taskId, drop.from, drop.day, target);
   const drag =
     command === null ? dropped($.model.drag) : droppedOnGap($.model.drag, drop.taskId, (day) => ids.get(day) ?? NO_IDS);
@@ -153,11 +149,7 @@ const judgeDrop = (
 const run = (command: LindayCommand | null) =>
   command === null
     ? []
-    : [
-        RunCommand.make({ command }).pipe(
-          reportRefusal((reason) => PlanningPageMessage.FailedRunCommand({ reason })),
-        ),
-      ];
+    : [RunCommand.make({ command }).pipe(reportRefusal((reason) => PlanningPageMessage.FailedRunCommand({ reason })))];
 
 const DayColumn = (
   h: Html.H<PlanningPageMessage>,
@@ -178,7 +170,11 @@ const DayColumn = (
 ) => {
   const { day, today, cards, drag, landing, versions, timeOff, anyDayOff, keys, workdayMinutes } = options;
   const over = drag.over === day;
-  const gap = gapIn(drag, day, cards.map((card) => card.item.task.id));
+  const gap = gapIn(
+    drag,
+    day,
+    cards.map((card) => card.item.task.id),
+  );
   const isToday = day === today;
   const dayOff = dayOffOn(versions, day, timeOff);
   const fullDay = dayOff?.fullDay === true;
@@ -199,13 +195,15 @@ const DayColumn = (
     .children(
       h.div.class(cn("border-b px-3 py-2.5", isToday && "border-b-2 border-b-primary")).children(
         h.div.class("flex items-center justify-between").children(
-          h.div.class("flex items-center gap-2").children(
-            h.h2.class("text-[13px] font-medium", isToday && "text-primary").children(formatDay(day, today)),
-            h.span
-              .attr("aria-label", formatTaskCount(cards.length))
-              .class("text-[11px] text-muted-foreground")
-              .children(String(cards.length)),
-          ),
+          h.div
+            .class("flex items-center gap-2")
+            .children(
+              h.h2.class("text-[13px] font-medium", isToday && "text-primary").children(formatDay(day, today)),
+              h.span
+                .attr("aria-label", formatTaskCount(cards.length))
+                .class("text-[11px] text-muted-foreground")
+                .children(String(cards.length)),
+            ),
           h.span
             .attr(
               "title",
@@ -228,23 +226,21 @@ const DayColumn = (
                     : `${formatHours(plannedMinutes)} / ${formatHours(targetMinutes)}`,
             ),
         ),
-        anyDayOff &&
-          h.div.class("mt-1.5 flex h-[18px] items-center").children(dayOff !== null && TimeOffBadge(h, dayOff)),
+        anyDayOff && h.div.class("mt-1.5 flex h-[18px] items-center").children(dayOff !== null && TimeOffBadge(h, dayOff)),
       ),
       // A day off reads as closed, and still takes a task dropped on it.
-      h.div
-        .class("relative min-h-0 flex-1 p-2 transition-colors", fullDay && "time-off-hatch", over && "bg-accent/30")
-        .children(
-          fullDay &&
-            cards.length === 0 &&
-            !over &&
-            h.p
-              .class("pointer-events-none absolute inset-x-0 top-10 text-center text-[11px] text-muted-foreground")
-              .children("Day off"),
-          h.div.class("flex flex-col").children(
-            cards.map((card, index) => {
-              const { task } = card.item;
-              return h.div
+      h.div.class("relative min-h-0 flex-1 p-2 transition-colors", fullDay && "time-off-hatch", over && "bg-accent/30").children(
+        fullDay &&
+          cards.length === 0 &&
+          !over &&
+          h.p
+            .class("pointer-events-none absolute inset-x-0 top-10 text-center text-[11px] text-muted-foreground")
+            .children("Day off"),
+        h.div.class("flex flex-col").children(
+          cards.map((card, index) => {
+            const { task } = card.item;
+            return (
+              h.div
                 .key(task.id)
                 // Spaced by the card's own padding, so a drag between two cards is over one of them.
                 .class("pb-2", drag.source?.taskId === task.id && "drag-source", landing === task.id && "hidden")
@@ -262,9 +258,7 @@ const DayColumn = (
                   }),
                 )
                 .on("dragenter", PlanningPageMessage.DraggedIntoCard({ day, index }))
-                .on("dragover", ({ y, height }) =>
-                  PlanningPageMessage.DraggedOverCard({ day, index, lowerHalf: y > height / 2 }),
-                )
+                .on("dragover", ({ y, height }) => PlanningPageMessage.DraggedOverCard({ day, index, lowerHalf: y > height / 2 }))
                 .on("dragleave", PlanningPageMessage.DraggedOutOfDay({ day }))
                 .children(
                   DropGap(h, { open: gap === index, animates: animates(drag), size: "card", at: task.id }),
@@ -272,11 +266,12 @@ const DayColumn = (
                     "click",
                     PlanningPageMessage.ClickedCard({ taskId: task.id }),
                   ),
-                );
-            }),
-            DropGap(h, { open: gap === cards.length, animates: animates(drag), size: "card", at: "end" }),
-          ),
+                )
+            );
+          }),
+          DropGap(h, { open: gap === cards.length, animates: animates(drag), size: "card", at: "end" }),
         ),
+      ),
     );
 };
 
@@ -284,8 +279,7 @@ const planningPageView = PlanningPageDef.view((h, model) => {
   const loading = Placeholder(h, "Loading...");
   return AsyncResult.match(h.queries.planning, {
     onInitial: () => loading,
-    onFailure: () =>
-      Placeholder(h, "The plan could not be loaded.", { error: true }),
+    onFailure: () => Placeholder(h, "The plan could not be loaded.", { error: true }),
     onSuccess: ({ value: items }) => {
       const nowMs = AsyncResult.getOrElse(h.queries.now, () => null);
       if (nowMs === null && runningSinceOf(items) !== null) return loading;
@@ -343,8 +337,7 @@ const planningPageView = PlanningPageDef.view((h, model) => {
 export const PlanningPageNoDeps = PlanningPageDef.make({
   init: () => ({ drag: NO_DRAG, error: null }),
   update: {
-    ClickedCard: ($, { taskId }) =>
-      $.run(openTask(taskId)),
+    ClickedCard: ($, { taskId }) => $.run(openTask(taskId)),
     DroppedOnCard: ($, drop) => {
       const { command, drag } = judgeDrop($, drop, { _tag: "Card", taskId: drop.onTaskId, lowerHalf: drop.lowerHalf });
       return $.evolve({ drag, error: null }).run(...run(command));
@@ -355,8 +348,7 @@ export const PlanningPageNoDeps = PlanningPageDef.make({
     },
     DraggedIntoDay: ($, { day, count }) => $.evolve({ drag: (drag) => enteredList(drag, day, count) }),
     DraggedIntoCard: ($, { day, index }) => $.evolve({ drag: (drag) => enteredTask(drag, day, index) }),
-    DraggedOverCard: ($, { day, index, lowerHalf }) =>
-      $.evolve({ drag: (drag) => overTask(drag, day, index, lowerHalf) }),
+    DraggedOverCard: ($, { day, index, lowerHalf }) => $.evolve({ drag: (drag) => overTask(drag, day, index, lowerHalf) }),
     DraggedOutOfDay: ($, { day }) => $.evolve({ drag: (drag) => leftList(drag, day) }),
     StartedDraggingCard: ($, { taskId, day }) => $.evolve({ drag: (drag) => dragStarted(drag, taskId, day) }),
     EndedDraggingCard: ($) => $.evolve({ drag: dragEnded }),

@@ -59,15 +59,16 @@ const NO_VERSIONS: ReadonlyArray<WorkSchedule> = [];
 
 /** The estimates offered, with "1d" as long as a working day today. */
 const optionsOf = (schedules: AsyncResult.AsyncResult<ReadonlyArray<WorkSchedule>, never>, today: string) =>
-  estimateOptionsOn(AsyncResult.getOrElse(schedules, () => NO_VERSIONS), today);
+  estimateOptionsOn(
+    AsyncResult.getOrElse(schedules, () => NO_VERSIONS),
+    today,
+  );
 
 const createTaskDialogView = CreateTaskDialogDef.view((h, model) => {
   const options = optionsOf(h.queries.schedules, h.props.today);
   const canCreate = model.title.trim() !== "";
   // Before a choice, the option without an estimate ("None").
-  const current = options.find((option) =>
-    model.estimate === null ? option.value === null : option.label === model.estimate,
-  );
+  const current = options.find((option) => (model.estimate === null ? option.value === null : option.label === model.estimate));
   return Dialog(h, {
     props: { open: true },
     onEmit: {
@@ -79,15 +80,15 @@ const createTaskDialogView = CreateTaskDialogDef.view((h, model) => {
       DialogContent(h, dialog, {
         className: "max-w-xl gap-0 overflow-hidden p-0",
         children: [
-          h.div.class("flex items-center gap-2 border-b px-4 py-2.5").children(
-            h.div
-              .class(
-                "flex h-5 w-5 items-center justify-center rounded bg-primary text-[9px] font-bold text-primary-foreground",
-              )
-              .children("L"),
-            h.span.class("text-xs text-muted-foreground").children("›"),
-            DialogTitle(h, dialog, "text-[13px] font-medium").children("New task"),
-          ),
+          h.div
+            .class("flex items-center gap-2 border-b px-4 py-2.5")
+            .children(
+              h.div
+                .class("flex h-5 w-5 items-center justify-center rounded bg-primary text-[9px] font-bold text-primary-foreground")
+                .children("L"),
+              h.span.class("text-xs text-muted-foreground").children("›"),
+              DialogTitle(h, dialog, "text-[13px] font-medium").children("New task"),
+            ),
           h.input
             .attr("placeholder", "Task title")
             .class(
@@ -95,9 +96,14 @@ const createTaskDialogView = CreateTaskDialogDef.view((h, model) => {
             )
             .value(model.title)
             .on("input", ({ value }) => CreateTaskDialogMessage.UpdatedTitle({ title: value }))
-            .on("keydown", ({ key, meta, ctrl }) => (key === "Enter" && (meta || ctrl) ? CreateTaskDialogMessage.PressedCreateShortcut() : undefined), {
-              preventDefault: true,
-            }),
+            .on(
+              "keydown",
+              ({ key, meta, ctrl }) =>
+                key === "Enter" && (meta || ctrl) ? CreateTaskDialogMessage.PressedCreateShortcut() : undefined,
+              {
+                preventDefault: true,
+              },
+            ),
           h.textarea
             .attrs({ placeholder: "Add description...", rows: "2" })
             .class(
@@ -105,9 +111,14 @@ const createTaskDialogView = CreateTaskDialogDef.view((h, model) => {
             )
             .value(model.description)
             .on("input", ({ value }) => CreateTaskDialogMessage.UpdatedDescription({ description: value }))
-            .on("keydown", ({ key, meta, ctrl }) => (key === "Enter" && (meta || ctrl) ? CreateTaskDialogMessage.PressedCreateShortcut() : undefined), {
-              preventDefault: true,
-            }),
+            .on(
+              "keydown",
+              ({ key, meta, ctrl }) =>
+                key === "Enter" && (meta || ctrl) ? CreateTaskDialogMessage.PressedCreateShortcut() : undefined,
+              {
+                preventDefault: true,
+              },
+            ),
           h.div.class("flex items-center justify-between border-t bg-muted/30 px-4 py-2.5").children(
             h.div.class("flex items-center gap-1").children(
               Menu(h, {

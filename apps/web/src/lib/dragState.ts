@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
  * a backlog group): before the `index`-th task the list shows, or at its end
  * when `index` is the number of tasks shown.
  */
-export const DropSlot = Schema.Struct({ list: Schema.String, index: Schema.Number });
+const DropSlot = Schema.Struct({ list: Schema.String, index: Schema.Number });
 export type DropSlot = typeof DropSlot.Type;
 
 /**
@@ -20,9 +20,7 @@ export const DragState = Schema.Struct({
   over: Schema.NullOr(Schema.String),
   slot: Schema.NullOr(DropSlot),
   source: Schema.NullOr(Schema.Struct({ taskId: Schema.String, list: Schema.String })),
-  landing: Schema.NullOr(
-    Schema.Struct({ taskId: Schema.String, list: Schema.String, ids: Schema.Array(Schema.String) }),
-  ),
+  landing: Schema.NullOr(Schema.Struct({ taskId: Schema.String, list: Schema.String, ids: Schema.Array(Schema.String) })),
 });
 export type DragState = typeof DragState.Type;
 
@@ -59,8 +57,7 @@ export const overTask = (state: DragState, list: string, index: number, lowerHal
   withSlot(state, { list, index: index + (lowerHalf ? 1 : 0) });
 
 /** The drag left `list` (the next list it enters, entered in the same event, lights itself). */
-export const leftList = (state: DragState, list: string): DragState =>
-  state.over === list ? { ...state, over: null } : state;
+export const leftList = (state: DragState, list: string): DragState => (state.over === list ? { ...state, over: null } : state);
 
 /** The drop ended here without a move to wait for, or the move was refused: the gap goes at once. */
 export const dropped = (state: DragState): DragState => ({ ...state, over: null, slot: null, landing: null });
@@ -71,11 +68,7 @@ export const dropped = (state: DragState): DragState => ({ ...state, over: null,
  * move, so the tasks below do not jump up and back while it is written;
  * where none shows, it is `dropped`.
  */
-export const droppedOnGap = (
-  state: DragState,
-  taskId: string,
-  idsOf: (list: string) => ReadonlyArray<string>,
-): DragState => {
+export const droppedOnGap = (state: DragState, taskId: string, idsOf: (list: string) => ReadonlyArray<string>): DragState => {
   const list = state.slot?.list;
   if (list === undefined) return dropped(state);
   const ids = idsOf(list);
@@ -92,8 +85,7 @@ export const pendingLanding = (state: DragState, idsOf: (list: string) => Readon
 /** Whether a gap slides open and closed: while a drag is about, not when a drop lands, as the task takes its place. */
 export const animates = (state: DragState): boolean => state.slot !== null && state.landing === null;
 
-const sameIds = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
-  a.length === b.length && a.every((id, i) => id === b[i]);
+const sameIds = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.length === b.length && a.every((id, i) => id === b[i]);
 
 /** Over `slot`'s list at `slot`: the same state when nothing moves, so a drag within a half changes nothing. */
 const withSlot = (state: DragState, slot: DropSlot): DragState =>

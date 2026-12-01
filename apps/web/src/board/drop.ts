@@ -179,7 +179,11 @@ export const DRAWER_LIST = "backlog";
 export const drawerGap = (drag: DragState, shown: ReadonlyArray<TaskSummary>, sort: BacklogSort): number | null =>
   drag.landing === null && (drag.source === null || sort !== "manual")
     ? null
-    : gapIn(drag, DRAWER_LIST, shown.map((task) => task.id));
+    : gapIn(
+        drag,
+        DRAWER_LIST,
+        shown.map((task) => task.id),
+      );
 
 /** Where a drop on the backlog list landed: on a row of a group (above or below its middle), or on a group's free space. */
 export type ListTarget =
@@ -193,7 +197,11 @@ export type ListTarget =
 export const listGap = (drag: DragState, group: LabelGroup, sort: BacklogSort): number | null =>
   sort !== "manual"
     ? null
-    : gapIn(drag, group.id, group.tasks.map((task) => task.id));
+    : gapIn(
+        drag,
+        group.id,
+        group.tasks.map((task) => task.id),
+      );
 
 /**
  * The commands a drop of `taskId` within the backlog list issues. `groups` are

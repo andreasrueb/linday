@@ -19,7 +19,6 @@ export type BackupRequest =
   | { readonly _tag: "Daily"; readonly day: string; readonly json: string }
   | { readonly _tag: "BeforeUpgrade"; readonly day: string; readonly fromMigration: number; readonly bytes: Uint8Array };
 
-
 /**
  * What the desktop app (apps/desktop, preload.ts) adds to the window. In a
  * browser it is missing and the web app runs on its own.

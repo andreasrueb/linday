@@ -325,11 +325,7 @@ class Draft {
   }
 
   updateRow(before: TaskDay, after: TaskDay) {
-    if (
-      before.kind === after.kind &&
-      before.position === after.position &&
-      before.plannedMinutes === after.plannedMinutes
-    ) {
+    if (before.kind === after.kind && before.position === after.position && before.plannedMinutes === after.plannedMinutes) {
       return;
     }
     this.emit({ _tag: "UpdateDay", before, after });

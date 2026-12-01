@@ -248,9 +248,7 @@ test("a task's detail has its days and entries from one snapshot", async () => {
     Effect.gen(function* () {
       yield* seed;
       const reads = yield* Reads;
-      return yield* countStatements(
-        Effect.all({ found: reads.task("a"), missing: reads.task("nope") }),
-      );
+      return yield* countStatements(Effect.all({ found: reads.task("a"), missing: reads.task("nope") }));
     }),
   );
   const found = Option.getOrThrow(result.found);
@@ -282,7 +280,14 @@ test("statistics count plans, worked time and completions per day, with the runn
       return yield* countStatements((yield* Reads).stats());
     }),
   );
-  const day = (d: string, plannedTasks: number, plannedMinutes: number, workedTasks: number, tracked: number, completed: number) => ({
+  const day = (
+    d: string,
+    plannedTasks: number,
+    plannedMinutes: number,
+    workedTasks: number,
+    tracked: number,
+    completed: number,
+  ) => ({
     day: d,
     plannedTasks,
     plannedMinutes,
@@ -420,8 +425,18 @@ test("the balance reads its start, corrections and checked days, and each day's 
       yield* setLocalTime("2026-11-03T12:00");
       yield* run([
         { _tag: "CreateTask", id: "a", title: "Write" },
-        { _tag: "AddTimeEntry", id: "e1", taskId: "a", time: { _tag: "Interval", startedAtMs: ms("2026-11-02T09:00"), endedAtMs: ms("2026-11-02T10:00") } },
-        { _tag: "AddTimeEntry", id: "e2", taskId: "a", time: { _tag: "Interval", startedAtMs: ms("2026-11-02T11:00"), endedAtMs: ms("2026-11-02T11:30") } },
+        {
+          _tag: "AddTimeEntry",
+          id: "e1",
+          taskId: "a",
+          time: { _tag: "Interval", startedAtMs: ms("2026-11-02T09:00"), endedAtMs: ms("2026-11-02T10:00") },
+        },
+        {
+          _tag: "AddTimeEntry",
+          id: "e2",
+          taskId: "a",
+          time: { _tag: "Interval", startedAtMs: ms("2026-11-02T11:00"), endedAtMs: ms("2026-11-02T11:30") },
+        },
         { _tag: "SetBalanceStart", start: { firstDay: "2026-11-01", openingMinutes: 90, note: null } },
         { _tag: "SaveBalanceCorrection", correction: { id: "c1", day: "2026-11-02", minutes: -60, note: "Paid out" } },
         { _tag: "SetDayChecked", day: "2026-11-01", checked: true },
@@ -462,9 +477,19 @@ test("the balance reads the timer run Everhour's timer mirrors, with its day's b
         { _tag: "CreateTask", id: "a", title: "Write" },
         { _tag: "CreateTask", id: "b", title: "Review" },
         // 1h 0m 30s counts as 61 minutes, as the sync books it.
-        { _tag: "AddTimeEntry", id: "e1", taskId: "a", time: { _tag: "Interval", startedAtMs: ms("2026-11-03T06:00"), endedAtMs: ms("2026-11-03T07:00:30") } },
+        {
+          _tag: "AddTimeEntry",
+          id: "e1",
+          taskId: "a",
+          time: { _tag: "Interval", startedAtMs: ms("2026-11-03T06:00"), endedAtMs: ms("2026-11-03T07:00:30") },
+        },
         // Another day's time is not the run day's.
-        { _tag: "AddTimeEntry", id: "e2", taskId: "a", time: { _tag: "Interval", startedAtMs: ms("2026-11-02T06:00"), endedAtMs: ms("2026-11-02T08:00") } },
+        {
+          _tag: "AddTimeEntry",
+          id: "e2",
+          taskId: "a",
+          time: { _tag: "Interval", startedAtMs: ms("2026-11-02T06:00"), endedAtMs: ms("2026-11-02T08:00") },
+        },
         { _tag: "Start", taskId: "a" },
       ]);
       // Time pulled from Everhour is Everhour's, not linday's share.
@@ -472,16 +497,43 @@ test("the balance reads the timer run Everhour's timer mirrors, with its day's b
                  VALUES ('everhour:a:2026-11-03', 'a', '2026-11-03', NULL, NULL, 1800000, 'integration')`;
       yield* sql`INSERT INTO everhour_bookings (task_id, day, booked_s, state, version) VALUES ('a', '2026-11-03', 5280, 'synced', 1)`;
       yield* sql`INSERT INTO everhour_timer_runs ${sql.insert([
-        { task_id: "a", started_at_ms: ms("2026-11-03T08:33"), phase: "running", day: "2026-11-03", everhour_task_id: "ev:1", started_at: "2026-11-03 08:00:05" },
+        {
+          task_id: "a",
+          started_at_ms: ms("2026-11-03T08:33"),
+          phase: "running",
+          day: "2026-11-03",
+          everhour_task_id: "ev:1",
+          started_at: "2026-11-03 08:00:05",
+        },
         // A start on its way, and a run being stopped: neither runs in Everhour now.
-        { task_id: "b", started_at_ms: ms("2026-11-03T08:00"), phase: "wanted", day: null, everhour_task_id: null, started_at: null },
-        { task_id: "b", started_at_ms: ms("2026-11-03T07:00"), phase: "stopping", day: "2026-11-03", everhour_task_id: "ev:2", started_at: "2026-11-03 06:00:00" },
+        {
+          task_id: "b",
+          started_at_ms: ms("2026-11-03T08:00"),
+          phase: "wanted",
+          day: null,
+          everhour_task_id: null,
+          started_at: null,
+        },
+        {
+          task_id: "b",
+          started_at_ms: ms("2026-11-03T07:00"),
+          phase: "stopping",
+          day: "2026-11-03",
+          everhour_task_id: "ev:2",
+          started_at: "2026-11-03 06:00:00",
+        },
       ])}`;
       return (yield* (yield* Reads).balance).everhourRuns;
     }),
   );
   expect(result).toEqual([
-    { day: "2026-11-03", startedAtMs: ms("2026-11-03T08:33"), everhourStartedAt: "2026-11-03 08:00:05", bookedS: 5280, closedS: 61 * 60 },
+    {
+      day: "2026-11-03",
+      startedAtMs: ms("2026-11-03T08:33"),
+      everhourStartedAt: "2026-11-03 08:00:05",
+      bookedS: 5280,
+      closedS: 61 * 60,
+    },
   ]);
 });
 
@@ -509,7 +561,16 @@ test("the user's time off reads latest first, without an integration's on the sa
             from: "2026-11-01",
             to: "2026-11-30",
             entries: [
-              { sourceId: "9", startDay: "2026-11-02", endDay: "2026-11-02", portion: "full", minutes: null, weekends: "skip", kind: "Holiday", note: null },
+              {
+                sourceId: "9",
+                startDay: "2026-11-02",
+                endDay: "2026-11-02",
+                portion: "full",
+                minutes: null,
+                weekends: "skip",
+                kind: "Holiday",
+                note: null,
+              },
             ],
           },
         ],

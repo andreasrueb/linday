@@ -10,7 +10,7 @@ import { X } from "./icons";
  * consumer calls `Dialog(h, { props: { open }, onEmit, view: (dialog) => ... })`
  * and draws the popup with `DialogContent(h, dialog, { ... })`.
  */
-export type DialogParts = AlertDialogParts;
+type DialogParts = AlertDialogParts;
 
 /**
  * The kit's `<dialog>` portal has no box of its own (0 by 0 at the window's

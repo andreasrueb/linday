@@ -20,12 +20,7 @@ export const runningMs = (runningSinceMs: number | null, nowMs: number, zone: Da
   runningSinceMs === null ? 0 : Math.max(0, runningEndMs(runningSinceMs, nowMs, zone) - runningSinceMs);
 
 /** The part of a running segment that falls on `day`, up to `nowMs`. */
-export const runningMsOn = (
-  runningSinceMs: number | null,
-  day: string,
-  nowMs: number,
-  zone: DateTime.TimeZone,
-): number => {
+export const runningMsOn = (runningSinceMs: number | null, day: string, nowMs: number, zone: DateTime.TimeZone): number => {
   if (runningSinceMs === null) return 0;
   const dayStart = startOfDay(day, zone);
   const start = Math.max(runningSinceMs, dayStart);
@@ -65,7 +60,7 @@ export const pausesOf = (work: ReadonlyArray<Span>, untilMs: number | null = nul
 export const pausedMs = (work: ReadonlyArray<Span>, untilMs: number | null = null): number =>
   pausesOf(work, untilMs).reduce((sum, pause) => sum + (pause.endedAtMs - pause.startedAtMs), 0);
 
-export interface DayStatusInput {
+interface DayStatusInput {
   /** The task's status now. */
   readonly status: TaskStatus;
   /** The target of the task's last transition on or before the day (`ready` if none). */
@@ -88,12 +83,7 @@ export const statusOnDay = (input: DayStatusInput, day: string, today: string): 
 export type BoardColumn = "todo" | "inProgress" | "done";
 
 /** Done when done on that day; In progress only for the running task on today's board; otherwise Todo. */
-export const boardColumn = (
-  status: TaskStatus,
-  running: boolean,
-  day: string,
-  today: string,
-): BoardColumn => {
+export const boardColumn = (status: TaskStatus, running: boolean, day: string, today: string): BoardColumn => {
   if (status === "done") return "done";
   if (running && day === today) return "inProgress";
   return "todo";

@@ -10,7 +10,7 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { FolderOpen } from "../ui/icons";
 
-export const AutomaticBackupsCardMessage = UiSchema.TaggedEnum({
+const AutomaticBackupsCardMessage = UiSchema.TaggedEnum({
   CompletedReadStatus: { status: Schema.NullOr(BackupStatus) },
   FailedBackups: { message: Schema.String },
   ClickedShowFolder: {},

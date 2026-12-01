@@ -26,9 +26,7 @@ export const BacklogNoMatch = <M>(
   const title = options.query.trim();
   const filtered = filterCount(options.view) > 0;
   return h.div
-    .class(
-      cn("flex flex-col items-center gap-2 px-2 text-center text-[12px] text-muted-foreground", options.className),
-    )
+    .class(cn("flex flex-col items-center gap-2 px-2 text-center text-[12px] text-muted-foreground", options.className))
     .children(
       h.p("No task matches."),
       title !== "" &&

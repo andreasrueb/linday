@@ -25,7 +25,12 @@ test("a card dragged within its column opens a gap where it would land, and none
   expect(gapIn(overTask(overSelf, "todo", 1, false), "todo", todo)).toBe(null);
   // b's lower half: after b, before c.
   const belowB = overTask(overSelf, "todo", 1, true);
-  expect(belowB).toEqual({ over: "todo", slot: { list: "todo", index: 2 }, source: { taskId: "a", list: "todo" }, landing: null });
+  expect(belowB).toEqual({
+    over: "todo",
+    slot: { list: "todo", index: 2 },
+    source: { taskId: "a", list: "todo" },
+    landing: null,
+  });
   expect(gapIn(belowB, "todo", todo)).toBe(2);
   // Only the column the drag is over opens.
   expect(gapIn(belowB, "done", done)).toBe(null);

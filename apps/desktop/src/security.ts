@@ -5,7 +5,7 @@ import path from "node:path";
  * users' OPFS database is stored under this origin.
  */
 export const APP_SCHEME = "app";
-export const APP_HOST = "linday";
+const APP_HOST = "linday";
 export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 
 /**
@@ -52,7 +52,7 @@ export function contentSecurityPolicy(apiOrigins: ReadonlyArray<string>): string
 }
 
 /** How the protocol handler answers a request: a refusal, or the file to serve. */
-export type RendererRoute =
+type RendererRoute =
   | { readonly _tag: "Refuse"; readonly status: 400 | 404 | 405 }
   /** `orIndex`: a client route (no file extension) gets index.html when there is no such file. */
   | { readonly _tag: "File"; readonly file: string; readonly orIndex: boolean };

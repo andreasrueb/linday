@@ -49,9 +49,8 @@ export class GetPlanning extends Query.StreamService<GetPlanning>()("data/GetPla
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const reads = yield* Reads;
-      return yield* liveRead(
-        BOARD_TABLES,
-        ({ from }: { readonly from: string }) => reads.planning(from, addDays(from, PLANNING_DAYS - 1)),
+      return yield* liveRead(BOARD_TABLES, ({ from }: { readonly from: string }) =>
+        reads.planning(from, addDays(from, PLANNING_DAYS - 1)),
       );
     }),
   );
@@ -75,8 +74,10 @@ export class MoveOnBoard extends Command.Service<MoveOnBoard>()("data/MoveOnBoar
   ],
 }) {
   static readonly layer = this.toLayer(
-    Commands.useSync((service) => ({ commands }: { readonly commands: ReadonlyArray<LindayCommand> }) =>
-      Effect.asVoid(service.executeAll(commands)),
+    Commands.useSync(
+      (service) =>
+        ({ commands }: { readonly commands: ReadonlyArray<LindayCommand> }) =>
+          Effect.asVoid(service.executeAll(commands)),
     ),
   );
 }

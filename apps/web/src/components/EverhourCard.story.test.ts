@@ -3,7 +3,7 @@ import * as Component from "@effect/ui/Component";
 import * as Story from "@effect/ui/testing/Story";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
-import { EverhourTimerNotStopped } from "@/integrations/everhour/EverhourSync";
+import { EverhourTimerNotStopped } from "@/integrations/everhour/model";
 import { DisconnectEverhour, DisconnectEverhourAnyway } from "../io/everhour";
 import { EverhourConnectedMessage, EverhourConnectedNoDeps } from "./EverhourCard";
 

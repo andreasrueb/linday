@@ -111,12 +111,7 @@ test("the plan days are the coming week, filtered by name", () => {
   expect(planDays("fri", TODAY).map((d) => d.day)).toEqual(["2026-11-27"]);
   // Tomorrow is a Wednesday: found by its weekday too.
   expect(planDays("wednes", TODAY).map((d) => d.day)).toEqual(["2026-11-25"]);
-  expect(planDays("t", TODAY).map((d) => d.day)).toEqual([
-    "2026-11-24",
-    "2026-11-25",
-    "2026-11-26",
-    "2026-11-28",
-  ]);
+  expect(planDays("t", TODAY).map((d) => d.day)).toEqual(["2026-11-24", "2026-11-25", "2026-11-26", "2026-11-28"]);
 });
 
 test("a typed date is the next such day, never a past or impossible one", () => {

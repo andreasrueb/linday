@@ -31,7 +31,7 @@ import { Icon } from "../ui/Icon";
 import { AlertTriangle, Check, Download, FileJson, Upload } from "../ui/icons";
 import { Input } from "../ui/Input";
 
-export const ExportImportCardMessage = UiSchema.TaggedEnum({
+const ExportImportCardMessage = UiSchema.TaggedEnum({
   ClickedExport: {},
   SucceededExport: { exportedAtMs: Schema.Int },
   FailedExport: { message: Schema.String },
@@ -173,11 +173,13 @@ const importView = (h: Html.H<ExportImportCardMessage>, state: ImportStep) => {
         h.div.class("overflow-hidden rounded border text-[11px]").children(
           h.table.class("w-full").children(
             h.thead.children(
-              h.tr.class("border-b bg-muted/50").children(
-                h.th.class("px-3 py-1.5 text-left font-medium").children("Table"),
-                h.th.class("px-3 py-1.5 text-right font-medium").children("Delete"),
-                h.th.class("px-3 py-1.5 text-right font-medium").children("Insert"),
-              ),
+              h.tr
+                .class("border-b bg-muted/50")
+                .children(
+                  h.th.class("px-3 py-1.5 text-left font-medium").children("Table"),
+                  h.th.class("px-3 py-1.5 text-right font-medium").children("Delete"),
+                  h.th.class("px-3 py-1.5 text-right font-medium").children("Insert"),
+                ),
             ),
             h.tbody.children(
               (Object.keys(state.result.insertedCounts) as TableName[]).map((table) =>
@@ -186,12 +188,8 @@ const importView = (h: Html.H<ExportImportCardMessage>, state: ImportStep) => {
                   .class("border-b last:border-b-0")
                   .children(
                     h.td.class("px-3 py-1.5 font-mono").children(table),
-                    h.td
-                      .class("px-3 py-1.5 text-right text-red-500")
-                      .children(`-${state.result.deletedCounts[table] ?? 0}`),
-                    h.td
-                      .class("px-3 py-1.5 text-right text-green-500")
-                      .children(`+${state.result.insertedCounts[table] ?? 0}`),
+                    h.td.class("px-3 py-1.5 text-right text-red-500").children(`-${state.result.deletedCounts[table] ?? 0}`),
+                    h.td.class("px-3 py-1.5 text-right text-green-500").children(`+${state.result.insertedCounts[table] ?? 0}`),
                   ),
               ),
             ),
@@ -322,9 +320,7 @@ const ExportImportCardNoDeps = ExportImportCardDef.make({
       h.h3.class("text-[13px] font-semibold text-foreground").children("Export & Import"),
       h.div.class("mt-4").children(
         h.p.class("text-[12px] font-medium text-foreground").children("Export Data"),
-        h.p
-          .class("mt-1 text-[12px] text-muted-foreground")
-          .children("Download a complete backup of all your data as JSON."),
+        h.p.class("mt-1 text-[12px] text-muted-foreground").children("Download a complete backup of all your data as JSON."),
         h.div.class("mt-3 flex items-center gap-3").children(
           Button(h, { ...OUTLINE, className: "gap-1.5 text-[12px]" })
             .on("click", ExportImportCardMessage.ClickedExport())

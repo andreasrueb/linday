@@ -30,10 +30,6 @@ export type BalanceDay = typeof BalanceDay.Type;
 export const nextDay = (day: string): string =>
   DateTime.formatIsoDate(DateTime.add(DateTime.makeUnsafe(`${day}T00:00:00Z`), { days: 1 }));
 
-/** The day before `day` (`YYYY-MM-DD`). */
-export const previousDay = (day: string): string =>
-  DateTime.formatIsoDate(DateTime.subtract(DateTime.makeUnsafe(`${day}T00:00:00Z`), { days: 1 }));
-
 export interface BalanceInput {
   readonly start: BalanceStart;
   readonly corrections: ReadonlyArray<BalanceCorrection>;
@@ -86,7 +82,5 @@ export const balanceOn = (
  * day short: most likely a holiday or sick day missing at the source. Days
  * said to be right are left out.
  */
-export const daysWithoutTime = (
-  days: ReadonlyArray<BalanceDay>,
-  checked: ReadonlySet<string>,
-): BalanceDay[] => days.filter((day) => day.targetMinutes > 0 && day.workedMinutes === 0 && !checked.has(day.day));
+export const daysWithoutTime = (days: ReadonlyArray<BalanceDay>, checked: ReadonlySet<string>): BalanceDay[] =>
+  days.filter((day) => day.targetMinutes > 0 && day.workedMinutes === 0 && !checked.has(day.day));

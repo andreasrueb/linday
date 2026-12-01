@@ -11,7 +11,7 @@ import { HandOffChoice } from "@/integrations/linear/plan";
 import { liveRead } from "./live";
 
 /** Why Linear could not be reached with the key: a Linear error, or the Keychain refused the key. */
-export const LinearFailure = Schema.Union([LinearError, SecretUnavailable]);
+const LinearFailure = Schema.Union([LinearError, SecretUnavailable]);
 
 /** The Linear connection (never the key), or `None` when not connected. */
 export class GetLinearConnection extends Query.StreamService<GetLinearConnection>()("data/GetLinearConnection", {
@@ -58,10 +58,7 @@ export class GetLinearLink extends Query.StreamService<GetLinearLink>()("data/Ge
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const linear = yield* LinearSync;
-      return yield* liveRead(
-        ["integration_task_links"],
-        ({ taskId }: { readonly taskId: string }) => linear.link(taskId),
-      );
+      return yield* liveRead(["integration_task_links"], ({ taskId }: { readonly taskId: string }) => linear.link(taskId));
     }),
   );
 }

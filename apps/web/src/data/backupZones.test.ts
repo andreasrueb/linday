@@ -91,7 +91,9 @@ test("a backup with an interval longer than a day, or on a day far from its star
     ...snapshot,
     // 25½ hours: no local day anywhere is that long.
     timeEntries: snapshot.timeEntries.map((e) =>
-      e.id === "dst" && e.startedAtMs !== null ? { ...e, endedAtMs: e.startedAtMs + 25.5 * 3_600_000, durationMs: 25.5 * 3_600_000 } : e,
+      e.id === "dst" && e.startedAtMs !== null
+        ? { ...e, endedAtMs: e.startedAtMs + 25.5 * 3_600_000, durationMs: 25.5 * 3_600_000 }
+        : e,
     ),
   }));
   const moved = await importIn(json, "America/Los_Angeles", (snapshot) => ({

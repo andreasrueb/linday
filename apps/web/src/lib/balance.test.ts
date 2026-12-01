@@ -2,7 +2,17 @@ import { expect, test } from "bun:test";
 import { evenSchedule } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import type { BalanceData, EverhourRun } from "@/data/Reads";
-import { balanceBefore, balanceOf, firstKnownDay, formatBalance, parseBalance, periodsOf, typedDay, workedByDay, workedTodayMinutes } from "./balance";
+import {
+  balanceBefore,
+  balanceOf,
+  firstKnownDay,
+  formatBalance,
+  parseBalance,
+  periodsOf,
+  typedDay,
+  workedByDay,
+  workedTodayMinutes,
+} from "./balance";
 
 const hours42 = evenSchedule({
   effectiveFrom: "1970-01-01",
@@ -93,7 +103,14 @@ test("weeks and months add up their days, carry the balance at their end and hol
     today: "2026-11-04",
   })!;
   const rows = (by: "week" | "month") =>
-    periodsOf(balance.days, balance.corrections, by).map((p) => [p.label, p.from, p.to, p.workMinutes, p.balanceMinutes, p.corrections.length]);
+    periodsOf(balance.days, balance.corrections, by).map((p) => [
+      p.label,
+      p.from,
+      p.to,
+      p.workMinutes,
+      p.balanceMinutes,
+      p.corrections.length,
+    ]);
   expect([rows("week"), rows("month")]).toEqual([
     [
       ["Oct 26 to Nov 1", "2026-10-30", "2026-11-01", 30, 130, 0],
@@ -109,15 +126,11 @@ test("weeks and months add up their days, carry the balance at their end and hol
 
 test("a date field counts only once it holds a full date from 2000 up to the latest day", () => {
   // Empty, a year typed digit by digit, a day that does not exist, after the latest, and two that count.
-  expect(["", "0002-10-26", "0202-10-26", "2026-02-30", "2026-11-27", "2026-11-26", "2000-01-01"].map((text) => typedDay(text, "2026-11-26"))).toEqual([
-    null,
-    null,
-    null,
-    null,
-    null,
-    "2026-11-26",
-    "2000-01-01",
-  ]);
+  expect(
+    ["", "0002-10-26", "0202-10-26", "2026-02-30", "2026-11-27", "2026-11-26", "2000-01-01"].map((text) =>
+      typedDay(text, "2026-11-26"),
+    ),
+  ).toEqual([null, null, null, null, null, "2026-11-26", "2000-01-01"]);
 });
 
 test("today's time counts as the balance will count it: Everhour's total while connected, plus the running timer", () => {

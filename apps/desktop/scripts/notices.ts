@@ -28,8 +28,7 @@ const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Pac
 /** `name` as seen from `dir`, as Node resolves it: up the directories through each node_modules. */
 const findPackage = (dir: string, name: string): string | null => {
   for (let at = dir; ; at = path.dirname(at)) {
-    const candidate =
-      path.basename(at) === "node_modules" ? path.join(at, name) : path.join(at, "node_modules", name);
+    const candidate = path.basename(at) === "node_modules" ? path.join(at, name) : path.join(at, "node_modules", name);
     if (existsSync(path.join(candidate, "package.json"))) return realpathSync(candidate);
     if (path.dirname(at) === at) return null;
   }

@@ -73,8 +73,7 @@ const ENTRY_REFUSALS = {
 const RUNNING_REFUSALS = { ...ENTRY_REFUSALS, NotRunning: "The timer has stopped, maybe at midnight." };
 
 /** What a refused delete says, shown apart from the open editor. */
-export const deleteRefusalText = (reason: string | undefined): string =>
-  refusalText(reason, "This entry could not be deleted.");
+export const deleteRefusalText = (reason: string | undefined): string => refusalText(reason, "This entry could not be deleted.");
 
 const changed = (editor: TimeEntryEditor, field: "start" | "end", value: string): TimeEntryEditor => {
   switch (editor._tag) {

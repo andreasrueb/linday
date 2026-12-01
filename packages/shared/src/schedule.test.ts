@@ -100,10 +100,10 @@ test("an average working day is the week over its working days, or 8 hours when 
 });
 
 test("a schedule with a short Friday is not an even split", () => {
-  expect([
-    isEvenSchedule(even("1970-01-01", 42)),
-    isEvenSchedule({ ...even("1970-01-01", 42), friMinutes: 360 }),
-  ]).toEqual([true, false]);
+  expect([isEvenSchedule(even("1970-01-01", 42)), isEvenSchedule({ ...even("1970-01-01", 42), friMinutes: 360 })]).toEqual([
+    true,
+    false,
+  ]);
 });
 
 test("the hours are done after the time still to work plus what is left of the usual break", () => {

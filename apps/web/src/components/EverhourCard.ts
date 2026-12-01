@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { desktop } from "@/lib/desktop";
 import { DisconnectEverhour, DisconnectEverhourAnyway, GetEverhourConnection, SyncEverhour } from "../io/everhour";
-import { EverhourConnection } from "@/integrations/everhour/EverhourSync";
+import { EverhourConnection } from "@/integrations/everhour/model";
 import * as Command from "@effect/ui/Command";
 import { Button } from "../ui/Button";
 import { ApiKeyForm } from "./ApiKeyForm";
@@ -66,14 +66,17 @@ export const EverhourConnectedNoDeps = Html.component({
             "Everhour does not let your account read time off, so Linday shows none from there. Tracking, booking and day totals work as usual.",
           ),
       notDisconnected !== null &&
-        h.div.attr("role", "alert").class("flex flex-col gap-2 text-[12px]").children(
-          h.p.class("text-destructive").children(notDisconnected),
-          h.div.children(
-            Button(h, { variant: "outline", size: "sm", className: "h-7 text-[12px]" })
-              .on("click", EverhourConnectedMessage.ClickedDisconnectAnyway())
-              .children("Disconnect anyway"),
+        h.div
+          .attr("role", "alert")
+          .class("flex flex-col gap-2 text-[12px]")
+          .children(
+            h.p.class("text-destructive").children(notDisconnected),
+            h.div.children(
+              Button(h, { variant: "outline", size: "sm", className: "h-7 text-[12px]" })
+                .on("click", EverhourConnectedMessage.ClickedDisconnectAnyway())
+                .children("Disconnect anyway"),
+            ),
           ),
-        ),
       DisconnectButton(h, EverhourConnectedMessage.ClickedDisconnect()),
     );
   },

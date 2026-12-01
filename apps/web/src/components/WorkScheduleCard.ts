@@ -32,7 +32,7 @@ import { Input } from "../ui/Input";
 
 const Day = Schema.Literals(WEEKDAYS);
 
-export const WorkScheduleCardMessage = UiSchema.TaggedEnum({
+const WorkScheduleCardMessage = UiSchema.TaggedEnum({
   ClickedEdit: { effectiveFrom: Schema.String },
   ClickedChangeFromDay: {},
   ClickedDelete: { effectiveFrom: Schema.String },
@@ -283,9 +283,7 @@ const deleteConfirm = (
     .children(
       h.p
         .class("min-w-0 flex-1 text-foreground")
-        .children(
-          `Deleting this changes past days: ${describePastDays(past)} would follow ${describeSchedule(replacement)}.`,
-        ),
+        .children(`Deleting this changes past days: ${describePastDays(past)} would follow ${describeSchedule(replacement)}.`),
       Button(h, { variant: "destructive", size: "sm", className: SMALL })
         .disabled(deleting)
         .on("click", WorkScheduleCardMessage.ClickedDelete({ effectiveFrom: version.effectiveFrom }))
@@ -362,11 +360,9 @@ export const WorkScheduleCardNoDeps = WorkScheduleCardDef.make({
     ClickedKeep: ($) => ($.model.deletion._tag === "Confirming" ? $.evolve({ deletion: { _tag: "Idle" } }) : $.model),
     UpdatedText: ($, { field, value }) =>
       $.evolve({ form: (form) => withDraft(form, (draft) => ({ ...draft, [field]: value })) }),
-    UpdatedWeeklyHours: ($, { value }) =>
-      $.evolve({ form: (form) => withDraft(form, (draft) => withWeeklyHours(draft, value)) }),
+    UpdatedWeeklyHours: ($, { value }) => $.evolve({ form: (form) => withDraft(form, (draft) => withWeeklyHours(draft, value)) }),
     UpdatedPercent: ($, { value }) => $.evolve({ form: (form) => withDraft(form, (draft) => withPercent(draft, value)) }),
-    UpdatedFullTime: ($, { value }) =>
-      $.evolve({ form: (form) => withDraft(form, (draft) => withFullTime(draft, value)) }),
+    UpdatedFullTime: ($, { value }) => $.evolve({ form: (form) => withDraft(form, (draft) => withFullTime(draft, value)) }),
     ClickedDay: ($, { weekday }) =>
       $.evolve({
         form: (form) =>
@@ -478,9 +474,7 @@ export const WorkScheduleCardNoDeps = WorkScheduleCardDef.make({
                   h.span.class("min-w-0 flex-1 text-muted-foreground").children(describeSchedule(version)),
                   version === current &&
                     versions.length > 1 &&
-                    h.span
-                      .class("rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary")
-                      .children("Now"),
+                    h.span.class("rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary").children("Now"),
                   Button(h, { variant: "ghost", size: "sm", className: SMALL })
                     .on("click", WorkScheduleCardMessage.ClickedEdit({ effectiveFrom: version.effectiveFrom }))
                     .children("Edit"),
@@ -510,6 +504,4 @@ export const WorkScheduleCardNoDeps = WorkScheduleCardDef.make({
   },
 });
 
-export const WorkScheduleCard = WorkScheduleCardNoDeps.pipe(
-  Component.provide([GetWorkSchedules.layer, RunCommands.layer]),
-);
+export const WorkScheduleCard = WorkScheduleCardNoDeps.pipe(Component.provide([GetWorkSchedules.layer, RunCommands.layer]));

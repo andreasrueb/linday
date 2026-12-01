@@ -26,7 +26,9 @@ export const continueOfferAt = (
   const running = AsyncResult.getOrElse(runningRead, () => undefined);
   if (lastWorked === undefined || running !== null || nowMs === null) return null;
   const offer = continueOffer(lastWorked, false, nowMs);
-  return offer === null ? null : { taskId: offer.taskId, name: keys.get(offer.taskId) ?? offer.title, pausedAtMs: offer.endedAtMs };
+  return offer === null
+    ? null
+    : { taskId: offer.taskId, name: keys.get(offer.taskId) ?? offer.title, pausedAtMs: offer.endedAtMs };
 };
 
 /**

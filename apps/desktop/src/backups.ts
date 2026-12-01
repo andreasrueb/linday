@@ -37,7 +37,7 @@ export const BackupRequest = Schema.Union([
 export type BackupRequest = typeof BackupRequest.Type;
 
 /** The automatic backups there are: the days with a daily backup, newest first, and when the newest was written. */
-export const BackupStatus = Schema.Struct({
+const BackupStatus = Schema.Struct({
   days: Schema.Array(Schema.String),
   lastWrittenAtMs: Schema.NullOr(Schema.Number),
 });
@@ -46,7 +46,7 @@ export type BackupStatus = typeof BackupStatus.Type;
 const DAILY = /^linday-(\d{4}-\d{2}-\d{2})\.json$/;
 const BEFORE_UPGRADE = /^linday-before-upgrade-\d{4}-\d{2}-\d{2}-from-\d{4}\.sqlite$/;
 
-export const fileNameOf = (request: BackupRequest): string =>
+const fileNameOf = (request: BackupRequest): string =>
   request._tag === "Daily"
     ? `linday-${request.day}.json`
     : `linday-before-upgrade-${request.day}-from-${String(request.fromMigration).padStart(4, "0")}.sqlite`;
@@ -68,7 +68,7 @@ export const toPrune = (names: ReadonlyArray<string>): ReadonlyArray<string> =>
  * Writes `data` as `name` in `dir`: to a temporary name first, flushed, then
  * renamed, so a crash leaves the old file or the new one, never half a file.
  */
-export const writeAtomically = (dir: string, name: string, data: string | Uint8Array): void => {
+const writeAtomically = (dir: string, name: string, data: string | Uint8Array): void => {
   mkdirSync(dir, { recursive: true });
   const temp = path.join(dir, `.${name}.${process.pid}.tmp`);
   try {

@@ -35,7 +35,7 @@ export const DEFAULT_WORK_SCHEDULE: WorkSchedule = {
 };
 
 /** When a working day starts on the clock while the schedule does not say: 9:00. */
-export const DEFAULT_START_MINUTES = 540;
+const DEFAULT_START_MINUTES = 540;
 
 /** The weekday of a day (`YYYY-MM-DD`). */
 export const weekdayOf = (day: string): Weekday => {
@@ -73,13 +73,15 @@ const isWeekend = (day: string): boolean => {
 
 /** The time off that covers `day`. */
 export const timeOffOn = <A extends TimeOffEntry>(timeOff: ReadonlyArray<A>, day: string): A[] =>
-  timeOff.filter(
-    (entry) => entry.startDay <= day && day <= entry.endDay && (entry.weekends === "include" || !isWeekend(day)),
-  );
+  timeOff.filter((entry) => entry.startDay <= day && day <= entry.endDay && (entry.weekends === "include" || !isWeekend(day)));
 
 /** The minutes one entry takes from a day of `scheduledMinutes`. */
-export const minutesOff = (entry: TimeOffEntry, scheduledMinutes: number): number =>
-  entry.portion === "full" ? scheduledMinutes : entry.portion === "half" ? Math.round(scheduledMinutes / 2) : (entry.minutes ?? 0);
+const minutesOff = (entry: TimeOffEntry, scheduledMinutes: number): number =>
+  entry.portion === "full"
+    ? scheduledMinutes
+    : entry.portion === "half"
+      ? Math.round(scheduledMinutes / 2)
+      : (entry.minutes ?? 0);
 
 /**
  * The minutes of `day` that are off: its entries added up, and never more than
@@ -109,7 +111,8 @@ export const targetMinutesOn = (
 export const timeOffProblem = (entry: TimeOffEntry): string | null => {
   if (entry.endDay < entry.startDay) return `Time off ${entry.sourceId} ends before it starts.`;
   if (entry.portion === "hours" && entry.minutes === null) return `Time off ${entry.sourceId} is by the hour but has no minutes.`;
-  if (entry.portion !== "hours" && entry.minutes !== null) return `Time off ${entry.sourceId} has minutes but is not by the hour.`;
+  if (entry.portion !== "hours" && entry.minutes !== null)
+    return `Time off ${entry.sourceId} has minutes but is not by the hour.`;
   return null;
 };
 
@@ -125,8 +128,7 @@ export const sameTimeOff = (a: TimeOff, b: TimeOff): boolean =>
   a.note === b.note;
 
 /** The weekdays with hours, Monday first. */
-export const workdaysOf = (schedule: WorkSchedule): Weekday[] =>
-  WEEKDAYS.filter((weekday) => minutesOn(schedule, weekday) > 0);
+export const workdaysOf = (schedule: WorkSchedule): Weekday[] => WEEKDAYS.filter((weekday) => minutesOn(schedule, weekday) > 0);
 
 export const weeklyMinutesOf = (schedule: WorkSchedule): number =>
   WEEKDAYS.reduce((sum, weekday) => sum + minutesOn(schedule, weekday), 0);

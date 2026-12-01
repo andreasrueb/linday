@@ -16,9 +16,7 @@ import { EverhourSync, LinearSync } from "@/data/services";
  */
 export const linearAutoSync = Subscription.make(
   "linearAutoSync",
-  Stream.fromEffect(LinearSync.use((linear) => linear.sync.pipe(Effect.repeat(Schedule.spaced("5 minutes"))))).pipe(
-    Stream.drain,
-  ),
+  Stream.fromEffect(LinearSync.use((linear) => linear.sync.pipe(Effect.repeat(Schedule.spaced("5 minutes"))))).pipe(Stream.drain),
 );
 
 /** Starts Everhour's background sync (once; it runs every minute and on request). Desktop only. */

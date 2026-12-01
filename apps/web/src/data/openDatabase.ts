@@ -69,9 +69,7 @@ const knownMigration = (loader: Migrator.Loader) =>
  * the desktop app's `backups` folder); if that fails, nothing is migrated,
  * unless the user chose to update without the copy (`SkipCopyBeforeUpdate`).
  */
-export const migrateGuarded = Effect.fn("openDatabase.migrateGuarded")(function* (
-  loader: Migrator.Loader = migrations,
-) {
+export const migrateGuarded = Effect.fn("openDatabase.migrateGuarded")(function* (loader: Migrator.Loader = migrations) {
   const sql = yield* SqliteClient.SqliteClient;
   const stored = yield* storedMigration;
   const known = yield* knownMigration(loader);

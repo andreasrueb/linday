@@ -15,8 +15,10 @@ test("scene: the icon button that goes back is named Back", () =>
   run(
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TaskPageNoDeps, { id: "t", today: DAY });
-      s.loaded("task", Option.some({ task: { ...boardItem("t", 1).task, title: "Write report" }, days: [], entries: [] }))
-        .loaded("link", Option.none());
+      s.loaded("task", Option.some({ task: { ...boardItem("t", 1).task, title: "Write report" }, days: [], entries: [] })).loaded(
+        "link",
+        Option.none(),
+      );
       s.click(HtmlLocator.role("button", { name: "Back" })).expectExact(Router.Back);
       s.resolve(Router.Back, "navigated");
     }),

@@ -16,4 +16,3 @@ export class ShowBackupsFolder extends Command.Service<ShowBackupsFolder>()("bac
 }) {
   static readonly layer = this.toLayer(AutomaticBackups.useSync((backups) => () => backups.showFolder("backups")));
 }
-

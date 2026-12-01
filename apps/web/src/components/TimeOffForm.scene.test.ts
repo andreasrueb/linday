@@ -61,7 +61,9 @@ test("scene: a saved entry is changed under its id; a second submit while it sav
         },
         day: "2026-12-01",
       });
-      s.click(HtmlLocator.role("button", { name: "Half day" })).click(save).expectExact(SaveTimeOff);
+      s.click(HtmlLocator.role("button", { name: "Half day" }))
+        .click(save)
+        .expectExact(SaveTimeOff);
       expect(s.pending[0]?.command.args).toEqual({
         id: "t1",
         startDay: "2026-11-02",

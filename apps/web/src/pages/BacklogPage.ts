@@ -41,15 +41,7 @@ import { BacklogNoMatch } from "../components/BacklogNoMatch";
 import { CreateTaskDialog } from "../components/CreateTaskDialog";
 import { GetLinearKeys } from "../io/linear";
 import { GetWorkSchedules } from "../io/schedule";
-import {
-  CreateTask,
-  createFromSearch,
-  createSubmitted,
-  GetBacklog,
-  GetLabels,
-  reportRefusal,
-  RunCommands,
-} from "../io/tasks";
+import { CreateTask, createFromSearch, createSubmitted, GetBacklog, GetLabels, reportRefusal, RunCommands } from "../io/tasks";
 import { openTask } from "../app/routes";
 import { Icon } from "../ui/Icon";
 import { ChevronRight, Plus } from "../ui/icons";
@@ -96,7 +88,7 @@ export const BacklogPageMessage = UiSchema.TaggedEnum({
 export type BacklogPageMessage = typeof BacklogPageMessage.Type;
 
 /** `RequestedView`: the sort, grouping or filters changed; the root keeps them, shared with the drawer. */
-export const BacklogPageEvents = UiSchema.TaggedEnum({ RequestedView: { view: BacklogView } });
+const BacklogPageEvents = UiSchema.TaggedEnum({ RequestedView: { view: BacklogView } });
 
 const BacklogPageDef = Html.component({
   name: "BacklogPage",
@@ -179,21 +171,21 @@ const GroupHeader = (
       .on("click", BacklogPageMessage.ClickedToggleGroup({ groupId: group.id }))
       .children(Icon(h, ChevronRight, cn("h-3.5 w-3.5 transition-transform", !collapsed && "rotate-90"))),
     label !== null
-      ? h.div.class("flex items-center gap-1.5").children(
-          h.span.class("inline-block h-2.5 w-2.5 shrink-0 rounded-full").style({ backgroundColor: label.color }),
-          h.span.class("text-[13px] font-medium text-foreground").children(label.name),
-        )
+      ? h.div
+          .class("flex items-center gap-1.5")
+          .children(
+            h.span.class("inline-block h-2.5 w-2.5 shrink-0 rounded-full").style({ backgroundColor: label.color }),
+            h.span.class("text-[13px] font-medium text-foreground").children(label.name),
+          )
       : h.span.class("text-[13px] font-medium text-foreground").children(name),
     h.span.class("text-[11px] text-muted-foreground").children(String(group.tasks.length)),
     canCreate &&
       h.button
-      .attrs({ type: "button", "aria-label": "Add task", title: `Add a task to ${name}` })
-      // Shown on hover, and on focus: a keyboard reaches it too.
-      .class(
-        cn(control, "ml-auto opacity-0 transition-opacity group-hover/header:opacity-100 focus-visible:opacity-100"),
-      )
-      .on("click", BacklogPageMessage.ClickedAddTask({ labelId: label?.id ?? null }))
-      .children(Icon(h, Plus, "h-3.5 w-3.5")),
+        .attrs({ type: "button", "aria-label": "Add task", title: `Add a task to ${name}` })
+        // Shown on hover, and on focus: a keyboard reaches it too.
+        .class(cn(control, "ml-auto opacity-0 transition-opacity group-hover/header:opacity-100 focus-visible:opacity-100"))
+        .on("click", BacklogPageMessage.ClickedAddTask({ labelId: label?.id ?? null }))
+        .children(Icon(h, Plus, "h-3.5 w-3.5")),
   );
 };
 
@@ -203,8 +195,15 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
   }
   const { today, view, canCreate } = h.props;
   const { all, keys, visible, groups } = listOf(h.queries, view, model.query);
-  const workdayMinutes = workdayMinutesOn(AsyncResult.getOrElse(h.queries.schedules, () => NO_VERSIONS), today);
-  const choices = labelChoices(all, AsyncResult.getOrElse(h.queries.labels, () => NO_LABELS), view.labels);
+  const workdayMinutes = workdayMinutesOn(
+    AsyncResult.getOrElse(h.queries.schedules, () => NO_VERSIONS),
+    today,
+  );
+  const choices = labelChoices(
+    all,
+    AsyncResult.getOrElse(h.queries.labels, () => NO_LABELS),
+    view.labels,
+  );
 
   const { drag } = model;
   const landing = pendingLanding(drag, idsIn(groups));
@@ -247,8 +246,7 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
                   today,
                   linearKey: keys.get(task.id) ?? null,
                   query: model.query,
-                  estimate:
-                    task.estimateMinutes === null ? null : formatEstimate(task.estimateMinutes, workdayMinutes),
+                  estimate: task.estimateMinutes === null ? null : formatEstimate(task.estimateMinutes, workdayMinutes),
                   look: "row",
                 },
                 onEmit: { Clicked: () => BacklogPageMessage.ClickedTask({ taskId: task.id }) },
@@ -261,12 +259,14 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
 
   return h.div.class("flex h-full flex-col").children(
     h.div.class("flex items-center gap-3 border-b px-4 py-2").children(
-      h.div.class("flex shrink-0 items-center gap-2").children(
-        h.h1.class("text-[13px] font-semibold text-foreground").children("Backlog"),
-        h.span
-          .class("text-[11px] tabular-nums text-muted-foreground")
-          .children(visible.length === all.length ? String(all.length) : `${visible.length} of ${all.length}`),
-      ),
+      h.div
+        .class("flex shrink-0 items-center gap-2")
+        .children(
+          h.h1.class("text-[13px] font-semibold text-foreground").children("Backlog"),
+          h.span
+            .class("text-[11px] tabular-nums text-muted-foreground")
+            .children(visible.length === all.length ? String(all.length) : `${visible.length} of ${all.length}`),
+        ),
       BacklogFilterBar(h, {
         props: {
           view,
@@ -291,10 +291,10 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
       // Always shown, grouped or not: a group's own "+" appears only on hover or focus.
       canCreate &&
         h.button
-        .attrs({ type: "button", "aria-label": "New task", title: "New task (C)" })
-        .class("shrink-0 rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground")
-        .on("click", BacklogPageMessage.ClickedAddTask({ labelId: null }))
-        .children(Icon(h, Plus, "size-4")),
+          .attrs({ type: "button", "aria-label": "New task", title: "New task (C)" })
+          .class("shrink-0 rounded p-1 text-muted-foreground hover:bg-accent/60 hover:text-foreground")
+          .on("click", BacklogPageMessage.ClickedAddTask({ labelId: null }))
+          .children(Icon(h, Plus, "size-4")),
     ),
     model.error !== null &&
       h.p
@@ -305,9 +305,7 @@ const backlogPageView = BacklogPageDef.view((h, model) => {
       view.grouped
         ? groups.map((group) => {
             const collapsed = model.collapsed.includes(group.id);
-            return h.div
-              .key(group.id)
-              .children(GroupHeader(h, { group, collapsed, canCreate }), !collapsed && rows(group));
+            return h.div.key(group.id).children(GroupHeader(h, { group, collapsed, canCreate }), !collapsed && rows(group));
           })
         : groups.map((group) => h.div.key(group.id).children(rows(group))),
       all.length === 0 &&
@@ -367,9 +365,7 @@ const judgeDrop = (
   return {
     // A sorted list opened no gap.
     drag: $.props.view.sort === "manual" ? droppedOnGap($.model.drag, taskId, idsIn(groups)) : dropped($.model.drag),
-    commands: [
-      RunCommands.make({ commands }).pipe(reportRefusal((reason) => BacklogPageMessage.FailedMove({ reason }))),
-    ],
+    commands: [RunCommands.make({ commands }).pipe(reportRefusal((reason) => BacklogPageMessage.FailedMove({ reason })))],
   };
 };
 
@@ -392,8 +388,7 @@ export const BacklogPageNoDeps = BacklogPageDef.make({
   update: {
     RequestedQuery: ($, { query }) => $.evolve({ query }),
     RequestedViewFromFilterBar: ($, { view }) => $.emit(BacklogPageEvents.RequestedView({ view })),
-    ClickedToggleGroup: ($, { groupId }) =>
-      $.evolve({ collapsed: (collapsed) => toggled(collapsed, groupId) }),
+    ClickedToggleGroup: ($, { groupId }) => $.evolve({ collapsed: (collapsed) => toggled(collapsed, groupId) }),
     ClickedAddTask: ($, { labelId }) => $.evolve({ creating: { labelId } }),
     RequestedCloseCreateTask: ($) => $.evolve({ creating: null }),
     SubmittedCreateTask: ($, submitted) =>
@@ -423,8 +418,7 @@ export const BacklogPageNoDeps = BacklogPageDef.make({
     },
     DraggedIntoGroup: ($, { groupId, count }) => $.evolve({ drag: (drag) => enteredList(drag, groupId, count) }),
     DraggedIntoRow: ($, { groupId, index }) => $.evolve({ drag: (drag) => enteredTask(drag, groupId, index) }),
-    DraggedOverRow: ($, { groupId, index, lowerHalf }) =>
-      $.evolve({ drag: (drag) => overTask(drag, groupId, index, lowerHalf) }),
+    DraggedOverRow: ($, { groupId, index, lowerHalf }) => $.evolve({ drag: (drag) => overTask(drag, groupId, index, lowerHalf) }),
     DraggedOutOfGroup: ($, { groupId }) => $.evolve({ drag: (drag) => leftList(drag, groupId) }),
     StartedDraggingRow: ($, { taskId, groupId }) => $.evolve({ drag: (drag) => dragStarted(drag, taskId, groupId) }),
     EndedDraggingRow: ($) => $.evolve({ drag: dragEnded }),

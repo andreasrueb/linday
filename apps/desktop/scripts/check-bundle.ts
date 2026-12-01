@@ -22,7 +22,9 @@ if (!files.some((file) => file.path === "main.js") || !files.some((file) => file
 const found = testCodeIn(files);
 if (found.length > 0) {
   for (const { path: file, marker } of found) process.stderr.write(`check-bundle: dist/${file} contains "${marker}".\n`);
-  process.stderr.write("check-bundle: this is a test build (LINDAY_TEST_BUILD or VITE_LINDAY_E2E_UPGRADE); build again without.\n");
+  process.stderr.write(
+    "check-bundle: this is a test build (LINDAY_TEST_BUILD or VITE_LINDAY_E2E_UPGRADE); build again without.\n",
+  );
   process.exit(1);
 }
 process.stdout.write(`check-bundle: no test code in ${files.length} files.\n`);

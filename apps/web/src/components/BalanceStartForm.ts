@@ -25,7 +25,7 @@ import { AlertTriangle } from "../ui/icons";
 import { ReadHistoryButton } from "./ReadHistoryButton";
 import { compactFieldClass } from "../ui/Input";
 
-export const BalanceStartFormMessage = UiSchema.TaggedEnum({
+const BalanceStartFormMessage = UiSchema.TaggedEnum({
   ChoseMode: { mode: BalanceStartMode },
   UpdatedFirstDay: { value: Schema.String },
   UpdatedKnownDay: { value: Schema.String },
@@ -66,12 +66,7 @@ const balanceStartFormView = BalanceStartFormDef.view((h, { draft, error, saving
   // Working days from the start up to the first known one (or yesterday), which would count as not worked.
   const unknown = unknownWorkdays({ firstDay, knownFrom, today, versions, timeOff });
 
-  const option = (
-    mode: BalanceStartMode,
-    title: string,
-    text: string,
-    fields?: View.Content<BalanceStartFormMessage, never>,
-  ) =>
+  const option = (mode: BalanceStartMode, title: string, text: string, fields?: View.Content<BalanceStartFormMessage, never>) =>
     h.div
       .key(mode)
       .class(cn("border-b px-3 py-2.5 last:border-b-0", draft.mode === mode && "bg-primary/[0.04]"))

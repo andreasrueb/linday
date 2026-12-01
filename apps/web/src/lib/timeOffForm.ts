@@ -40,7 +40,7 @@ export const timeOffDraftOf = (entry: TimeOff): TimeOffDraft => ({
   kind: entry.kind,
 });
 
-export interface TimeOffToSave {
+interface TimeOffToSave {
   readonly startDay: string;
   readonly endDay: string;
   readonly portion: TimeOffPortion;

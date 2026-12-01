@@ -1,7 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import type { TaskStatus } from "@linday/shared";
 import type { LinearIssue, LinearStartedState } from "./LinearApi";
-import { type HandOffChoices, handOffStateIds, isMine, type Link, type LocalTask, type Phase, planFollow, planSync, type RemoteSnapshot, taskIdOf } from "./plan";
+import {
+  type HandOffChoices,
+  handOffStateIds,
+  isMine,
+  type Link,
+  type LocalTask,
+  type Phase,
+  planFollow,
+  planSync,
+  type RemoteSnapshot,
+  taskIdOf,
+} from "./plan";
 
 const ME = "user-me";
 
@@ -62,15 +73,20 @@ const link = (n: number, phase: Phase, state: Link["state"] = "linked"): Link =>
 
 const local = (n: number, status: TaskStatus, overrides: Partial<LocalTask> = {}): [string, LocalTask] => [
   taskIdOf(`issue-${n}`),
-  { title: `Issue ${n}`, description: null, status, running: false, tracked: status !== "ready", presence: "listed", ...overrides },
+  {
+    title: `Issue ${n}`,
+    description: null,
+    status,
+    running: false,
+    tracked: status !== "ready",
+    presence: "listed",
+    ...overrides,
+  },
 ];
 
 /** What the candidates query returns of `issues`: mine or unassigned in a picked team, unstarted or started. */
 const inScope = (issues: ReadonlyArray<LinearIssue>, unassignedTeamIds: ReadonlyArray<string>) =>
-  issues.filter(
-    (i) =>
-      isMine(i, ME, new Set(unassignedTeamIds)) && (i.state.type === "unstarted" || i.state.type === "started"),
-  );
+  issues.filter((i) => isMine(i, ME, new Set(unassignedTeamIds)) && (i.state.type === "unstarted" || i.state.type === "started"));
 
 const plan = (input: {
   candidates?: LinearIssue[];
@@ -117,9 +133,7 @@ test("issues in scope become tasks; issues waiting in the hand-off state do not"
       issueId: "issue-1",
       identifier: "ENG-1",
       taskId: "linear:issue-1",
-      commands: [
-        { _tag: "CreateTask", id: "linear:issue-1", title: "Issue 1", description: "Export invoices as CSV" },
-      ],
+      commands: [{ _tag: "CreateTask", id: "linear:issue-1", title: "Issue 1", description: "Export invoices as CSV" }],
       link: {
         _tag: "Put",
         remote: snapshot(1, "open", { stateName: S.ready.name, description: "Export invoices as CSV" }),
@@ -285,7 +299,6 @@ test("a booked task stays while its issue is not mine, even before Everhour's ti
   expect(steps).toEqual([]);
 });
 
-
 describe("where work ends in a team", () => {
   // OPS has Linear's default workflow: one started state.
   const OPS = {
@@ -301,7 +314,10 @@ describe("where work ends in a team", () => {
     steps.filter((step) => step.commands.some((command) => command._tag === "CreateTask")).map((step) => step.identifier);
 
   test("each team's started state from which on an issue is handed off, per choice", () => {
-    const web = [started({ id: "web-dev", name: "In Progress" }, "web", 1), started({ id: "web-testing", name: "Testing" }, "web", 2)];
+    const web = [
+      started({ id: "web-dev", name: "In Progress" }, "web", 1),
+      started({ id: "web-testing", name: "Testing" }, "web", 2),
+    ];
     const all = [...both, ...web];
     const ids = (choices: HandOffChoices, states = all) => [...handOffStateIds(states, choices)].sort();
     // Automatic: the last of two or more; a team with one has none.
@@ -368,8 +384,8 @@ describe("where work ends in a team", () => {
 
   test("an issue Everhour has time on is finished at once only when past its team's hand-off", () => {
     const follow = (state: LinearIssue["state"], handOff: HandOffChoices = {}) =>
-      planFollow({ issues: [opsIssue(4, state)], startedStates: both, handOff, links: [], tasks: new Map() }).flatMap(
-        (step) => step.commands.map((command) => command._tag),
+      planFollow({ issues: [opsIssue(4, state)], startedStates: both, handOff, links: [], tasks: new Map() }).flatMap((step) =>
+        step.commands.map((command) => command._tag),
       );
     expect(follow(OPS.dev)).toEqual(["CreateTask"]);
     expect(follow(OPS.dev, { ops: { stateId: OPS.dev.id } })).toEqual(["CreateTask", "Finish"]);

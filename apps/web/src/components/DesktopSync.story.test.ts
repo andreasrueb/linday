@@ -44,9 +44,7 @@ test("story: a pause or continue from the menu bar runs for that task, and a ref
       s.loaded("lastWorked", null).loaded("keys", keys).loaded("running", running);
       s.resolve(ShowContinueOfferInMenuBar, Component.noop).resolve(ShowTimerInMenuBar, Component.noop);
 
-      s.subscription("pauseRequests", DesktopSyncMessage.RequestedPauseFromMenuBar({ taskId: "t1" })).expectExact(
-        RunCommand,
-      );
+      s.subscription("pauseRequests", DesktopSyncMessage.RequestedPauseFromMenuBar({ taskId: "t1" })).expectExact(RunCommand);
       expect(s.pending[0]?.command.args).toEqual({ command: { _tag: "Pause", taskId: "t1" } });
       // Stopped meanwhile: refused, and the menu bar is already up to date.
       s.fail(RunCommand, new CommandRejected({ reason: { _tag: "NotRunning", taskId: "t1" } })).expectNone();

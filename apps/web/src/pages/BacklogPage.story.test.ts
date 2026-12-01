@@ -51,9 +51,9 @@ test("story: a row dropped into another group while searching goes after the vis
       const s = yield* page;
       // "r" hides "Fix the fence": above "Call the plumber" in Home nothing is shown, so the row goes to the top.
       s.send(BacklogPageMessage.RequestedQuery({ query: "r" }));
-      s.send(
-        BacklogPageMessage.DroppedOnRow({ taskId: "w2", groupId: "home", onTaskId: "h2", lowerHalf: false }),
-      ).expectExact(RunCommands);
+      s.send(BacklogPageMessage.DroppedOnRow({ taskId: "w2", groupId: "home", onTaskId: "h2", lowerHalf: false })).expectExact(
+        RunCommands,
+      );
       expect(s.pending[0]?.command.args).toEqual({
         commands: [
           { _tag: "ReorderTask", taskId: "w2", afterTaskId: null },

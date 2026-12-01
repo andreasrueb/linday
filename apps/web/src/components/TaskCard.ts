@@ -35,16 +35,20 @@ export const TaskCard = <M>(
       "group cursor-pointer rounded-lg border border-border bg-card p-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-shadow hover:shadow-[0_2px_8px_rgba(0,0,0,0.08)]",
     )
     .children(
-      h.div.class("flex items-start gap-2").children(
-        StatusBadge(h, card.badge, { className: "mt-0.5" }),
-        h.span.class("min-w-0 flex-1 text-[13px] font-medium leading-snug text-foreground").children(
-          issueKey !== undefined &&
-            h.span
-              .class("mr-1.5 whitespace-nowrap font-mono text-[11px] font-normal text-muted-foreground")
-              .children(issueKey),
-          task.title,
+      h.div
+        .class("flex items-start gap-2")
+        .children(
+          StatusBadge(h, card.badge, { className: "mt-0.5" }),
+          h.span
+            .class("min-w-0 flex-1 text-[13px] font-medium leading-snug text-foreground")
+            .children(
+              issueKey !== undefined &&
+                h.span
+                  .class("mr-1.5 whitespace-nowrap font-mono text-[11px] font-normal text-muted-foreground")
+                  .children(issueKey),
+              task.title,
+            ),
         ),
-      ),
       hasMeta &&
         h.div.class("mt-2 flex items-center gap-2 pl-[22px]").children(
           note !== undefined &&

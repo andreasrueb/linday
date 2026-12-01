@@ -13,7 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type { BalanceData } from "@/data/Reads";
 import { runBookedSeconds } from "@/integrations/everhour/plan";
-import { mondayOf } from "@/integrations/everhour/status";
+import { mondayOf } from "@/lib/time";
 import { formatHours, parseHours } from "@/lib/schedule";
 import { addDays } from "@/lib/time";
 
@@ -32,9 +32,7 @@ export const workedByDay = (data: BalanceData): Map<string, number> =>
   new Map(
     data.worked.map((row) => [
       row.day,
-      data.everhour && row.everhourSeconds !== null
-        ? Math.round(row.everhourSeconds / 60)
-        : Math.round(row.trackedMs / 60_000),
+      data.everhour && row.everhourSeconds !== null ? Math.round(row.everhourSeconds / 60) : Math.round(row.trackedMs / 60_000),
     ]),
   );
 

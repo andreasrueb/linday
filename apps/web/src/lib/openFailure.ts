@@ -13,15 +13,7 @@ import { formatDate } from "./format";
  * - `corrupt`: the database file is damaged (also when found so while copying it before an update)
  * - `unknown`: anything else, such as the day change dying at launch
  */
-export const OpenFailureKind = Schema.Literals([
-  "elsewhere",
-  "storage",
-  "newer",
-  "migration",
-  "backup",
-  "corrupt",
-  "unknown",
-]);
+export const OpenFailureKind = Schema.Literals(["elsewhere", "storage", "newer", "migration", "backup", "corrupt", "unknown"]);
 export type OpenFailureKind = typeof OpenFailureKind.Type;
 
 /** SQLite's result codes for a damaged file and for a file that is no database. */
@@ -64,7 +56,7 @@ export const openFailureOf = (cause: Cause.Cause<unknown>): OpenFailureKind => {
  * Why the data may not open, for the app that runs: the desktop app's data is
  * held by one window at a time, a browser's by one tab.
  */
-export const openElsewhereText = (inDesktop: boolean): string =>
+const openElsewhereText = (inDesktop: boolean): string =>
   inDesktop
     ? "Linday may already be open in another window or another copy of the app. Close it, then retry."
     : "Linday may already be open in another tab or window of this browser. Close it, then retry.";

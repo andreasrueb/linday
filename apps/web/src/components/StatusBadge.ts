@@ -15,8 +15,7 @@ const GREY = "#9CA3AF";
 
 /** The icon's shapes, drawn in a 14 by 14 box. */
 const shapes = <M>(h: Html.H<M>, status: BadgeStatus) => {
-  const ring = (stroke: string) =>
-    h.circle.attrs({ cx: "7", cy: "7", r: "5.5", stroke, "stroke-width": "1.5" });
+  const ring = (stroke: string) => h.circle.attrs({ cx: "7", cy: "7", r: "5.5", stroke, "stroke-width": "1.5" });
   switch (status) {
     case "backlog":
       return [ring(GREY).attr("stroke-dasharray", "3 2")];

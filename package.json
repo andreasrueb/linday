@@ -15,7 +15,9 @@
     "test": "bun run --cwd packages/shared test && bun run --cwd apps/web test && bun run --cwd apps/desktop test",
     "test:e2e": "bun run --cwd apps/web test:e2e",
     "test:e2e:desktop": "bun run --cwd apps/desktop test:e2e",
-    "check": "bun run --cwd apps/web check && bun run --cwd packages/shared check && bun run --cwd apps/desktop check"
+    "check": "bun run --cwd apps/web check && bun run --cwd packages/shared check && bun run --cwd apps/desktop check",
+    "lint": "biome lint .",
+    "format": "biome format --write ."
   },
   "workspaces": [
     "apps/*",
@@ -23,5 +25,8 @@
   ],
   "overrides": {
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@22128c6"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9"
   }
 }

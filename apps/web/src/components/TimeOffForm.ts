@@ -11,7 +11,7 @@ import { Button } from "../ui/Button";
 import { compactFieldClass } from "../ui/Input";
 import { Segmented } from "../ui/Segmented";
 
-export const TimeOffFormMessage = UiSchema.TaggedEnum({
+const TimeOffFormMessage = UiSchema.TaggedEnum({
   UpdatedFirstDay: { value: Schema.String },
   UpdatedLastDay: { value: Schema.String },
   ChosePortion: { portion: TimeOffPortion },

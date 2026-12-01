@@ -13,6 +13,18 @@ import * as Schema from "effect/Schema";
 
 export const EVERHOUR = "everhour";
 
+/** The ids of the entries a pull writes: `everhour:<task>:<day>`. */
+export const PULLED_PREFIX = `${EVERHOUR}:`;
+export const pulledEntryId = (taskId: string, day: string) => `${PULLED_PREFIX}${taskId}:${day}`;
+
+/**
+ * The linday task made for an Everhour task linday had none for, when its
+ * timer runs (a shared meeting ticket nobody assigned to the user). Stable,
+ * so the same Everhour task always gets the same linday task.
+ */
+export const followedTaskId = (everhourTaskId: string) => `${PULLED_PREFIX}${everhourTaskId}`;
+export const isFollowedTask = (taskId: string) => taskId.startsWith(PULLED_PREFIX);
+
 /**
  * The Linear key at the end of an Everhour task name: `Title [WEB-241]`, or a
  * sub-issue `Title [WEB-24 > WEB-21]` (its own key first). The custom field
@@ -31,7 +43,7 @@ export const EverhourTaskRef = Schema.Struct({
 });
 export type EverhourTaskRef = typeof EverhourTaskRef.Type;
 
-export type KeyMatch =
+type KeyMatch =
   | { readonly _tag: "Found"; readonly task: EverhourTaskRef }
   | { readonly _tag: "Missing" }
   | { readonly _tag: "Ambiguous"; readonly tasks: ReadonlyArray<EverhourTaskRef> };
@@ -63,7 +75,7 @@ export const localSeconds = (ms: number): number => Math.ceil(ms / 60_000) * 60;
  * linday's to send, as Everhour's timer books only from its own start. Whole
  * minutes, rounded down: the timer's run is rounded up and covers the rest.
  */
-export const earlySeconds = (lindayStartMs: number, everhourStartMs: number): number =>
+const earlySeconds = (lindayStartMs: number, everhourStartMs: number): number =>
   Math.floor(Math.max(0, everhourStartMs - lindayStartMs) / 60_000) * 60;
 
 /**
@@ -157,9 +169,11 @@ export const pendingOutcome = (
   return mine.length === 1 && mine[0]!.time === pending.deltaS ? "arrived" : "unknown";
 };
 
+/** A correction sent this long before its answer was lost still counts when found in the history (clock skew). */
+export const PENDING_SLACK_MS = 5 * 60_000;
+
 /** A UTC instant as Everhour writes it (`2026-11-12 16:16:19`). */
-export const everhourStamp = (ms: number): string =>
-  DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0, 19).replace("T", " ");
+export const everhourStamp = (ms: number): string => DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(0, 19).replace("T", " ");
 
 /** Everhour's UTC text (`2026-11-12 16:16:19`) as epoch milliseconds, or `null` if it is not one. */
 export const parseEverhourStamp = (stamp: string): number | null => {
@@ -189,4 +203,84 @@ export const changedDays = (events: ReadonlyArray<DomainEvent>): ReadonlyArray<{
     }
   }
   return [...days.values()];
+};
+
+/**
+ * What the timer runs mean for corrections. `busy`: tasks whose run is being
+ * started or stopped, which wait until it is settled. `early`: per task and
+ * day (`task|day`), the part of linday's timer before Everhour's, which is
+ * linday's to send while Everhour's timer runs.
+ */
+export const runShares = (
+  runs: ReadonlyArray<{
+    readonly taskId: string;
+    readonly startedAtMs: number;
+    readonly phase: string;
+    readonly day: string | null;
+    readonly startedAt: string | null;
+  }>,
+) => {
+  const busy = new Set<string>();
+  const early = new Map<string, number>();
+  for (const runRow of runs) {
+    const everhourStartMs = runRow.startedAt === null ? null : parseEverhourStamp(runRow.startedAt);
+    if (runRow.phase === "running" && runRow.day !== null && everhourStartMs !== null) {
+      const key = `${runRow.taskId}|${runRow.day}`;
+      early.set(key, (early.get(key) ?? 0) + earlySeconds(runRow.startedAtMs, everhourStartMs));
+    } else {
+      busy.add(runRow.taskId);
+    }
+  }
+  return { busy, early };
+};
+
+/**
+ * How long a day Everhour refused waits before it is sent again: a completed
+ * task may be reopened or a lock lifted, which Everhour does not tell linday.
+ * The wait doubles with each refusal in a row, up to the longest.
+ */
+const RETRY_FIRST_MS = 60 * 60_000;
+const RETRY_LONGEST_MS = 24 * 60 * 60_000;
+
+/**
+ * When a day refused `refusals` times in a row is sent again; `null` for a day
+ * Everhour closed for good (`dateLocked`), which only the user sends again.
+ */
+export const retryAtMs = (nowMs: number, refusals: number, reason: string): number | null =>
+  reason === "dateLocked" ? null : nowMs + Math.min(RETRY_LONGEST_MS, RETRY_FIRST_MS * 2 ** Math.min(refusals - 1, 16));
+
+/** What the user reads on a day Everhour refused. */
+export const refusalNote = (error: { readonly reason: string; readonly message: string }) =>
+  error.reason === "dateLocked"
+    ? `Everhour no longer takes changes on this day: ${error.message}`
+    : error.reason === "locked"
+      ? `Everhour has locked this day: ${error.message}`
+      : `Everhour refused the change: ${error.message}`;
+
+/** What the user reads on a day whose correction's answer was lost and the history cannot settle. */
+export const lostNote = (deltaS: number) =>
+  `Linday cannot tell whether Everhour got its last change of this day (${deltaS > 0 ? "+" : "-"}${Math.round(
+    Math.abs(deltaS) / 60,
+  )} min). Check the day in Everhour: if the change is there, choose Leave it; if not, Try again.`;
+
+/** What the user reads on a day whose timer run's booking could not be read. */
+export const unreadRunNote =
+  "Linday could not read what Everhour's timer booked on this day. Check the day in Everhour: if the run is there, choose Leave it; if not, Try again.";
+
+/**
+ * Where time taken back comes off: the Everhour task it was booked to.
+ * First the task booked to now (with the time that has no place yet),
+ * then the others, most first (`shares` are in that order). `null` when
+ * nothing is booked anywhere.
+ */
+export const takeBackFrom = (
+  shares: ReadonlyArray<{ readonly everhourTaskId: string; readonly bookedS: number }>,
+  everhourTaskId: string,
+  bookedS: number,
+): { readonly everhourTaskId: string; readonly availableS: number } | null => {
+  const placed = shares.reduce((sum, share) => sum + share.bookedS, 0);
+  const here = (shares.find((share) => share.everhourTaskId === everhourTaskId)?.bookedS ?? 0) + Math.max(0, bookedS - placed);
+  if (here > 0) return { everhourTaskId, availableS: here };
+  const elsewhere = shares.find((share) => share.everhourTaskId !== everhourTaskId && share.bookedS > 0);
+  return elsewhere === undefined ? null : { everhourTaskId: elsewhere.everhourTaskId, availableS: elsewhere.bookedS };
 };

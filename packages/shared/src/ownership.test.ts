@@ -91,7 +91,11 @@ test("time owned by an integration cannot be edited or deleted by the user, but 
   expect([
     rejection({ _tag: "DeleteTimeEntry", entryId: "e1" }, ctx, env(NOW)),
     rejection(
-      { _tag: "EditTimeEntry", entryId: "e1", time: { _tag: "Interval", startedAtMs: at("2026-11-02T09:00"), endedAtMs: at("2026-11-02T09:30") } },
+      {
+        _tag: "EditTimeEntry",
+        entryId: "e1",
+        time: { _tag: "Interval", startedAtMs: at("2026-11-02T09:00"), endedAtMs: at("2026-11-02T09:30") },
+      },
       ctx,
       env(NOW),
     ),

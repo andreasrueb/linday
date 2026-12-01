@@ -22,29 +22,13 @@ import {
   pendingLanding,
 } from "@/lib/dragState";
 import { workdayMinutesOn } from "@/lib/schedule";
-import {
-  dragData,
-  DRAWER_LIST,
-  type DrawerDrop,
-  type DrawerTarget,
-  drawerDrop,
-  drawerGap,
-  TASK_TYPE,
-} from "../board/drop";
+import { dragData, DRAWER_LIST, type DrawerDrop, type DrawerTarget, drawerDrop, drawerGap, TASK_TYPE } from "../board/drop";
 import { EVERY_MINUTE } from "@/lib/tick";
 import { GetNow } from "../app/clock";
 import { MoveOnBoard } from "../io/board";
 import { GetLinearKeys } from "../io/linear";
 import { GetWorkSchedules } from "../io/schedule";
-import {
-  CreateTask,
-  createFromSearch,
-  createSubmitted,
-  GetBacklog,
-  GetLabels,
-  reportRefusal,
-  RunCommand,
-} from "../io/tasks";
+import { CreateTask, createFromSearch, createSubmitted, GetBacklog, GetLabels, reportRefusal, RunCommand } from "../io/tasks";
 import { AppRoute, openTask } from "../app/routes";
 import { DropGap } from "../ui/DropGap";
 import { Icon } from "../ui/Icon";
@@ -89,7 +73,7 @@ export const BacklogDrawerMessage = UiSchema.TaggedEnum({
 export type BacklogDrawerMessage = typeof BacklogDrawerMessage.Type;
 
 /** `RequestedView`: the sort or filters changed; the root keeps them, shared with the backlog list. */
-export const BacklogDrawerEvents = UiSchema.TaggedEnum({ RequestedView: { view: BacklogView } });
+const BacklogDrawerEvents = UiSchema.TaggedEnum({ RequestedView: { view: BacklogView } });
 
 const BacklogDrawerDef = Html.component({
   name: "BacklogDrawer",
@@ -143,127 +127,136 @@ const tasksOf = (
 const backlogDrawerView = BacklogDrawerDef.view((h, model) => {
   const { today, view } = h.props;
   const { all, keys, visible } = tasksOf(h.queries, view, model.query);
-  const workdayMinutes = workdayMinutesOn(AsyncResult.getOrElse(h.queries.schedules, () => NO_VERSIONS), today);
-  const choices = labelChoices(all, AsyncResult.getOrElse(h.queries.labels, () => []), view.labels);
+  const workdayMinutes = workdayMinutesOn(
+    AsyncResult.getOrElse(h.queries.schedules, () => NO_VERSIONS),
+    today,
+  );
+  const choices = labelChoices(
+    all,
+    AsyncResult.getOrElse(h.queries.labels, () => []),
+    view.labels,
+  );
   const { drag } = model;
   const over = drag.over !== null;
   const shownIds = visible.map((task) => task.id);
   const gap = drawerGap(drag, visible, view.sort);
   const landing = pendingLanding(drag, () => shownIds);
 
-  return h.aside.attr("aria-label", "Backlog").class("flex w-72 shrink-0 flex-col border-l bg-sidebar").children(
-    // One row: the top bar button already names the drawer and counts the backlog.
-    h.div.class("flex items-center gap-1 border-b px-2 py-2").children(
-      BacklogFilterBar(h, {
-        props: {
-          view,
-          query: model.query,
-          total: all.length,
-          shown: visible.length,
-          labels: choices.labels,
-          noLabel: choices.noLabel,
-          hasSources: keys.size > 0 || view.sources.length > 0,
-          count: true,
-          placeholder: "Search backlog",
-          grouping: false,
-          side: "left",
-          className: "flex-1",
-        },
-        onEmit: {
-          RequestedQuery: ({ query }) => BacklogDrawerMessage.RequestedQuery({ query }),
-          RequestedView: ({ view }) => BacklogDrawerMessage.RequestedViewFromFilterBar({ view }),
-        },
-      }),
-      h.a
-        .attrs({
-          href: AppRoute.print(AppRoute.Backlog()),
-          "aria-label": "Open the backlog list",
-          title: "Open as a list, grouped by label",
-        })
-        .class("rounded p-1 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")
-        .children(Icon(h, Maximize2, "size-3.5")),
-      h.props.canCreate &&
-        h.button
-          .attrs({ type: "button", "aria-label": "Add task" })
-          .class("rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")
-          .on("click", BacklogDrawerMessage.ClickedAddTask())
-          .children(Icon(h, Plus, "size-4")),
-    ),
-    model.error !== null &&
-      h.p.attr("role", "alert").class("px-3 py-1.5 text-[12px] text-destructive").children(model.error),
-    h.div
-      .class("min-h-0 flex-1 overflow-y-auto p-2 transition-colors", over && "bg-accent/30")
-      .dropTarget({ accepts: [TASK_TYPE], dropEffect: "move" })
-      .on("drop", ({ data }) => BacklogDrawerMessage.DroppedBelowRows(dragData(data)))
-      .on("dragenter", BacklogDrawerMessage.DraggedIntoDrawer({ count: visible.length }))
-      .on("dragleave", BacklogDrawerMessage.DraggedOutOfDrawer())
-      .children(
-        all.length === 0 &&
-          !over &&
-          h.p
-            .class("px-2 py-6 text-center text-[12px] text-muted-foreground")
-            .children(
-              h.props.canCreate
-                ? "Nothing in the backlog. Add a task with +, or drop one here from a day to unplan it."
-                : "Nothing in the backlog. Your Linear issues appear here after the next sync; drop a task here from a day to unplan it.",
-            ),
-        all.length > 0 &&
-          visible.length === 0 &&
-          !over &&
-          BacklogNoMatch(h, {
-            query: model.query,
+  return h.aside
+    .attr("aria-label", "Backlog")
+    .class("flex w-72 shrink-0 flex-col border-l bg-sidebar")
+    .children(
+      // One row: the top bar button already names the drawer and counts the backlog.
+      h.div.class("flex items-center gap-1 border-b px-2 py-2").children(
+        BacklogFilterBar(h, {
+          props: {
             view,
-            onCreate: h.props.canCreate ? (title) => BacklogDrawerMessage.ClickedCreateFromSearch({ title }) : null,
-            creating: model.searchCreate._tag === "Creating",
-            onClearFilters: BacklogDrawerMessage.ClickedClearFilters(),
-            className: "py-6",
-          }),
-        visible.map((task, index) => {
-          const key = keys.get(task.id);
-          return h.div
-            .key(task.id)
-            .class("pb-1", drag.source?.taskId === task.id && "drag-source", landing === task.id && "hidden")
-            .draggable({ [TASK_TYPE]: task.id }, { effectAllowed: "move" })
-            .on("dragstart", BacklogDrawerMessage.StartedDraggingRow({ taskId: task.id }))
-            .on("dragend", BacklogDrawerMessage.EndedDraggingRow())
-            .dropTarget({ accepts: [TASK_TYPE], dropEffect: "move" })
-            .on("drop", ({ data, y, height }) =>
-              BacklogDrawerMessage.DroppedOnRow({ ...dragData(data), onTaskId: task.id, lowerHalf: y > height / 2 }),
-            )
-            // A row is a drop target of its own: the drag leaves the list for it, but is still over the drawer.
-            .on("dragenter", BacklogDrawerMessage.DraggedIntoRow({ index }))
-            .on("dragover", ({ y, height }) =>
-              BacklogDrawerMessage.DraggedOverRow({ index, lowerHalf: y > height / 2 }),
-            )
-            .on("dragleave", BacklogDrawerMessage.DraggedOutOfDrawer())
-            .children(
-              DropGap(h, { open: gap === index, animates: animates(drag), size: "chip", at: task.id }),
-              BacklogContextMenu(h, {
-                key: task.id,
-                props: {
-                  task,
-                  today,
-                  linearKey: key ?? null,
-                  query: model.query,
-                  estimate: task.estimateMinutes === null ? null : formatEstimate(task.estimateMinutes, workdayMinutes),
-                  look: "card",
-                },
-                onEmit: { Clicked: () => BacklogDrawerMessage.ClickedTask({ taskId: task.id }) },
-              }),
-            );
+            query: model.query,
+            total: all.length,
+            shown: visible.length,
+            labels: choices.labels,
+            noLabel: choices.noLabel,
+            hasSources: keys.size > 0 || view.sources.length > 0,
+            count: true,
+            placeholder: "Search backlog",
+            grouping: false,
+            side: "left",
+            className: "flex-1",
+          },
+          onEmit: {
+            RequestedQuery: ({ query }) => BacklogDrawerMessage.RequestedQuery({ query }),
+            RequestedView: ({ view }) => BacklogDrawerMessage.RequestedViewFromFilterBar({ view }),
+          },
         }),
-        DropGap(h, { open: gap === visible.length, animates: animates(drag), size: "chip", at: "end" }),
+        h.a
+          .attrs({
+            href: AppRoute.print(AppRoute.Backlog()),
+            "aria-label": "Open the backlog list",
+            title: "Open as a list, grouped by label",
+          })
+          .class("rounded p-1 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")
+          .children(Icon(h, Maximize2, "size-3.5")),
+        h.props.canCreate &&
+          h.button
+            .attrs({ type: "button", "aria-label": "Add task" })
+            .class("rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground")
+            .on("click", BacklogDrawerMessage.ClickedAddTask())
+            .children(Icon(h, Plus, "size-4")),
       ),
-    model.creating &&
-      CreateTaskDialog(h, {
-        props: { today },
-        onEmit: {
-          Submitted: ({ title, description, estimateMinutes }) =>
-            BacklogDrawerMessage.SubmittedCreateTask({ title, description, estimateMinutes }),
-          RequestedClose: () => BacklogDrawerMessage.RequestedCloseCreateTask(),
-        },
-      }),
-  );
+      model.error !== null && h.p.attr("role", "alert").class("px-3 py-1.5 text-[12px] text-destructive").children(model.error),
+      h.div
+        .class("min-h-0 flex-1 overflow-y-auto p-2 transition-colors", over && "bg-accent/30")
+        .dropTarget({ accepts: [TASK_TYPE], dropEffect: "move" })
+        .on("drop", ({ data }) => BacklogDrawerMessage.DroppedBelowRows(dragData(data)))
+        .on("dragenter", BacklogDrawerMessage.DraggedIntoDrawer({ count: visible.length }))
+        .on("dragleave", BacklogDrawerMessage.DraggedOutOfDrawer())
+        .children(
+          all.length === 0 &&
+            !over &&
+            h.p
+              .class("px-2 py-6 text-center text-[12px] text-muted-foreground")
+              .children(
+                h.props.canCreate
+                  ? "Nothing in the backlog. Add a task with +, or drop one here from a day to unplan it."
+                  : "Nothing in the backlog. Your Linear issues appear here after the next sync; drop a task here from a day to unplan it.",
+              ),
+          all.length > 0 &&
+            visible.length === 0 &&
+            !over &&
+            BacklogNoMatch(h, {
+              query: model.query,
+              view,
+              onCreate: h.props.canCreate ? (title) => BacklogDrawerMessage.ClickedCreateFromSearch({ title }) : null,
+              creating: model.searchCreate._tag === "Creating",
+              onClearFilters: BacklogDrawerMessage.ClickedClearFilters(),
+              className: "py-6",
+            }),
+          visible.map((task, index) => {
+            const key = keys.get(task.id);
+            return (
+              h.div
+                .key(task.id)
+                .class("pb-1", drag.source?.taskId === task.id && "drag-source", landing === task.id && "hidden")
+                .draggable({ [TASK_TYPE]: task.id }, { effectAllowed: "move" })
+                .on("dragstart", BacklogDrawerMessage.StartedDraggingRow({ taskId: task.id }))
+                .on("dragend", BacklogDrawerMessage.EndedDraggingRow())
+                .dropTarget({ accepts: [TASK_TYPE], dropEffect: "move" })
+                .on("drop", ({ data, y, height }) =>
+                  BacklogDrawerMessage.DroppedOnRow({ ...dragData(data), onTaskId: task.id, lowerHalf: y > height / 2 }),
+                )
+                // A row is a drop target of its own: the drag leaves the list for it, but is still over the drawer.
+                .on("dragenter", BacklogDrawerMessage.DraggedIntoRow({ index }))
+                .on("dragover", ({ y, height }) => BacklogDrawerMessage.DraggedOverRow({ index, lowerHalf: y > height / 2 }))
+                .on("dragleave", BacklogDrawerMessage.DraggedOutOfDrawer())
+                .children(
+                  DropGap(h, { open: gap === index, animates: animates(drag), size: "chip", at: task.id }),
+                  BacklogContextMenu(h, {
+                    key: task.id,
+                    props: {
+                      task,
+                      today,
+                      linearKey: key ?? null,
+                      query: model.query,
+                      estimate: task.estimateMinutes === null ? null : formatEstimate(task.estimateMinutes, workdayMinutes),
+                      look: "card",
+                    },
+                    onEmit: { Clicked: () => BacklogDrawerMessage.ClickedTask({ taskId: task.id }) },
+                  }),
+                )
+            );
+          }),
+          DropGap(h, { open: gap === visible.length, animates: animates(drag), size: "chip", at: "end" }),
+        ),
+      model.creating &&
+        CreateTaskDialog(h, {
+          props: { today },
+          onEmit: {
+            Submitted: ({ title, description, estimateMinutes }) =>
+              BacklogDrawerMessage.SubmittedCreateTask({ title, description, estimateMinutes }),
+            RequestedClose: () => BacklogDrawerMessage.RequestedCloseCreateTask(),
+          },
+        }),
+    );
 });
 
 /** What a drop on the drawer runs: the move off a day's plan at `nowMs`, or the backlog's new order. */
@@ -304,10 +297,15 @@ const dropOn = (
   const { visible } = tasksOf($.queries, $.props.view, $.model.query);
   const result = drawerDrop(visible, taskId, from, target, $.props.view.sort);
   const drag =
-    result._tag === "Reorder"
-      ? droppedOnGap($.model.drag, taskId, () => visible.map((task) => task.id))
-      : dropped($.model.drag);
-  return { drag, commands: dropCommands(result, taskId, AsyncResult.getOrElse($.queries.now, () => 0)) };
+    result._tag === "Reorder" ? droppedOnGap($.model.drag, taskId, () => visible.map((task) => task.id)) : dropped($.model.drag);
+  return {
+    drag,
+    commands: dropCommands(
+      result,
+      taskId,
+      AsyncResult.getOrElse($.queries.now, () => 0),
+    ),
+  };
 };
 
 /**
@@ -348,8 +346,7 @@ export const BacklogDrawerNoDeps = BacklogDrawerDef.make({
     },
     DraggedIntoDrawer: ($, { count }) => $.evolve({ drag: (drag) => enteredList(drag, DRAWER_LIST, count) }),
     DraggedIntoRow: ($, { index }) => $.evolve({ drag: (drag) => enteredTask(drag, DRAWER_LIST, index) }),
-    DraggedOverRow: ($, { index, lowerHalf }) =>
-      $.evolve({ drag: (drag) => overTask(drag, DRAWER_LIST, index, lowerHalf) }),
+    DraggedOverRow: ($, { index, lowerHalf }) => $.evolve({ drag: (drag) => overTask(drag, DRAWER_LIST, index, lowerHalf) }),
     DraggedOutOfDrawer: ($) => $.evolve({ drag: (drag) => leftList(drag, DRAWER_LIST) }),
     StartedDraggingRow: ($, { taskId }) => $.evolve({ drag: (drag) => dragStarted(drag, taskId, DRAWER_LIST) }),
     EndedDraggingRow: ($) => $.evolve({ drag: dragEnded }),

@@ -53,7 +53,11 @@ const answering = (status: number, body: unknown, headers: Record<string, string
 
 const KEY = Redacted.make("everhour_test_key");
 
-const failure = <A>(status: number, call: (api: typeof EverhourApi.Service) => Effect.Effect<A, EverhourError>, headers?: Record<string, string>) =>
+const failure = <A>(
+  status: number,
+  call: (api: typeof EverhourApi.Service) => Effect.Effect<A, EverhourError>,
+  headers?: Record<string, string>,
+) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const error = yield* Effect.flip(call(yield* EverhourApi));

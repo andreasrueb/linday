@@ -10,7 +10,7 @@ import { readyBalance } from "../model/balance";
 import { AppRoute } from "../app/routes";
 import { PopoverContent } from "../ui/Popover";
 
-export const BalanceChipMessage = UiSchema.TaggedEnum({
+const BalanceChipMessage = UiSchema.TaggedEnum({
   RequestedOpenDetails: {},
   RequestedCloseDetails: {},
 });
@@ -74,16 +74,18 @@ const balanceChipView = BalanceChipDef.view((h, { open }) => {
           className: "w-72 p-3 text-[12px]",
           children: [
             h.p.class("mb-1.5 text-[12.5px] font-semibold").children("Balance"),
-            h.dl.class("grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5").children(
-              h.dt.class("text-muted-foreground").children("Through yesterday"),
-              h.dd.class("text-right tabular-nums").children(formatBalance(balance)),
-              h.dt.class("text-muted-foreground").children("Today so far"),
-              h.dd.class("text-right tabular-nums").children(formatBalance(todayMinutes)),
-              h.dt.class("text-muted-foreground").children("If you stop now"),
-              h.dd.class("text-right font-semibold tabular-nums").children(formatBalance(balance + todayMinutes)),
-              h.dt.class("text-muted-foreground").children("When today's hours are done"),
-              h.dd.class("text-right tabular-nums").children(formatBalance(balance + Math.max(0, todayMinutes))),
-            ),
+            h.dl
+              .class("grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5")
+              .children(
+                h.dt.class("text-muted-foreground").children("Through yesterday"),
+                h.dd.class("text-right tabular-nums").children(formatBalance(balance)),
+                h.dt.class("text-muted-foreground").children("Today so far"),
+                h.dd.class("text-right tabular-nums").children(formatBalance(todayMinutes)),
+                h.dt.class("text-muted-foreground").children("If you stop now"),
+                h.dd.class("text-right font-semibold tabular-nums").children(formatBalance(balance + todayMinutes)),
+                h.dt.class("text-muted-foreground").children("When today's hours are done"),
+                h.dd.class("text-right tabular-nums").children(formatBalance(balance + Math.max(0, todayMinutes))),
+              ),
             h.a
               .attr("href", AppRoute.print(AppRoute.Review()))
               .class("mt-2 inline-block text-primary hover:underline")

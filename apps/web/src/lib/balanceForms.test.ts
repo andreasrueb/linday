@@ -99,7 +99,7 @@ test("a correction needs a full date, hours that move the balance, and a reason"
   });
   expect(correctionToSave({ day: "2026-03-31", hours: "+2h", note: "  " })).toEqual({
     _tag: "Invalid",
-    message: "Say why, e.g. \"Paid out with the March salary\".",
+    message: 'Say why, e.g. "Paid out with the March salary".',
   });
   expect(correctionToSave({ day: "0002-03-31", hours: "+2h", note: "HR" })).toEqual({
     _tag: "Invalid",

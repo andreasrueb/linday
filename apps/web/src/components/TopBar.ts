@@ -33,7 +33,7 @@ const TAB_ICONS = { Today: Sun, Planning: CalendarDays, Review: BarChart3 } as c
 /** The clickable parts of the bar: the rest of it drags the desktop window. */
 const NO_DRAG = "[-webkit-app-region:no-drag]";
 
-export const TopBarMessage = UiSchema.TaggedEnum({
+const TopBarMessage = UiSchema.TaggedEnum({
   ClickedPause: { taskId: Schema.String },
   ClickedContinue: { taskId: Schema.String },
   ClickedBacklog: {},
@@ -181,9 +181,7 @@ const topBarView = TopBarDef.view((h, model) => {
             Icon(h, Inbox, "size-[14px]"),
             "Backlog",
             backlogCount > 0 &&
-              h.span
-                .class("text-[11px] font-normal tabular-nums text-sidebar-foreground/50")
-                .children(String(backlogCount)),
+              h.span.class("text-[11px] font-normal tabular-nums text-sidebar-foreground/50").children(String(backlogCount)),
           ),
         h.a
           .attrs({ href: AppRoute.print(AppRoute.Settings()), "aria-label": "Settings" })

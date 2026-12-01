@@ -125,7 +125,7 @@ export const ChartEntry = Schema.Struct({
 export type ChartEntry = typeof ChartEntry.Type;
 
 /** A day's tracked time: linday's own, and Everhour's total when it was read for the day. */
-export const WorkedDay = Schema.Struct({
+const WorkedDay = Schema.Struct({
   day: Day,
   trackedMs: Schema.Int,
   everhourSeconds: Schema.NullOr(Schema.Int),
@@ -177,7 +177,7 @@ export const OwnTimeOff = Schema.Struct({
 });
 export type OwnTimeOff = typeof OwnTimeOff.Type;
 
-export interface DayRange {
+interface DayRange {
   readonly from?: string | undefined;
   readonly to?: string | undefined;
 }
@@ -200,8 +200,7 @@ const BoardRow = Schema.Struct({ ...PlanRow.fields, entries: Schema.fromJsonStri
 const Range = Schema.Struct({ from: Day, to: Day });
 
 const byNameKey = (a: Label, b: Label) => a.nameKey.localeCompare(b.nameKey);
-const byStart = (a: TimeEntry, b: TimeEntry) =>
-  (a.startedAtMs ?? -1) - (b.startedAtMs ?? -1) || a.id.localeCompare(b.id);
+const byStart = (a: TimeEntry, b: TimeEntry) => (a.startedAtMs ?? -1) - (b.startedAtMs ?? -1) || a.id.localeCompare(b.id);
 
 const toSummary = (row: typeof SummaryRow.Type): TaskSummary => ({
   id: row.id,
@@ -525,36 +524,25 @@ export class Reads extends Context.Service<
           return yield* plannedDayRows(from);
         }),
         palette: Effect.fn("Reads.palette")(function* (today: string) {
-          return (yield* paletteRows(today)).map(
-            (row): PaletteTask => ({ ...toSummary(row), plannedDay: row.plannedDay }),
-          );
+          return (yield* paletteRows(today)).map((row): PaletteTask => ({ ...toSummary(row), plannedDay: row.plannedDay }));
         }),
-        task: Effect.fn("Reads.task")(
-          function* (id: string) {
-            const row = yield* taskRow(id);
-            if (Option.isNone(row)) return Option.none<TaskDetail>();
-            return Option.some<TaskDetail>({
-              task: toSummary(row.value),
-              days: yield* daysOfTask(id),
-              entries: yield* entriesOfTask(id),
-            });
-          },
-          snapshot,
-        ),
-        stats: Effect.fn("Reads.stats")(
-          function* (range: DayRange = {}) {
-            const days = yield* dayStats({ from: range.from ?? "0000-01-01", to: range.to ?? "9999-12-31" });
-            return { days, running: Option.getOrNull(yield* runningTimer()) };
-          },
-          snapshot,
-        ),
-        dayChart: Effect.fn("Reads.dayChart")(
-          function* (day: string) {
-            const entries = yield* chartEntries(day);
-            return { entries, running: Option.getOrNull(yield* runningTimer()) };
-          },
-          snapshot,
-        ),
+        task: Effect.fn("Reads.task")(function* (id: string) {
+          const row = yield* taskRow(id);
+          if (Option.isNone(row)) return Option.none<TaskDetail>();
+          return Option.some<TaskDetail>({
+            task: toSummary(row.value),
+            days: yield* daysOfTask(id),
+            entries: yield* entriesOfTask(id),
+          });
+        }, snapshot),
+        stats: Effect.fn("Reads.stats")(function* (range: DayRange = {}) {
+          const days = yield* dayStats({ from: range.from ?? "0000-01-01", to: range.to ?? "9999-12-31" });
+          return { days, running: Option.getOrNull(yield* runningTimer()) };
+        }, snapshot),
+        dayChart: Effect.fn("Reads.dayChart")(function* (day: string) {
+          const entries = yield* chartEntries(day);
+          return { entries, running: Option.getOrNull(yield* runningTimer()) };
+        }, snapshot),
         recentEntries: Effect.fn("Reads.recentEntries")(function* (day: string, limit = 7) {
           return yield* recentChartEntries({ day, limit });
         }),

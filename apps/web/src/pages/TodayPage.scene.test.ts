@@ -77,7 +77,12 @@ test("scene: time booked in Everhour on work outside the list shows as done with
   run(
     Effect.gen(function* () {
       const planning = boardItem("p", 5, { status: "started" });
-      const booked: BoardItem = { ...planning, kind: "worked", trackedOnDayMs: 3_600_000, task: { ...planning.task, title: "Planning", presence: "booked" } };
+      const booked: BoardItem = {
+        ...planning,
+        kind: "worked",
+        trackedOnDayMs: 3_600_000,
+        task: { ...planning.task, title: "Planning", presence: "booked" },
+      };
       const s = yield* page(DAY, [...board, booked]);
       s.expect(Locator.inside(column("Done"), Locator.text("Planning")))
         .toExist()
@@ -121,10 +126,7 @@ test("scene: a gap opens where a dragged card would land, never right by itself,
       // The gap holds until the board shows a in Done, so d does not jump up and back.
       s.expect(Locator.inside(column("Done"), gap("d"))).toExist();
       s.resolve(MoveOnBoard, undefined);
-      s.loaded("board", [
-        boardItem("a", 0, { status: "done" }),
-        ...board.filter((item) => item.task.id !== "a"),
-      ]);
+      s.loaded("board", [boardItem("a", 0, { status: "done" }), ...board.filter((item) => item.task.id !== "a")]);
       s.expect(gap())
         .toBeAbsent()
         .expect(Locator.inside(column("Done"), Locator.text("Task a")))
@@ -141,7 +143,10 @@ test("scene: the arrows step through days, the board is read and moved on the da
       // Not today's cards under tomorrow's name while tomorrow is read.
       s.expect(Locator.text("Loading...")).toExist();
 
-      s.loaded("board", tomorrowsBoard).loaded("now", NINE + 120_000).expect(dayName("Tomorrow")).toExist();
+      s.loaded("board", tomorrowsBoard)
+        .loaded("now", NINE + 120_000)
+        .expect(dayName("Tomorrow"))
+        .toExist();
       s.drop(column("Done"), { data: { [TASK_TYPE]: "a", [FROM_DAY_TYPE]: TOMORROW } }).expectExact(MoveOnBoard);
       expect(s.pending[0]?.command.args).toEqual({
         day: TOMORROW,
@@ -155,8 +160,13 @@ test("scene: the arrows step through days, the board is read and moved on the da
 
       s.click(dayName("Tomorrow"));
       expect(boardArgs(s)).toEqual({ day: DAY });
-      s.loaded("board", board).loaded("now", NINE + 121_000).expect(dayName("Today")).toExist();
-      s.click(HtmlLocator.role("button", { name: "Previous day" })).loaded("board", []).loaded("now", NINE + 180_000);
+      s.loaded("board", board)
+        .loaded("now", NINE + 121_000)
+        .expect(dayName("Today"))
+        .toExist();
+      s.click(HtmlLocator.role("button", { name: "Previous day" }))
+        .loaded("board", [])
+        .loaded("now", NINE + 180_000);
       // An empty day while tasks exist elsewhere still shows its columns.
       s.loaded("hasTasks", true);
       s.expect(dayName("Yesterday")).toExist().expect(column("Todo")).toExist();
@@ -235,7 +245,9 @@ test("scene: the first task, made with New task, is planned for the day shown, o
       s.resolve(CreateTask, "t1");
 
       // Yesterday is over: the task goes to the backlog, not onto that day.
-      s.click(HtmlLocator.role("button", { name: "Previous day" })).loaded("board", []).loaded("hasTasks", false);
+      s.click(HtmlLocator.role("button", { name: "Previous day" }))
+        .loaded("board", [])
+        .loaded("hasTasks", false);
       s.click(newTask);
       s.childEmit(CreateTaskDialog, CreateTaskDialogEvents.Submitted({ title: "Write report" })).expectExact(CreateTask);
       expect(s.pending[0]?.command.args).toEqual({ title: "Write report" });
@@ -249,9 +261,7 @@ test("scene: with Linear connected and no task at all, the empty board says the 
       const s = yield* HtmlScene.make(TodayPageNoDeps, { initialDay: DAY, today: DAY, canCreate: false });
       s.loaded("board", []).loaded("keys", new Map()).loaded("schedules", []).loaded("timeOff", []).loaded("now", NINE);
       s.loaded("hasTasks", false);
-      s.expect(
-        Locator.text("No tasks yet. The issues assigned to you in Linear appear in the backlog after the next sync."),
-      )
+      s.expect(Locator.text("No tasks yet. The issues assigned to you in Linear appear in the backlog after the next sync."))
         .toExist()
         .expect(newTask)
         .toBeAbsent()

@@ -51,8 +51,7 @@ export class AutomaticBackups extends Context.Service<
     const call = <A>(what: string, run: () => Promise<A>) =>
       Effect.tryPromise({
         try: run,
-        catch: (cause) =>
-          new BackupFailed({ message: `${what}: ${cause instanceof Error ? cause.message : String(cause)}` }),
+        catch: (cause) => new BackupFailed({ message: `${what}: ${cause instanceof Error ? cause.message : String(cause)}` }),
       });
     return Layer.succeed(
       AutomaticBackups,

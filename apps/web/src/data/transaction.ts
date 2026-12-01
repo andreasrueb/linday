@@ -17,11 +17,13 @@ import type * as SqlClient from "effect/sql/SqlClient";
 export const writeTransaction =
   (sql: SqlClient.SqlClient, reactivity: Reactivity.Reactivity) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    sql.withTransaction(effect).pipe(
-      Effect.catchTag("SqlError", Effect.die),
-      Effect.provideService(Reactivity.Reactivity, reactivity),
-      Effect.uninterruptible,
-    );
+    sql
+      .withTransaction(effect)
+      .pipe(
+        Effect.catchTag("SqlError", Effect.die),
+        Effect.provideService(Reactivity.Reactivity, reactivity),
+        Effect.uninterruptible,
+      );
 
 /**
  * Runs an operation that talks to a remote service and then writes what it

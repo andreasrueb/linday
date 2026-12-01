@@ -35,3 +35,9 @@ export const dayPhase = (day: string, today: string): "past" | "today" | "future
 /** `day` (YYYY-MM-DD) moved by `days` calendar days. */
 export const addDays = (day: string, days: number): string =>
   DateTime.formatIsoDate(DateTime.add(DateTime.makeUnsafe(`${day}T00:00:00Z`), { days }));
+
+/** The Monday of the week `day` (YYYY-MM-DD) lies in. */
+export const mondayOf = (day: string): string => {
+  const weekDay = DateTime.getPartUtc(DateTime.makeUnsafe(`${day}T00:00:00Z`), "weekDay");
+  return addDays(day, -((weekDay + 6) % 7));
+};

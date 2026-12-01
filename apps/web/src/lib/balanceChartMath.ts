@@ -15,10 +15,9 @@ export const BALANCE_MARGIN = { top: 8, right: 8, bottom: 30, left: 44 } as cons
 export const MIN_CHART_WIDTH = 80;
 
 /** A step of whole hours that gives about four grid lines. */
-const stepOf = (spanHours: number): number =>
-  [1, 2, 5, 10, 20, 50, 100, 200, 500].find((step) => spanHours / step <= 5) ?? 1000;
+const stepOf = (spanHours: number): number => [1, 2, 5, 10, 20, 50, 100, 200, 500].find((step) => spanHours / step <= 5) ?? 1000;
 
-export interface BalanceChartLayout {
+interface BalanceChartLayout {
   readonly innerWidth: number;
   readonly innerHeight: number;
   /** The grid lines, in hours, from the bottom up; 0 among them. */

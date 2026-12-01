@@ -12,7 +12,7 @@ import { GetWorkSchedules } from "../io/schedule";
 import { buttonClass } from "../ui/Button";
 import { MenuContent, MenuItem } from "../ui/Menu";
 
-export const EstimatePickerMessage = UiSchema.TaggedEnum({
+const EstimatePickerMessage = UiSchema.TaggedEnum({
   RequestedOpenMenu: {},
   RequestedCloseMenu: {},
   PickedEstimate: { label: Schema.String },
@@ -20,7 +20,7 @@ export const EstimatePickerMessage = UiSchema.TaggedEnum({
 export type EstimatePickerMessage = typeof EstimatePickerMessage.Type;
 
 /** `Picked`: the estimate chosen, `null` for none. */
-export const EstimatePickerEvents = UiSchema.TaggedEnum({ Picked: { minutes: Schema.NullOr(Schema.Number) } });
+const EstimatePickerEvents = UiSchema.TaggedEnum({ Picked: { minutes: Schema.NullOr(Schema.Number) } });
 
 const EstimatePickerDef = Html.component({
   name: "EstimatePicker",
@@ -36,7 +36,10 @@ const NO_VERSIONS: ReadonlyArray<WorkSchedule> = [];
 
 /** How long a working day is today, which "1d" stands for. */
 const workdayOf = (schedules: AsyncResult.AsyncResult<ReadonlyArray<WorkSchedule>, never>, today: string) =>
-  workdayMinutesOn(AsyncResult.getOrElse(schedules, () => NO_VERSIONS), today);
+  workdayMinutesOn(
+    AsyncResult.getOrElse(schedules, () => NO_VERSIONS),
+    today,
+  );
 
 const estimatePickerView = EstimatePickerDef.view((h, model) => {
   const workdayMinutes = workdayOf(h.queries.schedules, h.props.today);

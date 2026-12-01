@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as DateTime from "effect/DateTime";
-import { addDays, dayPhase, localTimeToMs, millisUntilNextDay } from "./time";
+import { addDays, dayPhase, localTimeToMs, millisUntilNextDay, mondayOf } from "./time";
 
 const zone = (name: string) => DateTime.zoneMakeNamedUnsafe(name);
 
@@ -37,4 +37,13 @@ test("a time that is not HH:mm gives null", () => {
 
 test("adding days crosses month ends", () => {
   expect([addDays("2026-10-31", 1), addDays("2026-03-01", -1)]).toEqual(["2026-11-01", "2026-02-28"]);
+});
+
+test("a week starts on Monday, also seen from a Sunday and across the new year", () => {
+  expect([mondayOf("2026-11-09"), mondayOf("2026-11-12"), mondayOf("2026-11-15"), mondayOf("2027-01-01")]).toEqual([
+    "2026-11-09",
+    "2026-11-09",
+    "2026-11-09",
+    "2026-12-28",
+  ]);
 });

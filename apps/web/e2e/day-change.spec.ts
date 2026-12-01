@@ -1,8 +1,6 @@
 import { dragTo, expect, test } from "./fixtures";
 
-test("a task planned for today moves on to the new day when the app stays open past midnight", async ({
-  page,
-}) => {
+test("a task planned for today moves on to the new day when the app stays open past midnight", async ({ page }) => {
   const title = "Finish the report";
   await page.clock.install({ time: new Date(2026, 10, 2, 23, 55) });
 

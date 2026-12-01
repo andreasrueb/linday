@@ -44,7 +44,11 @@ const layer = LinearSync.layer.pipe(
   Layer.provide([LinearApi.live, SecretVault.plain]),
   Layer.provideMerge(testLayer({ hooks: Layer.succeed(IntegrationHooks, slowHooks) })),
   Layer.merge(
-    Layer.mergeAll(TestHost.layer(), NoElements, Router.Push.toLayer(() => Effect.succeed("navigated" as const))),
+    Layer.mergeAll(
+      TestHost.layer(),
+      NoElements,
+      Router.Push.toLayer(() => Effect.succeed("navigated" as const)),
+    ),
   ),
 );
 

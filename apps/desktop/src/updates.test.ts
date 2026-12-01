@@ -31,11 +31,11 @@ test("the team is read from codesign's output; an ad hoc or missing signature ha
     "Signature=adhoc",
     "TeamIdentifier=not set",
   ].join("\n");
-  expect([
-    teamIdOf(release),
-    teamIdOf(local),
-    teamIdOf("/Applications/Linday.app: code object is not signed at all"),
-  ]).toEqual(["ABCDE12345", null, null]);
+  expect([teamIdOf(release), teamIdOf(local), teamIdOf("/Applications/Linday.app: code object is not signed at all")]).toEqual([
+    "ABCDE12345",
+    null,
+    null,
+  ]);
 });
 
 const states: ReadonlyArray<UpdateState> = [

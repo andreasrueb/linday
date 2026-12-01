@@ -11,7 +11,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { Commands } from "./Commands";
 import { ForeignKeys, namingTransforms } from "./Database";
-import { IntegrationHooks } from "./integrations";
+import { INSTALLED } from "@/integrations/installed";
+import { IntegrationHooks, Integrations } from "./integrations";
 import { migrations } from "./migrations";
 import { Reads } from "./Reads";
 import { Admin } from "./Admin";
@@ -39,7 +40,7 @@ export const runUnmigrated = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlCli
     ),
   );
 
-export interface TestOptions {
+interface TestOptions {
   readonly timeZone?: string;
   /** Integration hooks, which may read the database; none by default. */
   readonly hooks?: Layer.Layer<IntegrationHooks, never, SqlClient.SqlClient>;
@@ -53,7 +54,8 @@ export interface TestOptions {
  */
 export const testLayer = (options: TestOptions = {}) =>
   Layer.mergeAll(Commands.layer, Reads.layer, Admin.layer).pipe(
-    Layer.provideMerge(Layer.mergeAll(options.hooks ?? IntegrationHooks.none, StorageGuard.layer)),
+    // The app's integrations, whose tables a reset and an import handle.
+    Layer.provideMerge(Layer.mergeAll(options.hooks ?? IntegrationHooks.none, StorageGuard.layer, Integrations.layer(INSTALLED))),
     Layer.provideMerge(TestDatabase(options.migrations)),
     Layer.provideMerge(TestClock.layer()),
     Layer.provideMerge(
@@ -74,9 +76,7 @@ export const runTest = <A, E>(effect: Effect.Effect<A, E, TestServices>, options
 /** Set the test clock to a local time in the test's time zone, e.g. "2026-11-02T09:00". */
 export const setLocalTime = Effect.fnUntraced(function* (local: string) {
   const zone = yield* DateTime.CurrentTimeZone;
-  yield* TestClock.setTime(
-    DateTime.toEpochMillis(DateTime.makeZonedUnsafe(local, { timeZone: zone, adjustForTimeZone: true })),
-  );
+  yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeZonedUnsafe(local, { timeZone: zone, adjustForTimeZone: true })));
 });
 
 /**

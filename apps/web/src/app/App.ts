@@ -142,10 +142,12 @@ const page = (
     Task: ({ params }) => TaskPage(h, { key, props: { id: params.id, today } }),
     Settings: () => SettingsPage(h, { key, props: { today } }),
     NotFound: () =>
-      h.section.class("p-4 text-[13px]").children(
-        h.h2.class("font-semibold").children("Page not found"),
-        h.a.attr("href", AppRoute.print(AppRoute.Today())).class("underline").children("Go to today"),
-      ),
+      h.section
+        .class("p-4 text-[13px]")
+        .children(
+          h.h2.class("font-semibold").children("Page not found"),
+          h.a.attr("href", AppRoute.print(AppRoute.Today())).class("underline").children("Go to today"),
+        ),
   });
 };
 
@@ -242,9 +244,7 @@ export const AppNoDeps = AppDef.make({
       ? []
       : [
           // A new day: the day change runs again, and every page shows the new date.
-          Subscription.make("midnight", model.today, () =>
-            Stream.fromEffect(Effect.as(nextDay, AppMessage.PassedMidnight())),
-          ),
+          Subscription.make("midnight", model.today, () => Stream.fromEffect(Effect.as(nextDay, AppMessage.PassedMidnight()))),
           HtmlSubscription.onWindow("focus", AppMessage.FocusedWindow()),
           watchSystemZone(AppMessage.ChangedSystemZone()),
           linearAutoSync,

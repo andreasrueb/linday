@@ -37,5 +37,4 @@ export const systemZoneChange = Stream.fromEffectSchedule(systemZoneChanged, Sch
 );
 
 /** Emits `message` once the system's zone changed. */
-export const watchSystemZone = <Msg>(message: Msg) =>
-  Subscription.make("systemZone", systemZoneChange.pipe(Stream.as(message)));
+export const watchSystemZone = <Msg>(message: Msg) => Subscription.make("systemZone", systemZoneChange.pipe(Stream.as(message)));

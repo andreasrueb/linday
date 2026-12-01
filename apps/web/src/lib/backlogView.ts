@@ -57,8 +57,7 @@ const ORDER: Record<BacklogSort, (a: TaskSummary, b: TaskSummary) => number> = {
   oldest: (a, b) => a.createdAtMs - b.createdAtMs || byPosition(a, b),
   // The smallest first; a task without an estimate has no size and comes last.
   estimate: (a, b) =>
-    (a.estimateMinutes ?? Number.POSITIVE_INFINITY) - (b.estimateMinutes ?? Number.POSITIVE_INFINITY) ||
-    byPosition(a, b),
+    (a.estimateMinutes ?? Number.POSITIVE_INFINITY) - (b.estimateMinutes ?? Number.POSITIVE_INFINITY) || byPosition(a, b),
 };
 
 /**
@@ -112,7 +111,7 @@ export const groupByLabel = (tasks: ReadonlyArray<TaskSummary>, keepNoLabel: boo
   return keepNoLabel || unlabelled.length > 0 ? [{ id: NO_LABEL, label: null, tasks: unlabelled }, ...groups] : groups;
 };
 
-export interface LabelChoices {
+interface LabelChoices {
   readonly labels: ReadonlyArray<Label>;
   /** Whether "no label" is offered. */
   readonly noLabel: boolean;
@@ -138,7 +137,7 @@ export const labelChoices = (
 };
 
 /** Where a drop in a list landed: on a task (above or below its middle), or below the last one (`null`). */
-export type DropPoint = { readonly taskId: string; readonly lowerHalf: boolean } | null;
+type DropPoint = { readonly taskId: string; readonly lowerHalf: boolean } | null;
 
 /**
  * The task a task dropped at `point` in the list `ids` (as shown) goes after:

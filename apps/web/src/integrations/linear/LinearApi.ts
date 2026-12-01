@@ -19,7 +19,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 const LINEAR_GRAPHQL_URL = "https://api.linear.app/graphql";
 
-export interface LinearViewer {
+interface LinearViewer {
   readonly id: string;
   readonly name: string;
   readonly organizationName: string;
@@ -85,9 +85,7 @@ export const retryAfterMs = (header: string | undefined, nowMs: number): number 
   if (header === undefined || header.trim() === "") return undefined;
   const seconds = Number(header);
   if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-  return Option.getOrUndefined(
-    Option.map(DateTime.make(header), (at) => Math.max(0, DateTime.toEpochMillis(at) - nowMs)),
-  );
+  return Option.getOrUndefined(Option.map(DateTime.make(header), (at) => Math.max(0, DateTime.toEpochMillis(at) - nowMs)));
 };
 
 export type LinearKey = Redacted.Redacted<string>;
@@ -335,12 +333,12 @@ const ISSUES_BY_ID = `query IssuesById($ids: [ID!]!, $after: String) {
 }
 ${ISSUE_FIELDS}`;
 
-export const ISSUES_BY_KEY = `query IssuesByKey($filter: IssueFilter!, $after: String) {
+const ISSUES_BY_KEY = `query IssuesByKey($filter: IssueFilter!, $after: String) {
   issues(first: ${PAGE}, after: $after, includeArchived: true, filter: $filter) { ${PAGE_INFO} nodes { ...IssueFields } }
 }
 ${ISSUE_FIELDS}`;
 
-export const STARTED_STATES = `query StartedStates($teamIds: [ID!]!, $after: String) {
+const STARTED_STATES = `query StartedStates($teamIds: [ID!]!, $after: String) {
   workflowStates(first: ${PAGE}, after: $after, filter: { type: { eq: "started" }, team: { id: { in: $teamIds } } }) {
     ${PAGE_INFO} nodes { id name position team { id } }
   }

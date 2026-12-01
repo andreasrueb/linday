@@ -50,7 +50,7 @@ const localZone = DateTime.zoneMakeLocal();
 
 const Range = Schema.Literals(["start", "year", "weeks"]);
 
-export const BalanceViewMessage = UiSchema.TaggedEnum({
+const BalanceViewMessage = UiSchema.TaggedEnum({
   ClickedRange: { range: Range },
   ClickedGrouping: { grouping: Grouping },
   ClickedYear: { year: Schema.String },
@@ -93,9 +93,7 @@ const BalanceViewDef = Html.component({
       query: GetNow,
       args: ({ queries }) => {
         const running = AsyncResult.getOrElse(queries.running, () => null);
-        return running === null
-          ? undefined
-          : { since: running.runningSinceMs, from: running.runningSinceMs + 60_000 };
+        return running === null ? undefined : { since: running.runningSinceMs, from: running.runningSinceMs + 60_000 };
       },
     },
   },
@@ -166,20 +164,25 @@ const DayRow = (h: Html.H<Msg>, day: BalanceDay, today: string, flagged: boolean
     .key(day.day)
     .class(cn("text-[11px]", flagged ? "bg-short/[0.07]" : "bg-muted/40"))
     .children(
-      h.td.class("px-2 py-1 pl-7 text-left").children(
-        formatDay(day.day, today),
-        flagged &&
-          h.span.class("ml-1.5 rounded-full border border-short/30 px-1.5 text-[10px] text-short").children("no time"),
-      ),
+      h.td
+        .class("px-2 py-1 pl-7 text-left")
+        .children(
+          formatDay(day.day, today),
+          flagged && h.span.class("ml-1.5 rounded-full border border-short/30 px-1.5 text-[10px] text-short").children("no time"),
+        ),
       h.td.class(cn(CELL, "py-1")).children(formatHours(day.targetMinutes)),
-      h.td.class(cn(CELL, "py-1")).children(
-        day.offMinutes > 0
-          ? h.span.class("inline-flex items-center gap-1").children(
-              h.i.attr("aria-hidden", "true").class("time-off-hatch inline-block h-2 w-2.5 rounded-[2px] border"),
-              formatHours(day.offMinutes),
-            )
-          : h.span.class("text-muted-foreground").children("0h"),
-      ),
+      h.td
+        .class(cn(CELL, "py-1"))
+        .children(
+          day.offMinutes > 0
+            ? h.span
+                .class("inline-flex items-center gap-1")
+                .children(
+                  h.i.attr("aria-hidden", "true").class("time-off-hatch inline-block h-2 w-2.5 rounded-[2px] border"),
+                  formatHours(day.offMinutes),
+                )
+            : h.span.class("text-muted-foreground").children("0h"),
+        ),
       h.td.class(cn(CELL, "py-1")).children(formatHours(day.workedMinutes)),
       h.td.class(cn(CELL, "py-1")).children(formatBalance(day.workedMinutes - day.targetMinutes)),
       h.td.class(cn(CELL, "py-1 text-muted-foreground")).children(formatBalance(day.balanceMinutes)),
@@ -224,32 +227,36 @@ const BalanceLedger = (
   const ongoing = (period: Period) => period.to === balance.through && periodKeyHas(period, today, grouping);
   const yearDone = grouping !== "year" && balance.through.slice(0, 4) > year;
   const label = grouping === "week" ? "Week" : grouping === "month" ? year : "Year";
-  const head = (text: string, align: "left" | "right") =>
-    h.th.class(`px-2 py-1.5 text-${align} font-medium`).children(text);
+  const head = (text: string, align: "left" | "right") => h.th.class(`px-2 py-1.5 text-${align} font-medium`).children(text);
   const fromStart = grouping === "year" || year === startYear;
 
   return h.table.class("w-full border-collapse text-[11.5px]").children(
     h.thead.children(
-      h.tr.class("border-b text-[10.5px] text-muted-foreground").children(
-        head(label, "left"),
-        head("Target", "right"),
-        head("Time off", "right"),
-        head("Worked", "right"),
-        head("Difference", "right"),
-        head("Balance", "right"),
-      ),
+      h.tr
+        .class("border-b text-[10.5px] text-muted-foreground")
+        .children(
+          head(label, "left"),
+          head("Target", "right"),
+          head("Time off", "right"),
+          head("Worked", "right"),
+          head("Difference", "right"),
+          head("Balance", "right"),
+        ),
     ),
     h.tbody.class("[&>tr]:border-b [&>tr]:border-border/60").children(
       yearDone &&
         periods.length > 0 &&
-        h.tr.key("carried-out").class("font-semibold").children(
-          h.td.class("px-2 py-1.5 text-left").children(`Carried into ${Number(year) + 1}`),
-          h.td.class(CELL).children(formatHours(sum(periods, (period) => period.targetMinutes))),
-          h.td.class(CELL).children(formatHours(sum(periods, (period) => period.offMinutes))),
-          h.td.class(CELL).children(formatHours(sum(periods, (period) => period.workedMinutes))),
-          h.td.class(CELL).children(formatBalance(sum(periods, (period) => period.workMinutes))),
-          h.td.class(CELL).children(formatBalance(periods[0]!.balanceMinutes)),
-        ),
+        h.tr
+          .key("carried-out")
+          .class("font-semibold")
+          .children(
+            h.td.class("px-2 py-1.5 text-left").children(`Carried into ${Number(year) + 1}`),
+            h.td.class(CELL).children(formatHours(sum(periods, (period) => period.targetMinutes))),
+            h.td.class(CELL).children(formatHours(sum(periods, (period) => period.offMinutes))),
+            h.td.class(CELL).children(formatHours(sum(periods, (period) => period.workedMinutes))),
+            h.td.class(CELL).children(formatBalance(sum(periods, (period) => period.workMinutes))),
+            h.td.class(CELL).children(formatBalance(periods[0]!.balanceMinutes)),
+          ),
       periods.flatMap((period) => {
         const expandable = grouping === "week";
         const isOpen = expandable && open === period.key;
@@ -258,21 +265,23 @@ const BalanceLedger = (
           .class(cn(expandable && "cursor-pointer hover:bg-muted/50"))
           .attrs(expandable ? { "aria-expanded": isOpen ? "true" : "false" } : {})
           .children(
-            h.td.class("px-2 py-1.5 text-left").children(
-              h.span.class("inline-flex items-center gap-1").children(
-                expandable && Icon(h, isOpen ? ChevronDown : ChevronRight, "size-3 text-muted-foreground"),
-                period.label,
-                ongoing(period) &&
-                  h.span.class("ml-1 rounded-full border px-1.5 text-[10px] text-muted-foreground").children("so far"),
+            h.td
+              .class("px-2 py-1.5 text-left")
+              .children(
+                h.span
+                  .class("inline-flex items-center gap-1")
+                  .children(
+                    expandable && Icon(h, isOpen ? ChevronDown : ChevronRight, "size-3 text-muted-foreground"),
+                    period.label,
+                    ongoing(period) &&
+                      h.span.class("ml-1 rounded-full border px-1.5 text-[10px] text-muted-foreground").children("so far"),
+                  ),
               ),
-            ),
             h.td.class(CELL).children(formatHours(period.targetMinutes)),
             h.td
               .class(CELL)
               .children(
-                period.offMinutes > 0
-                  ? formatHours(period.offMinutes)
-                  : h.span.class("text-muted-foreground").children("0h"),
+                period.offMinutes > 0 ? formatHours(period.offMinutes) : h.span.class("text-muted-foreground").children("0h"),
               ),
             h.td.class(CELL).children(formatHours(period.workedMinutes)),
             h.td
@@ -294,21 +303,22 @@ const BalanceLedger = (
             : []),
         ];
       }),
-      h.tr.key("start").class("bg-primary/[0.04] text-muted-foreground").children(
-        h.td
-          .attr("colspan", "5")
-          .class("px-2 py-1.5 text-left")
-          .children(
-            fromStart
-              ? `Started ${formatDate(balance.start.firstDay)}${balance.start.note !== null ? ` · ${balance.start.note}` : ""}`
-              : `Carried in from ${Number(year) - 1}`,
-          ),
-        h.td
-          .class(CELL)
-          .children(
-            formatBalance(fromStart ? balance.start.openingMinutes : balanceBefore(balance, `${year}-01-01`)),
-          ),
-      ),
+      h.tr
+        .key("start")
+        .class("bg-primary/[0.04] text-muted-foreground")
+        .children(
+          h.td
+            .attr("colspan", "5")
+            .class("px-2 py-1.5 text-left")
+            .children(
+              fromStart
+                ? `Started ${formatDate(balance.start.firstDay)}${balance.start.note !== null ? ` · ${balance.start.note}` : ""}`
+                : `Carried in from ${Number(year) - 1}`,
+            ),
+          h.td
+            .class(CELL)
+            .children(formatBalance(fromStart ? balance.start.openingMinutes : balanceBefore(balance, `${year}-01-01`))),
+        ),
     ),
   );
 };
@@ -347,16 +357,18 @@ const Summary = (h: Html.H<Msg>, balance: Balance) => {
             .children(balanceWord(balance.minutes)),
         ),
     ),
-    h.dl.class("grid grid-cols-4 gap-x-5 gap-y-0.5 text-[11px]").children(
-      term("Target"),
-      term("Time off"),
-      term("Worked"),
-      term("Working days"),
-      value(formatHours(total((day) => day.targetMinutes))),
-      value(formatHours(total((day) => day.offMinutes))),
-      value(formatHours(total((day) => day.workedMinutes))),
-      value(String(counted.length)),
-    ),
+    h.dl
+      .class("grid grid-cols-4 gap-x-5 gap-y-0.5 text-[11px]")
+      .children(
+        term("Target"),
+        term("Time off"),
+        term("Worked"),
+        term("Working days"),
+        value(formatHours(total((day) => day.targetMinutes))),
+        value(formatHours(total((day) => day.offMinutes))),
+        value(formatHours(total((day) => day.workedMinutes))),
+        value(String(counted.length)),
+      ),
   );
 };
 
@@ -399,13 +411,7 @@ const UnknownDaysWarning = (
  * The first working days without time and time off, each to open or to
  * confirm; with Everhour connected, time off missing there is the likely cause.
  */
-const DaysWithoutTimeWarning = (
-  h: Html.H<Msg>,
-  balance: Balance,
-  today: string,
-  everhour: boolean,
-  dayOff: string | null,
-) =>
+const DaysWithoutTimeWarning = (h: Html.H<Msg>, balance: Balance, today: string, everhour: boolean, dayOff: string | null) =>
   Warning(h, "rounded-lg").children(
     Icon(h, AlertTriangle, "mt-0.5 size-3.5 shrink-0 text-short"),
     h.div.class("flex flex-1 flex-col gap-1.5").children(
@@ -418,46 +424,47 @@ const DaysWithoutTimeWarning = (
         " ",
         everhour ? "A holiday or sick day missing in Everhour?" : "Time not tracked, or a day off?",
       ),
-      h.ul.attr("aria-label", "Days without time").class("flex flex-col gap-1").children(
-        balance.withoutTime.slice(0, 3).map((day) =>
-          h.li
-            .key(day.day)
-            .class("flex flex-wrap items-center gap-2")
-            .children(
-              h.span
-                .class("min-w-40")
-                .children(
-                  formatDay(day.day, today),
-                  " counts as",
-                  " ",
-                  h.b.class("tabular-nums").children(formatBalance(-day.targetMinutes)),
-                ),
-              Button(h, { variant: "outline", size: "sm", className: "h-6 px-2 text-[11px]" })
-                .on("click", BalanceViewMessage.ClickedOpenDay({ day: day.day }))
-                .children("Open day"),
-              // With Everhour connected, time off belongs there: entered here too, it would count twice.
-              !everhour &&
+      h.ul
+        .attr("aria-label", "Days without time")
+        .class("flex flex-col gap-1")
+        .children(
+          balance.withoutTime.slice(0, 3).map((day) =>
+            h.li
+              .key(day.day)
+              .class("flex flex-wrap items-center gap-2")
+              .children(
+                h.span
+                  .class("min-w-40")
+                  .children(
+                    formatDay(day.day, today),
+                    " counts as",
+                    " ",
+                    h.b.class("tabular-nums").children(formatBalance(-day.targetMinutes)),
+                  ),
                 Button(h, { variant: "outline", size: "sm", className: "h-6 px-2 text-[11px]" })
-                  .attr("aria-label", `Enter time off on ${formatDay(day.day, today)}`)
-                  .on("click", BalanceViewMessage.ClickedDayOff({ day: day.day }))
-                  .children("Day off"),
-              Button(h, { variant: "outline", size: "sm", className: "h-6 px-2 text-[11px]" })
-                .on("click", BalanceViewMessage.ClickedItsRight({ day: day.day }))
-                .children("It's right"),
-              dayOff === day.day &&
-                h.div.class("basis-full rounded-md border bg-background px-3 py-2").children(
-                  TimeOffForm(h, {
-                    props: { entry: null, day: day.day },
-                    onEmit: { Done: () => BalanceViewMessage.FinishedDayOff() },
-                  }),
-                ),
-            ),
+                  .on("click", BalanceViewMessage.ClickedOpenDay({ day: day.day }))
+                  .children("Open day"),
+                // With Everhour connected, time off belongs there: entered here too, it would count twice.
+                !everhour &&
+                  Button(h, { variant: "outline", size: "sm", className: "h-6 px-2 text-[11px]" })
+                    .attr("aria-label", `Enter time off on ${formatDay(day.day, today)}`)
+                    .on("click", BalanceViewMessage.ClickedDayOff({ day: day.day }))
+                    .children("Day off"),
+                Button(h, { variant: "outline", size: "sm", className: "h-6 px-2 text-[11px]" })
+                  .on("click", BalanceViewMessage.ClickedItsRight({ day: day.day }))
+                  .children("It's right"),
+                dayOff === day.day &&
+                  h.div.class("basis-full rounded-md border bg-background px-3 py-2").children(
+                    TimeOffForm(h, {
+                      props: { entry: null, day: day.day },
+                      onEmit: { Done: () => BalanceViewMessage.FinishedDayOff() },
+                    }),
+                  ),
+              ),
+          ),
         ),
-      ),
       balance.withoutTime.length > 3 &&
-        h.p
-          .class("text-muted-foreground")
-          .children(`And ${balance.withoutTime.length - 3} more, in the table below.`),
+        h.p.class("text-muted-foreground").children(`And ${balance.withoutTime.length - 3} more, in the table below.`),
     ),
   );
 
@@ -475,11 +482,13 @@ const ChartSection = (h: Html.H<Msg>, options: ReadyOptions) => {
   return h.section.attr("aria-label", "Balance over time").children(
     h.div.class("mb-1 flex flex-wrap items-center gap-3").children(
       h.h3.class("text-[12px] font-semibold").children("Balance over time"),
-      h.span.class("flex items-center gap-3 text-[10.5px] text-muted-foreground").children(
-        legend("inline-block h-0.5 w-2.5 bg-over", "over"),
-        legend("inline-block h-0.5 w-2.5 bg-short", "short"),
-        legend("time-off-hatch inline-block h-2 w-3 rounded-[2px] border", "time off"),
-      ),
+      h.span
+        .class("flex items-center gap-3 text-[10.5px] text-muted-foreground")
+        .children(
+          legend("inline-block h-0.5 w-2.5 bg-over", "over"),
+          legend("inline-block h-0.5 w-2.5 bg-short", "short"),
+          legend("time-off-hatch inline-block h-2 w-3 rounded-[2px] border", "time off"),
+        ),
       h.span.class("ml-auto").children(
         Segmented(h, {
           label: "Chart range",
@@ -502,35 +511,38 @@ const LedgerSection = (h: Html.H<Msg>, options: ReadyOptions) => {
   const { model, today, balance } = options;
   const years = yearsOf(balance.days);
   const year = model.year ?? years[0] ?? today.slice(0, 4);
-  return h.section.attr("aria-label", "Balance by period").class("rounded-lg border bg-card").children(
-    h.div.class("flex flex-wrap items-center gap-2 border-b px-3 py-2").children(
-      Segmented(h, {
-        label: "Group by",
-        value: model.grouping,
-        options: [
-          ["week", "Weeks"],
-          ["month", "Months"],
-          ["year", "Years"],
-        ],
-        onChange: (grouping) => BalanceViewMessage.ClickedGrouping({ grouping }),
-      }),
-      model.grouping !== "year" &&
-        years.length > 1 &&
+  return h.section
+    .attr("aria-label", "Balance by period")
+    .class("rounded-lg border bg-card")
+    .children(
+      h.div.class("flex flex-wrap items-center gap-2 border-b px-3 py-2").children(
         Segmented(h, {
-          label: "Year",
-          value: year,
-          options: years.map((y) => [y, y] as const),
-          onChange: (year) => BalanceViewMessage.ClickedYear({ year }),
+          label: "Group by",
+          value: model.grouping,
+          options: [
+            ["week", "Weeks"],
+            ["month", "Months"],
+            ["year", "Years"],
+          ],
+          onChange: (grouping) => BalanceViewMessage.ClickedGrouping({ grouping }),
         }),
-    ),
-    balance.days.length === 0
-      ? h.p
-          .class("px-3 py-4 text-[12px] text-muted-foreground")
-          .children(
-            `Nothing counted yet: the first day is ${formatDate(balance.start.firstDay)}, and a day counts once it is over.`,
-          )
-      : BalanceLedger(h, { balance, grouping: model.grouping, year, today, open: model.open }),
-  );
+        model.grouping !== "year" &&
+          years.length > 1 &&
+          Segmented(h, {
+            label: "Year",
+            value: year,
+            options: years.map((y) => [y, y] as const),
+            onChange: (year) => BalanceViewMessage.ClickedYear({ year }),
+          }),
+      ),
+      balance.days.length === 0
+        ? h.p
+            .class("px-3 py-4 text-[12px] text-muted-foreground")
+            .children(
+              `Nothing counted yet: the first day is ${formatDate(balance.start.firstDay)}, and a day counts once it is over.`,
+            )
+        : BalanceLedger(h, { balance, grouping: model.grouping, year, today, open: model.open }),
+    );
 };
 
 const Ready = (h: Html.H<Msg>, options: ReadyOptions) => {
@@ -625,11 +637,7 @@ export const BalanceViewNoDeps = BalanceViewDef.make({
     ClickedOpenDay: ($, { day }) =>
       $.run(Router.push(AppRoute, AppRoute.TodayOn({ params: { date: day } })).pipe(Command.asNoop)),
     ClickedItsRight: ($, { day }) =>
-      $.run(
-        RunCommand.make({ command: { _tag: "SetDayChecked", day, checked: true } }).pipe(
-          ignoreRefusal,
-        ),
-      ),
+      $.run(RunCommand.make({ command: { _tag: "SetDayChecked", day, checked: true } }).pipe(ignoreRefusal)),
     ClickedDayOff: ($, { day }) => $.evolve({ dayOff: (open) => (open === day ? null : day) }),
     FinishedDayOff: ($) => $.evolve({ dayOff: null }),
     ClickedPeriod: ($, { key }) => $.evolve({ open: (open) => (open === key ? null : key) }),

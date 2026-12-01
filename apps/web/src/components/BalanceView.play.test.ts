@@ -20,7 +20,12 @@ const TUESDAY = "2026-11-03";
 const services = EverhourSync.layer.pipe(
   Layer.provideMerge(testLayer()),
   Layer.provide(Layer.mergeAll(EverhourApi.live, SecretVault.plain)),
-  Layer.merge(Layer.mergeAll(TestHost.layer(), Router.Push.toLayer(() => Effect.succeed("navigated" as const)))),
+  Layer.merge(
+    Layer.mergeAll(
+      TestHost.layer(),
+      Router.Push.toLayer(() => Effect.succeed("navigated" as const)),
+    ),
+  ),
 );
 
 const balance = HtmlLocator.label("Balance");

@@ -38,7 +38,8 @@ test("scene: each failure to open says why and what to do, with the cause, Retry
     Effect.gen(function* () {
       for (const [kind, text] of DESKTOP_TEXTS) {
         const s = yield* HtmlScene.make(OpenFailure, { kind, reason: "SqlError: Failed to execute statement", inDesktop: true });
-        if (kind === "backup") s.expectExact(ReadNewestBackup).resolve(ReadNewestBackup, OpenFailureMessage.CompletedReadBackups({ newestDay: null }));
+        if (kind === "backup")
+          s.expectExact(ReadNewestBackup).resolve(ReadNewestBackup, OpenFailureMessage.CompletedReadBackups({ newestDay: null }));
         s.expect(Locator.text("Your data could not be loaded.")).toExist();
         s.expect(Locator.text(text)).toExist();
         s.expect(Locator.text("SqlError: Failed to execute statement")).toExist();
@@ -71,7 +72,9 @@ test("scene: data from a newer version offers no Retry; data open elsewhere offe
       const browser = yield* HtmlScene.make(OpenFailure, { kind: "corrupt", reason: "", inDesktop: false });
       browser
         .expect(
-          Locator.text("Linday's data in this browser is damaged and cannot be read. Keep this site's data as it is and report the problem."),
+          Locator.text(
+            "Linday's data in this browser is damaged and cannot be read. Keep this site's data as it is and report the problem.",
+          ),
         )
         .toExist();
       browser.expect(showFolder).toBeAbsent();
@@ -144,7 +147,10 @@ test("scene: an update without a copy that cannot start says so and stays on the
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(OpenFailure, { kind: "backup", reason: "", inDesktop: false });
       s.click(withoutCopy).type(confirmWord, "update").click(withoutCopy).expectExact(UpdateWithoutCopy);
-      s.resolve(UpdateWithoutCopy, OpenFailureMessage.FailedUpdateWithoutCopy({ message: "The update without a copy could not be started." }));
+      s.resolve(
+        UpdateWithoutCopy,
+        OpenFailureMessage.FailedUpdateWithoutCopy({ message: "The update without a copy could not be started." }),
+      );
       s.expect(Locator.text("The update without a copy could not be started.")).toExist();
       s.expect(withoutCopy).toBeDisabled(false);
     }),

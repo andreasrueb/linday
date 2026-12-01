@@ -6,10 +6,12 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { findAll } from "./rows";
+import type { TableName } from "./schema";
 
 /*
- * Where integrations (Linear for tickets, Everhour for time, ...) plug in.
- * Both hooks run inside the command's transaction, so whatever they write
+ * Where integrations plug in: the core knows them only through their
+ * descriptors (`integrations/installed.ts`) and these hooks. The hooks run
+ * inside the command's or import's transaction, so whatever they write
  * commits or rolls back with it; they must not do network I/O.
  */
 
@@ -35,10 +37,19 @@ export interface IntegrationDescriptor {
    * Sees every command's events inside its transaction, to note what to send
    * later. Must not do network I/O; a failure rolls the command back.
    */
-  readonly onChange?: (
-    events: ReadonlyArray<DomainEvent>,
-    origin: Origin,
-  ) => Effect.Effect<void, never, SqlClient.SqlClient>;
+  readonly onChange?: (events: ReadonlyArray<DomainEvent>, origin: Origin) => Effect.Effect<void, never, SqlClient.SqlClient>;
+  /**
+   * Its own tables, children first: emptied by a reset, never in a backup.
+   * The shared ones (`integration_connections`, `integration_secrets`,
+   * `integration_task_links`, `time_off`) are the core's.
+   */
+  readonly tables?: ReadonlyArray<TableName>;
+  /**
+   * Runs after an import replaced the tasks and the time, inside its
+   * transaction: what it keeps about the replaced ones is redone from the
+   * imported data. Must not do network I/O.
+   */
+  readonly onImport?: Effect.Effect<void, never, SqlClient.SqlClient>;
 }
 
 /**

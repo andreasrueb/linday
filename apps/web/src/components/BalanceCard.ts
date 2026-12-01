@@ -26,7 +26,7 @@ const describeStart = (start: BalanceStart): string =>
 // A correction's form.
 // ---------------------------------------------------------------------------
 
-export const CorrectionFormMessage = UiSchema.TaggedEnum({
+const CorrectionFormMessage = UiSchema.TaggedEnum({
   UpdatedDay: { value: Schema.String },
   UpdatedHours: { value: Schema.String },
   UpdatedNote: { value: Schema.String },
@@ -135,7 +135,7 @@ const CorrectionForm = CorrectionFormNoDeps.pipe(Component.provide(SaveCorrectio
 // The card.
 // ---------------------------------------------------------------------------
 
-export const BalanceCardMessage = UiSchema.TaggedEnum({
+const BalanceCardMessage = UiSchema.TaggedEnum({
   ClickedEditStart: {},
   FinishedStart: {},
   ClickedStop: {},
@@ -167,7 +167,11 @@ const BalanceCardDef = Html.component({
   restore: () => ({ editingStart: false, confirmStop: false, editing: null }),
 });
 
-const ghost = (className = "") => ({ variant: "ghost" as const, size: "sm" as const, className: `h-7 px-2 text-[12px] ${className}` });
+const ghost = (className = "") => ({
+  variant: "ghost" as const,
+  size: "sm" as const,
+  className: `h-7 px-2 text-[12px] ${className}`,
+});
 
 /**
  * The overtime balance in Settings: where it starts, and the corrections that
@@ -224,9 +228,7 @@ const BalanceCardNoDeps = BalanceCardDef.make({
             .on("click", BalanceCardMessage.ClickedEditStart())
             .children(data.start === null ? "Start" : "Edit"),
           data.start !== null &&
-            Button(h, ghost("text-muted-foreground"))
-              .on("click", BalanceCardMessage.ClickedStop())
-              .children("Stop counting"),
+            Button(h, ghost("text-muted-foreground")).on("click", BalanceCardMessage.ClickedStop()).children("Stop counting"),
         ),
         model.confirmStop &&
           h.div
@@ -254,34 +256,39 @@ const BalanceCardNoDeps = BalanceCardDef.make({
       ),
       h.h4.class("mb-1.5 mt-4 text-[12px] font-semibold").children("Corrections"),
       data.corrections.length > 0 &&
-        h.ul.attr("aria-label", "Corrections").class("divide-y rounded-md border text-[12px]").children(
-          [...data.corrections].reverse().map((correction) =>
-            h.li
-              .key(correction.id)
-              .class("px-3 py-1.5")
-              .children(
-                model.editing === correction.id
-                  ? correctionForm(correction)
-                  : h.div.class("flex items-center gap-3").children(
-                      h.span.class("w-36 shrink-0 tabular-nums").children(formatDate(correction.day)),
-                      h.span.class("min-w-0 flex-1").children(
-                        correction.note,
-                        data.start !== null &&
-                          correction.day < data.start.firstDay &&
-                          h.span.class("text-muted-foreground").children(" · before the start, not counted"),
+        h.ul
+          .attr("aria-label", "Corrections")
+          .class("divide-y rounded-md border text-[12px]")
+          .children(
+            [...data.corrections].reverse().map((correction) =>
+              h.li
+                .key(correction.id)
+                .class("px-3 py-1.5")
+                .children(
+                  model.editing === correction.id
+                    ? correctionForm(correction)
+                    : h.div.class("flex items-center gap-3").children(
+                        h.span.class("w-36 shrink-0 tabular-nums").children(formatDate(correction.day)),
+                        h.span
+                          .class("min-w-0 flex-1")
+                          .children(
+                            correction.note,
+                            data.start !== null &&
+                              correction.day < data.start.firstDay &&
+                              h.span.class("text-muted-foreground").children(" · before the start, not counted"),
+                          ),
+                        h.span.class("tabular-nums").children(formatBalance(correction.minutes)),
+                        Button(h, ghost())
+                          .on("click", BalanceCardMessage.ClickedEditCorrection({ id: correction.id }))
+                          .children("Edit"),
+                        Button(h, ghost("text-muted-foreground"))
+                          .attr("aria-label", `Delete the correction ${correction.note}`)
+                          .on("click", BalanceCardMessage.ClickedDeleteCorrection({ id: correction.id }))
+                          .children("Delete"),
                       ),
-                      h.span.class("tabular-nums").children(formatBalance(correction.minutes)),
-                      Button(h, ghost())
-                        .on("click", BalanceCardMessage.ClickedEditCorrection({ id: correction.id }))
-                        .children("Edit"),
-                      Button(h, ghost("text-muted-foreground"))
-                        .attr("aria-label", `Delete the correction ${correction.note}`)
-                        .on("click", BalanceCardMessage.ClickedDeleteCorrection({ id: correction.id }))
-                        .children("Delete"),
-                    ),
-              ),
+                ),
+            ),
           ),
-        ),
       model.editing === "new"
         ? h.div.class("mt-2 rounded-md border px-3 py-2").children(correctionForm(null))
         : Button(h, { variant: "outline", size: "sm", className: "mt-2 h-8 text-[12px]" })
@@ -292,10 +299,5 @@ const BalanceCardNoDeps = BalanceCardDef.make({
 });
 
 export const BalanceCard = BalanceCardNoDeps.pipe(
-  Component.provide([
-    GetBalance.layer,
-    GetWorkSchedules.layer,
-    GetTimeOff.layer,
-    RunCommand.layer,
-  ]),
+  Component.provide([GetBalance.layer, GetWorkSchedules.layer, GetTimeOff.layer, RunCommand.layer]),
 );

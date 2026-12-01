@@ -1,5 +1,16 @@
 import * as Schema from "effect/Schema";
-import { BalanceCorrection, BalanceStart, Day, Millis, Minutes, TaskPresence, TimeOffEntry, TimeOffPortion, Title, WorkSchedule } from "./model";
+import {
+  BalanceCorrection,
+  BalanceStart,
+  Day,
+  Millis,
+  Minutes,
+  TaskPresence,
+  TimeOffEntry,
+  TimeOffPortion,
+  Title,
+  WorkSchedule,
+} from "./model";
 
 /** Who issued a command: the user, or an integration applying remote changes. */
 export const Origin = Schema.Union([
@@ -97,10 +108,7 @@ export const AddTimeEntry = Schema.TaggedStruct("AddTimeEntry", {
 });
 export const EditTimeEntry = Schema.TaggedStruct("EditTimeEntry", {
   entryId: Schema.String,
-  time: Schema.Union([
-    IntervalTime,
-    Schema.TaggedStruct("Duration", { durationMs: Schema.Int.check(Schema.isGreaterThan(0)) }),
-  ]),
+  time: Schema.Union([IntervalTime, Schema.TaggedStruct("Duration", { durationMs: Schema.Int.check(Schema.isGreaterThan(0)) })]),
 });
 export const DeleteTimeEntry = Schema.TaggedStruct("DeleteTimeEntry", { entryId: Schema.String });
 

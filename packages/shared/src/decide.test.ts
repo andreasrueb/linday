@@ -1,16 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  at,
-  changes,
-  context,
-  env,
-  interval,
-  minutes,
-  rejection,
-  row,
-  snapshot,
-  task,
-} from "./fixtures";
+import { at, changes, context, env, interval, minutes, rejection, row, snapshot, task } from "./fixtures";
 import type { SaveTimeOff as SaveTimeOffCommand } from "./commands";
 import { OWN_TIME_OFF, type TimeOff, type TimeOffEntry } from "./model";
 import { DEFAULT_WORK_SCHEDULE } from "./schedule";
@@ -48,7 +37,11 @@ describe("timer", () => {
 
   test("a done task cannot be started, and a clock behind recorded time cannot start one", () => {
     expect([
-      rejection({ _tag: "Start", taskId: "a" }, context([snapshot(task("a", { status: "done", doneAtMs: 1, doneDay: TODAY }))]), env(NOW)),
+      rejection(
+        { _tag: "Start", taskId: "a" },
+        context([snapshot(task("a", { status: "done", doneAtMs: 1, doneDay: TODAY }))]),
+        env(NOW),
+      ),
       rejection(
         { _tag: "Start", taskId: "a" },
         context([snapshot(task("a"))], { latestIntervalEndMs: at("2026-11-03T10:30") }),
@@ -63,9 +56,7 @@ describe("timer", () => {
   });
 
   const running = () =>
-    context([
-      snapshot(task("a", { status: "started", runningSinceMs: at("2026-11-03T09:00") }), { days: [row("a", TODAY)] }),
-    ]);
+    context([snapshot(task("a", { status: "started", runningSinceMs: at("2026-11-03T09:00") }), { days: [row("a", TODAY)] })]);
 
   test("pausing closes the running segment as one timer entry", () => {
     expect(changes({ _tag: "Pause", taskId: "a" }, running(), env("2026-11-03T09:30"))).toEqual([
@@ -83,7 +74,14 @@ describe("timer", () => {
 
   test("a pause at the start instant writes no entry, and a pause outside the segment is refused", () => {
     expect(changes({ _tag: "Pause", taskId: "a", atMs: at("2026-11-03T09:00") }, running(), env(NOW))).toEqual([
-      { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-03T09:00"), atMs: at("2026-11-03T09:00"), discarded: false, midnight: false },
+      {
+        _tag: "StopTimer",
+        taskId: "a",
+        startedAtMs: at("2026-11-03T09:00"),
+        atMs: at("2026-11-03T09:00"),
+        discarded: false,
+        midnight: false,
+      },
     ]);
     expect([
       rejection({ _tag: "Pause", taskId: "a", atMs: at("2026-11-03T08:59") }, running(), env(NOW)),
@@ -99,7 +97,11 @@ describe("timer", () => {
     expect([
       rejection({ _tag: "CorrectRunningStart", taskId: "a", atMs: at("2026-11-02T23:00") }, running(), env(NOW)),
       rejection({ _tag: "CorrectRunningStart", taskId: "a", atMs: at("2026-11-03T08:30") }, withEntry, env(NOW)),
-      rejection({ _tag: "CorrectRunningStart", taskId: "b", atMs: at("2026-11-03T09:30") }, context([snapshot(task("b"))]), env(NOW)),
+      rejection(
+        { _tag: "CorrectRunningStart", taskId: "b", atMs: at("2026-11-03T09:30") },
+        context([snapshot(task("b"))]),
+        env(NOW),
+      ),
     ]).toEqual([{ _tag: "CrossesMidnight" }, { _tag: "ClockMovedBackwards" }, { _tag: "NotRunning", taskId: "b" }]);
   });
 
@@ -315,7 +317,12 @@ describe("time entries", () => {
     ]).toEqual([{ _tag: "InvalidInterval" }, { _tag: "InvalidInterval" }]);
   });
 
-  const duration = { _tag: "AddTimeEntry", id: "d1", taskId: "a", time: { _tag: "Duration", day: "2026-11-02", durationMs: minutes(120) } } as const;
+  const duration = {
+    _tag: "AddTimeEntry",
+    id: "d1",
+    taskId: "a",
+    time: { _tag: "Duration", day: "2026-11-02", durationMs: minutes(120) },
+  } as const;
   const everhour = { _tag: "Integration", integrationId: "everhour" } as const;
   const durationEntry = {
     id: "d1",
@@ -339,9 +346,10 @@ describe("time entries", () => {
   test("retrying a duration-only entry with the same id is a no-op, with other data a conflict", () => {
     const ctx = context([snapshot(task("a", { status: "started" }), { entries: [durationEntry] })]);
     expect(changes(duration, ctx, env(NOW, everhour))).toEqual([]);
-    expect(
-      rejection({ ...duration, time: { ...duration.time, durationMs: minutes(90) } }, ctx, env(NOW, everhour)),
-    ).toEqual({ _tag: "IdConflict", id: "d1" });
+    expect(rejection({ ...duration, time: { ...duration.time, durationMs: minutes(90) } }, ctx, env(NOW, everhour))).toEqual({
+      _tag: "IdConflict",
+      id: "d1",
+    });
   });
 
   test("editing moves an entry to another day and puts the task on that day", () => {
@@ -535,7 +543,12 @@ describe("the midnight stop before any command", () => {
 
   test("time added in the booked part is refused as an overlap; time in the night is not", () => {
     const add = (from: string, to: string) =>
-      ({ _tag: "AddTimeEntry", id: "m1", taskId: "b", time: { _tag: "Interval", startedAtMs: at(from), endedAtMs: at(to) } }) as const;
+      ({
+        _tag: "AddTimeEntry",
+        id: "m1",
+        taskId: "b",
+        time: { _tag: "Interval", startedAtMs: at(from), endedAtMs: at(to) },
+      }) as const;
     expect(rejection(add("2026-11-02T22:30", "2026-11-02T23:00"), night(), env(MORNING))).toEqual({ _tag: "TimeOverlap" });
     expect(changes(add("2026-11-03T01:00", "2026-11-03T02:00"), night(), env(MORNING)).map((c) => c._tag)).toEqual([
       "InsertEntry",
@@ -549,8 +562,12 @@ describe("the midnight stop before any command", () => {
       { _tag: "InsertEntry", entry: interval("new:0", "a", "2026-11-03T00:00", MORNING) },
       { _tag: "StopTimer", taskId: "a", startedAtMs: midnight, atMs: at(MORNING), discarded: false, midnight: false },
     ]);
-    expect(changes({ _tag: "UpdateTask", taskId: "b", title: "Renamed" }, night("2026-11-02T23:00"), env("2026-11-03T00:00"))
-      .slice(0, 2)).toEqual([
+    expect(
+      changes({ _tag: "UpdateTask", taskId: "b", title: "Renamed" }, night("2026-11-02T23:00"), env("2026-11-03T00:00")).slice(
+        0,
+        2,
+      ),
+    ).toEqual([
       { _tag: "InsertEntry", entry: interval("new:0", "a", "2026-11-02T23:00", "2026-11-03T00:00") },
       { _tag: "StopTimer", taskId: "a", startedAtMs: at("2026-11-02T23:00"), atMs: midnight, discarded: false, midnight: true },
     ]);
@@ -722,7 +739,11 @@ describe("time off", () => {
     const ctx = context([], { timeOff: [saved("everhour", same), saved("everhour", moved)] });
     expect(
       changes(
-        replace([same, { ...moved, startDay: "2026-11-19", endDay: "2026-11-20" }, entry("3", "2026-11-27", { portion: "half" })]),
+        replace([
+          same,
+          { ...moved, startDay: "2026-11-19", endDay: "2026-11-20" },
+          entry("3", "2026-11-27", { portion: "half" }),
+        ]),
         ctx,
         env(NOW),
       ),
@@ -793,7 +814,16 @@ describe("time off entered by the user", () => {
     ...parts,
   });
   const save = (id: string, startDay: string, parts: Partial<Omit<typeof SaveTimeOffCommand.Type, "_tag" | "id">> = {}) =>
-    ({ _tag: "SaveTimeOff", id, startDay, endDay: startDay, portion: "full", minutes: null, kind: "Vacation", ...parts }) as const;
+    ({
+      _tag: "SaveTimeOff",
+      id,
+      startDay,
+      endDay: startDay,
+      portion: "full",
+      minutes: null,
+      kind: "Vacation",
+      ...parts,
+    }) as const;
   const everhourEntry: TimeOff = { ...own("e1", "2026-11-10"), source: "everhour", weekends: "skip" };
 
   test("a new entry is saved under the user's source, counting every day of its range by the schedule", () => {
@@ -859,7 +889,11 @@ describe("time off entered by the user", () => {
     const ctx = context([], { timeOff: [mine, everhourEntry] });
     const everhourOrigin = { _tag: "Integration", integrationId: "everhour" } as const;
     expect([
-      changes({ _tag: "ReplaceTimeOff", source: "everhour", from: "2026-11-01", to: "2026-11-30", entries: [] }, ctx, env(NOW, everhourOrigin)),
+      changes(
+        { _tag: "ReplaceTimeOff", source: "everhour", from: "2026-11-01", to: "2026-11-30", entries: [] },
+        ctx,
+        env(NOW, everhourOrigin),
+      ),
       rejection(
         { _tag: "ReplaceTimeOff", source: OWN_TIME_OFF, from: "2026-11-01", to: "2026-11-30", entries: [] },
         ctx,
@@ -911,7 +945,9 @@ describe("balance", () => {
   });
 
   test("a correction of no hours is refused", () => {
-    expect(rejection({ _tag: "SaveBalanceCorrection", correction: { ...correction, minutes: 0 } }, context([]), env(NOW))).toEqual({
+    expect(
+      rejection({ _tag: "SaveBalanceCorrection", correction: { ...correction, minutes: 0 } }, context([]), env(NOW)),
+    ).toEqual({
       _tag: "InvalidBalance",
       message: "A correction needs hours to add or take off.",
     });
@@ -943,7 +979,9 @@ describe("booked tasks", () => {
   test("a booked task worked on yesterday is not carried to today; a listed one beside it is", () => {
     const yesterday = "2026-11-02";
     const ctx = context([
-      snapshot(task("planning", { status: "started", presence: "booked" }), { days: [row("planning", yesterday, { kind: "worked" })] }),
+      snapshot(task("planning", { status: "started", presence: "booked" }), {
+        days: [row("planning", yesterday, { kind: "worked" })],
+      }),
       snapshot(task("issue", { status: "started" }), { days: [row("issue", yesterday, { kind: "worked", position: 2000 })] }),
     ]);
     expect(changes({ _tag: "DayChange" }, ctx, env("2026-11-03T08:00"))).toEqual([

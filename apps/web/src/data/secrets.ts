@@ -12,7 +12,7 @@ import type { DesktopBridge } from "@/lib/desktop";
  * desktop app with a key held in the macOS Keychain, so a copy of the database
  * files does not reveal it.
  */
-export const SecretScheme = Schema.Literals(["plain", "keychain"]);
+const SecretScheme = Schema.Literals(["plain", "keychain"]);
 export type SecretScheme = typeof SecretScheme.Type;
 
 /** A secret as stored: its scheme and the stored text. */

@@ -177,8 +177,14 @@ const cases: ReadonlyArray<{
   },
   {
     rule: "a transition changes the status",
-    valid: [taskA, insert("task_transitions", { taskId: "a", fromStatus: "ready", toStatus: "started", atMs: MS, day: "2026-11-03" })],
-    invalid: [taskA, insert("task_transitions", { taskId: "a", fromStatus: "started", toStatus: "started", atMs: MS, day: "2026-11-03" })],
+    valid: [
+      taskA,
+      insert("task_transitions", { taskId: "a", fromStatus: "ready", toStatus: "started", atMs: MS, day: "2026-11-03" }),
+    ],
+    invalid: [
+      taskA,
+      insert("task_transitions", { taskId: "a", fromStatus: "started", toStatus: "started", atMs: MS, day: "2026-11-03" }),
+    ],
   },
   {
     rule: "a day's hours fit in a day",
@@ -273,7 +279,10 @@ test("rows read back decode into the domain schemas, epoch milliseconds as numbe
     }),
   );
   expect(decoded).toEqual({
-    task: { ...taskRow("a", { status: "done", doneAtMs: MS + 1, doneDay: "2026-11-03", estimateMinutes: 90 }), presence: "listed" } as Task,
+    task: {
+      ...taskRow("a", { status: "done", doneAtMs: MS + 1, doneDay: "2026-11-03", estimateMinutes: 90 }),
+      presence: "listed",
+    } as Task,
     day: dayRow({ plannedMinutes: 45, position: 1500.5 }) as TaskDay,
     entry: entryRow("e1") as TimeEntry,
     transition: { seq: 1, taskId: "a", fromStatus: "ready", toStatus: "done", atMs: MS, day: "2026-11-03" },

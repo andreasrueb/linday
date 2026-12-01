@@ -4,9 +4,10 @@ import * as Html from "@effect/ui/html/Html";
 import { scheduledMinutesOn } from "@linday/shared";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { EverhourAttention, EverhourConnection } from "@/integrations/everhour/EverhourSync";
+import { EverhourAttention, EverhourConnection } from "@/integrations/everhour/model";
 import { EverhourTaskRef } from "@/integrations/everhour/plan";
-import { EverhourStatus, mondayOf } from "@/integrations/everhour/status";
+import { EverhourStatus } from "@/integrations/everhour/status";
+import { mondayOf } from "@/lib/time";
 import {
   formatClock,
   formatDay,
@@ -42,7 +43,7 @@ type Timer = Status["timer"];
 // Choosing a task's Everhour task, or keeping it out of Everhour.
 // ---------------------------------------------------------------------------
 
-export const ChooseTaskMessage = UiSchema.TaggedEnum({
+const ChooseTaskMessage = UiSchema.TaggedEnum({
   ClickedChoose: {},
   ClickedDontBook: {},
   PickedTask: { task: EverhourTaskRef },
@@ -61,8 +62,7 @@ const ChooseTaskNoDeps = Html.component({
   update: {
     ClickedChoose: ($) => $.evolve({ searching: true }),
     ClickedDontBook: ($) => $.run(ChooseEverhourTask.make({ taskId: $.props.taskId, task: null })),
-    PickedTask: ($, { task }) =>
-      $.evolve({ searching: false }).run(ChooseEverhourTask.make({ taskId: $.props.taskId, task })),
+    PickedTask: ($, { task }) => $.evolve({ searching: false }).run(ChooseEverhourTask.make({ taskId: $.props.taskId, task })),
     CancelledSearch: ($) => $.evolve({ searching: false }),
   },
   view: (h, { searching }) =>
@@ -74,14 +74,16 @@ const ChooseTaskNoDeps = Html.component({
             Cancelled: () => ChooseTaskMessage.CancelledSearch(),
           },
         })
-      : h.div.class("flex gap-1.5").children(
-          Button(h, { variant: "outline", size: "sm", className: "h-7 text-[12px]" })
-            .on("click", ChooseTaskMessage.ClickedChoose())
-            .children("Choose task"),
-          Button(h, { variant: "ghost", size: "sm", className: "h-7 text-[12px]" })
-            .on("click", ChooseTaskMessage.ClickedDontBook())
-            .children("Don't book"),
-        ),
+      : h.div
+          .class("flex gap-1.5")
+          .children(
+            Button(h, { variant: "outline", size: "sm", className: "h-7 text-[12px]" })
+              .on("click", ChooseTaskMessage.ClickedChoose())
+              .children("Choose task"),
+            Button(h, { variant: "ghost", size: "sm", className: "h-7 text-[12px]" })
+              .on("click", ChooseTaskMessage.ClickedDontBook())
+              .children("Don't book"),
+          ),
 });
 
 const ChooseTask = ChooseTaskNoDeps.pipe(Component.provide(ChooseEverhourTask.layer));
@@ -90,7 +92,7 @@ const ChooseTask = ChooseTaskNoDeps.pipe(Component.provide(ChooseEverhourTask.la
 // The panel.
 // ---------------------------------------------------------------------------
 
-export const EverhourPanelMessage = UiSchema.TaggedEnum({
+const EverhourPanelMessage = UiSchema.TaggedEnum({
   ClickedSync: {},
   ClickedLink: {},
   ClickedResolve: { taskId: Schema.String, day: Schema.String, how: Schema.Literals(["accept", "retry"]) },
@@ -99,7 +101,7 @@ export const EverhourPanelMessage = UiSchema.TaggedEnum({
 export type EverhourPanelMessage = typeof EverhourPanelMessage.Type;
 
 /** `Navigated`: a link in the panel leaves the page; the popover closes. */
-export const EverhourPanelEvents = UiSchema.TaggedEnum({ Navigated: {} });
+const EverhourPanelEvents = UiSchema.TaggedEnum({ Navigated: {} });
 
 const EverhourPanelDef = Html.component({
   name: "EverhourPanel",
@@ -144,11 +146,13 @@ const connectionBlock = (h: H, connection: typeof EverhourConnection.Type, probl
     at === null ? "Not synced yet" : `Synced ${localDayOf(at) === today ? "" : `${formatShortDate(at)}, `}${formatClock(at)}`;
   return h.div.class("flex flex-col gap-2 px-3.5 py-3").children(
     h.div.class("flex items-center gap-2").children(
-      h.p.class("min-w-0 flex-1 truncate").children(
-        h.span.class("text-[13px] font-semibold text-foreground").children("Everhour"),
-        " ",
-        h.span.class("text-muted-foreground").children(connection.teamName),
-      ),
+      h.p
+        .class("min-w-0 flex-1 truncate")
+        .children(
+          h.span.class("text-[13px] font-semibold text-foreground").children("Everhour"),
+          " ",
+          h.span.class("text-muted-foreground").children(connection.teamName),
+        ),
       h.span.class("shrink-0 tabular-nums text-muted-foreground").children(synced),
       Button(h, { variant: "outline", size: "icon", className: "size-7 [&_svg]:size-3" })
         .attrs({ "aria-label": "Sync with Everhour now", title: "Sync now" })
@@ -179,47 +183,55 @@ const timerBlock = (h: H, timer: Timer, reachable: boolean, nowMs: number) => {
       );
   }
   if (timer._tag === "Running") {
-    return h.div.class("flex flex-col gap-1 px-3.5 py-3").children(
-      h.div.class("flex items-center gap-2").children(
-        h.span.class("size-2 shrink-0 rounded-full bg-green-500 ring-[3px] ring-green-500/20"),
-        h.span.class("flex-1 text-[11px] font-medium text-muted-foreground").children("Timer running in Everhour"),
-        h.span.class("tabular-nums text-muted-foreground").children(`since ${formatClock(timer.sinceMs)}`),
-      ),
-      h.div.class("flex items-baseline gap-2").children(
-        taskLink(h, timer.taskId, timer.title),
-        h.span
-          .class("shrink-0 font-semibold tabular-nums")
-          .children(formatMs(Math.max(0, nowMs - timer.sinceMs))),
-      ),
-      timer.everhourTaskName !== null &&
-        h.p.class("truncate text-[11.5px] text-muted-foreground").children(`Books to ${timer.everhourTaskName}`),
-    );
+    return h.div
+      .class("flex flex-col gap-1 px-3.5 py-3")
+      .children(
+        h.div
+          .class("flex items-center gap-2")
+          .children(
+            h.span.class("size-2 shrink-0 rounded-full bg-green-500 ring-[3px] ring-green-500/20"),
+            h.span.class("flex-1 text-[11px] font-medium text-muted-foreground").children("Timer running in Everhour"),
+            h.span.class("tabular-nums text-muted-foreground").children(`since ${formatClock(timer.sinceMs)}`),
+          ),
+        h.div
+          .class("flex items-baseline gap-2")
+          .children(
+            taskLink(h, timer.taskId, timer.title),
+            h.span.class("shrink-0 font-semibold tabular-nums").children(formatMs(Math.max(0, nowMs - timer.sinceMs))),
+          ),
+        timer.everhourTaskName !== null &&
+          h.p.class("truncate text-[11.5px] text-muted-foreground").children(`Books to ${timer.everhourTaskName}`),
+      );
   }
 
   const waits = timer._tag === "LindayOnly" && timer.why === "unmatched";
-  return h.div.class("flex flex-col gap-1 px-3.5 py-3").children(
-    h.div.class("flex items-center gap-2").children(
-      h.span.class(cn("size-2 shrink-0 rounded-full", waits ? "bg-amber-500" : "bg-muted-foreground/40")),
-      h.span
-        .class("flex-1 text-[11px] font-medium text-muted-foreground")
-        .children(timer._tag === "Starting" && reachable ? "Starting Everhour's timer..." : "Timer runs in Linday only"),
-    ),
-    h.div.class("flex items-baseline gap-2").children(taskLink(h, timer.taskId, timer.title)),
-    h.p
-      .class("text-[11.5px] text-muted-foreground")
-      .children(
-        timer._tag === "Starting"
-          ? reachable
-            ? "Everhour's timer starts on the same task."
-            : "Everhour cannot be reached. This run is kept here and sent later."
-          : timer.why === "unmatched"
-            ? "No Everhour task chosen yet, so this time is not booked."
-            : timer.why === "skipped"
-              ? "This task is not booked to Everhour."
-              : "Everhour's timer does not run for it. Its time is sent when you stop.",
-      ),
-    waits && ChooseTask(h, { key: `timer:${timer.taskId}`, props: { taskId: timer.taskId } }),
-  );
+  return h.div
+    .class("flex flex-col gap-1 px-3.5 py-3")
+    .children(
+      h.div
+        .class("flex items-center gap-2")
+        .children(
+          h.span.class(cn("size-2 shrink-0 rounded-full", waits ? "bg-amber-500" : "bg-muted-foreground/40")),
+          h.span
+            .class("flex-1 text-[11px] font-medium text-muted-foreground")
+            .children(timer._tag === "Starting" && reachable ? "Starting Everhour's timer..." : "Timer runs in Linday only"),
+        ),
+      h.div.class("flex items-baseline gap-2").children(taskLink(h, timer.taskId, timer.title)),
+      h.p
+        .class("text-[11.5px] text-muted-foreground")
+        .children(
+          timer._tag === "Starting"
+            ? reachable
+              ? "Everhour's timer starts on the same task."
+              : "Everhour cannot be reached. This run is kept here and sent later."
+            : timer.why === "unmatched"
+              ? "No Everhour task chosen yet, so this time is not booked."
+              : timer.why === "skipped"
+                ? "This task is not booked to Everhour."
+                : "Everhour's timer does not run for it. Its time is sent when you stop.",
+        ),
+      waits && ChooseTask(h, { key: `timer:${timer.taskId}`, props: { taskId: timer.taskId } }),
+    );
 };
 
 /**
@@ -254,13 +266,17 @@ const weekBlock = (
     .attr("aria-label", "This week in Everhour")
     .class("px-3.5 py-3")
     .children(
-      h.div.class("flex items-baseline gap-2").children(
-        h.h4.class("flex-1 text-[11px] font-medium text-muted-foreground").children("This week in Everhour"),
-        h.span.class("tabular-nums").children(
-          h.span.class("font-semibold").children(formatMinutes(total)),
-          weekTarget > 0 && h.span.class("text-muted-foreground").children(` of ${formatHours(weekTarget)}`),
+      h.div
+        .class("flex items-baseline gap-2")
+        .children(
+          h.h4.class("flex-1 text-[11px] font-medium text-muted-foreground").children("This week in Everhour"),
+          h.span
+            .class("tabular-nums")
+            .children(
+              h.span.class("font-semibold").children(formatMinutes(total)),
+              weekTarget > 0 && h.span.class("text-muted-foreground").children(` of ${formatHours(weekTarget)}`),
+            ),
         ),
-      ),
       h.ol
         .class("mt-2.5 grid gap-2")
         .style({ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` })
@@ -280,9 +296,7 @@ const weekBlock = (
                   )
                   .children(
                     day.flagged &&
-                      h.span
-                        .attr("title", "Something on this day needs you")
-                        .class("size-1.5 rounded-full bg-amber-500"),
+                      h.span.attr("title", "Something on this day needs you").class("size-1.5 rounded-full bg-amber-500"),
                     day.off?.fullDay === true && day.seconds === 0
                       ? Icon(h, TreePalm, "size-[11px]")
                           .attr("aria-label", `Day off: ${dayOffLabel(day.off)}`)
@@ -296,9 +310,7 @@ const weekBlock = (
                       .class("absolute inset-x-0 border-t border-dashed border-foreground/40")
                       .style({ bottom: `${Math.round((day.scheduledS / scale) * 100)}%` }),
                   h.span
-                    .class(
-                      cn("w-full shrink-0", day.offS === 0 && "rounded-t-[3px]", isToday ? "bg-primary" : "bg-primary/35"),
-                    )
+                    .class(cn("w-full shrink-0", day.offS === 0 && "rounded-t-[3px]", isToday ? "bg-primary" : "bg-primary/35"))
                     .style({ height: `${Math.round((day.seconds / scale) * 100)}%` }),
                   day.off !== null &&
                     h.span
@@ -327,11 +339,13 @@ const needsYouBlock = (h: H, attention: Attention, keys: ReadonlyMap<string, str
           .key(`${day.taskId}:${day.day}`)
           .class("flex flex-col gap-1.5 py-2 last:pb-0")
           .children(
-            h.div.class("flex items-baseline gap-2").children(
-              h.span.class("min-w-0 flex-1 truncate font-medium text-foreground").children(day.title ?? "Deleted task"),
-              issueKey(h, keys.get(day.taskId)),
-              h.span.class("shrink-0 text-muted-foreground").children(formatDay(day.day, today)),
-            ),
+            h.div
+              .class("flex items-baseline gap-2")
+              .children(
+                h.span.class("min-w-0 flex-1 truncate font-medium text-foreground").children(day.title ?? "Deleted task"),
+                issueKey(h, keys.get(day.taskId)),
+                h.span.class("shrink-0 text-muted-foreground").children(formatDay(day.day, today)),
+              ),
             h.p
               .class("text-[11.5px] text-muted-foreground")
               .children(
@@ -426,20 +440,24 @@ const EverhourPanelNoDeps = EverhourPanelDef.make({
     const keys = AsyncResult.getOrElse(h.queries.keys, () => NO_KEYS);
     const schedules = AsyncResult.getOrElse(h.queries.schedules, () => []);
     const timeOff = AsyncResult.getOrElse(h.queries.timeOff, () => []);
-    return h.div.class("flex flex-col divide-y").children(
-      connectionBlock(h, connection, problem, today, h.isRunning(SyncEverhour)),
-      timerBlock(h, status.timer, status.reachable, nowMs),
-      weekBlock(h, status.week, today, liveS, schedules, timeOff),
-      attention.refused.length + attention.unmatched.length > 0 && needsYouBlock(h, attention, keys, today),
-      status.toSendS > 0 &&
-        h.p.class("flex items-center gap-2 px-3.5 py-2.5 text-[11.5px] text-muted-foreground").children(
-          Icon(h, RefreshCw, "size-3 shrink-0"),
-          status.reachable
-            ? `${formatMinutes(status.toSendS)} goes with the next sync.`
-            : `${formatMinutes(status.toSendS)} is kept here and sent once Everhour can be reached.`,
-        ),
-      footerBlock(h, attention.elsewhere, today, elsewhereOpen),
-    );
+    return h.div
+      .class("flex flex-col divide-y")
+      .children(
+        connectionBlock(h, connection, problem, today, h.isRunning(SyncEverhour)),
+        timerBlock(h, status.timer, status.reachable, nowMs),
+        weekBlock(h, status.week, today, liveS, schedules, timeOff),
+        attention.refused.length + attention.unmatched.length > 0 && needsYouBlock(h, attention, keys, today),
+        status.toSendS > 0 &&
+          h.p
+            .class("flex items-center gap-2 px-3.5 py-2.5 text-[11.5px] text-muted-foreground")
+            .children(
+              Icon(h, RefreshCw, "size-3 shrink-0"),
+              status.reachable
+                ? `${formatMinutes(status.toSendS)} goes with the next sync.`
+                : `${formatMinutes(status.toSendS)} is kept here and sent once Everhour can be reached.`,
+            ),
+        footerBlock(h, attention.elsewhere, today, elsewhereOpen),
+      );
   },
 });
 

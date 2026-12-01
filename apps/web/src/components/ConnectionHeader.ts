@@ -27,8 +27,7 @@ export const ConnectionHeader = <M>(
       .children(Icon(h, RefreshCw, cn("size-3", options.syncing && "animate-spin")), "Sync now"),
     h.span.class("text-muted-foreground").children(lastSynced(options.lastSyncAtMs)),
   ),
-  options.lastError !== null &&
-    h.p.attr("role", "alert").class("text-[12px] text-destructive").children(options.lastError),
+  options.lastError !== null && h.p.attr("role", "alert").class("text-[12px] text-destructive").children(options.lastError),
 ];
 
 /** A connected integration's last line: "Disconnect". */

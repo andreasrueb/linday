@@ -40,7 +40,7 @@ const SOURCE_NAMES: Record<BacklogSource, string> = { linear: "Linear", own: "Ow
 
 const SearchField = Html.ref("BacklogSearch", "input");
 
-export const BacklogFilterBarMessage = UiSchema.TaggedEnum({
+const BacklogFilterBarMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { query: Schema.String },
   PressedEscapeInSearch: {},
   ClickedClearSearch: {},
@@ -108,21 +108,8 @@ const Chip = (h: Html.H<BacklogFilterBarMessage>, key: string, on: boolean, view
     .on("click", BacklogFilterBarMessage.ClickedOption({ view }));
 
 const backlogFilterBarView = BacklogFilterBarDef.view((h, model) => {
-  const {
-    view,
-    query,
-    total,
-    shown,
-    labels,
-    noLabel,
-    hasSources,
-    count,
-    placeholder,
-    grouping,
-    side,
-    viewLabel,
-    className,
-  } = h.props;
+  const { view, query, total, shown, labels, noLabel, hasSources, count, placeholder, grouping, side, viewLabel, className } =
+    h.props;
   const filters = filterCount(view);
   const changed = filters > 0 || view.sort !== "manual";
   const narrowedTo = count && shown !== total;
@@ -143,123 +130,132 @@ const backlogFilterBarView = BacklogFilterBarDef.view((h, model) => {
       Settled: () => undefined,
     },
     view: (popover) =>
-      h.div.id(barId).class(cn("flex min-w-0 items-center gap-1.5", className)).children(
-        h.label
-          .class(
-            "flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-background px-2 text-muted-foreground focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/15",
-          )
-          .children(
-            Icon(h, Search, "size-3.5 shrink-0"),
-            h.input
-              .ref(SearchField)
-              .attrs({
-                "aria-label": "Search backlog",
-                placeholder: narrowedTo ? "Search" : placeholder,
-                autocomplete: "off",
-                spellcheck: "false",
-              })
-              .class(
-                "min-w-0 flex-1 bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70",
-              )
-              .value(query)
-              .on("input", ({ value }) => BacklogFilterBarMessage.UpdatedSearch({ query: value }))
-              .on("keydown", ({ key }) => (key === "Escape" ? BacklogFilterBarMessage.PressedEscapeInSearch() : undefined)),
-            narrowedTo && h.span.class("shrink-0 text-[11px] tabular-nums").children(`${shown} of ${total}`),
-            query === "" &&
-              !narrowedTo &&
-              h.kbd
+      h.div
+        .id(barId)
+        .class(cn("flex min-w-0 items-center gap-1.5", className))
+        .children(
+          h.label
+            .class(
+              "flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-background px-2 text-muted-foreground focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/15",
+            )
+            .children(
+              Icon(h, Search, "size-3.5 shrink-0"),
+              h.input
+                .ref(SearchField)
+                .attrs({
+                  "aria-label": "Search backlog",
+                  placeholder: narrowedTo ? "Search" : placeholder,
+                  autocomplete: "off",
+                  spellcheck: "false",
+                })
                 .class(
-                  "inline-grid h-[18px] min-w-[18px] shrink-0 place-items-center rounded border bg-muted px-1 font-sans text-[11px]",
+                  "min-w-0 flex-1 bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground/70",
                 )
-                .children("/"),
-            query !== "" &&
-              h.button
-                .attrs({ type: "button", "aria-label": "Clear search" })
-                .class("shrink-0 rounded p-0.5 hover:bg-accent hover:text-foreground")
-                .on("click", BacklogFilterBarMessage.ClickedClearSearch())
-                .children(Icon(h, X, "size-3.5")),
-          ),
-        popover
-          .trigger({
-            element: h.button
-              .attrs({ type: "button", "aria-label": "View options", title: "Sort and filter" })
-              .class(
-                "flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[12px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
-                changed
-                  ? "border-primary/40 bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
-              ),
-          })
-          .children(
-            Icon(h, SlidersHorizontal, "size-3.5"),
-            viewLabel,
-            filters > 0 && h.span.class("tabular-nums").children(String(filters)),
-          ),
-        PopoverContent(h, popover, {
-          className: "w-72 p-0 text-[12px]",
-          children: [
-            h.div.class("space-y-3 p-3").children(
-              Section(h, "Sort", [
-                ...BACKLOG_SORTS.map((sort) => Chip(h, sort, view.sort === sort, { ...view, sort }).children(SORT_NAMES[sort])),
-                view.sort !== "manual" &&
-                  h.p
-                    .class("w-full pt-0.5 text-[11px] text-muted-foreground")
-                    .children("Dragging reorders in manual order only."),
-              ]),
-              grouping &&
-                Section(h, "Group", [
-                  Chip(h, "label", view.grouped, { ...view, grouped: true }).children("By label"),
-                  Chip(h, "none", !view.grouped, { ...view, grouped: false }).children("None"),
-                ]),
-            ),
-            h.div.class("space-y-3 border-t p-3").children(
-              labels.length > 0 &&
-                Section(h, "Label", [
-                  ...labels.map((label) =>
-                    Chip(h, label.id, view.labels.includes(label.id), {
-                      ...view,
-                      labels: toggled(view.labels, label.id),
-                    }).children(
-                      h.span.class("size-2 shrink-0 rounded-full").style({ backgroundColor: label.color }),
-                      h.span.class("max-w-32 truncate").children(label.name),
-                    ),
-                  ),
-                  noLabel &&
-                    Chip(h, NO_LABEL, view.labels.includes(NO_LABEL), {
-                      ...view,
-                      labels: toggled(view.labels, NO_LABEL),
-                    }).children("No label"),
-                ]),
-              Section(h, "Estimate", [
-                ...ESTIMATE_BUCKETS.map((bucket) =>
-                  Chip(h, bucket, view.estimates.includes(bucket), {
-                    ...view,
-                    estimates: toggled(view.estimates, bucket),
-                  }).children(ESTIMATE_NAMES[bucket]),
-                ),
-              ]),
-              hasSources &&
-                Section(h, "Source", [
-                  ...BACKLOG_SOURCES.map((source) =>
-                    Chip(h, source, view.sources.includes(source), {
-                      ...view,
-                      sources: toggled(view.sources, source),
-                    }).children(SOURCE_NAMES[source]),
-                  ),
-                ]),
-            ),
-            filters > 0 &&
-              h.div.class("flex items-center justify-between border-t px-3 py-2 text-[11px] text-muted-foreground").children(
-                h.span.class("tabular-nums").children(`${shown} of ${total} shown`),
+                .value(query)
+                .on("input", ({ value }) => BacklogFilterBarMessage.UpdatedSearch({ query: value }))
+                .on("keydown", ({ key }) => (key === "Escape" ? BacklogFilterBarMessage.PressedEscapeInSearch() : undefined)),
+              narrowedTo && h.span.class("shrink-0 text-[11px] tabular-nums").children(`${shown} of ${total}`),
+              query === "" &&
+                !narrowedTo &&
+                h.kbd
+                  .class(
+                    "inline-grid h-[18px] min-w-[18px] shrink-0 place-items-center rounded border bg-muted px-1 font-sans text-[11px]",
+                  )
+                  .children("/"),
+              query !== "" &&
                 h.button
-                  .attr("type", "button")
-                  .class("rounded px-1 py-0.5 font-medium text-foreground hover:bg-accent")
-                  .on("click", BacklogFilterBarMessage.ClickedClearFilters())
-                  .children("Clear filters"),
+                  .attrs({ type: "button", "aria-label": "Clear search" })
+                  .class("shrink-0 rounded p-0.5 hover:bg-accent hover:text-foreground")
+                  .on("click", BacklogFilterBarMessage.ClickedClearSearch())
+                  .children(Icon(h, X, "size-3.5")),
+            ),
+          popover
+            .trigger({
+              element: h.button
+                .attrs({ type: "button", "aria-label": "View options", title: "Sort and filter" })
+                .class(
+                  "flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[12px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+                  changed
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                ),
+            })
+            .children(
+              Icon(h, SlidersHorizontal, "size-3.5"),
+              viewLabel,
+              filters > 0 && h.span.class("tabular-nums").children(String(filters)),
+            ),
+          PopoverContent(h, popover, {
+            className: "w-72 p-0 text-[12px]",
+            children: [
+              h.div
+                .class("space-y-3 p-3")
+                .children(
+                  Section(h, "Sort", [
+                    ...BACKLOG_SORTS.map((sort) =>
+                      Chip(h, sort, view.sort === sort, { ...view, sort }).children(SORT_NAMES[sort]),
+                    ),
+                    view.sort !== "manual" &&
+                      h.p
+                        .class("w-full pt-0.5 text-[11px] text-muted-foreground")
+                        .children("Dragging reorders in manual order only."),
+                  ]),
+                  grouping &&
+                    Section(h, "Group", [
+                      Chip(h, "label", view.grouped, { ...view, grouped: true }).children("By label"),
+                      Chip(h, "none", !view.grouped, { ...view, grouped: false }).children("None"),
+                    ]),
+                ),
+              h.div.class("space-y-3 border-t p-3").children(
+                labels.length > 0 &&
+                  Section(h, "Label", [
+                    ...labels.map((label) =>
+                      Chip(h, label.id, view.labels.includes(label.id), {
+                        ...view,
+                        labels: toggled(view.labels, label.id),
+                      }).children(
+                        h.span.class("size-2 shrink-0 rounded-full").style({ backgroundColor: label.color }),
+                        h.span.class("max-w-32 truncate").children(label.name),
+                      ),
+                    ),
+                    noLabel &&
+                      Chip(h, NO_LABEL, view.labels.includes(NO_LABEL), {
+                        ...view,
+                        labels: toggled(view.labels, NO_LABEL),
+                      }).children("No label"),
+                  ]),
+                Section(h, "Estimate", [
+                  ...ESTIMATE_BUCKETS.map((bucket) =>
+                    Chip(h, bucket, view.estimates.includes(bucket), {
+                      ...view,
+                      estimates: toggled(view.estimates, bucket),
+                    }).children(ESTIMATE_NAMES[bucket]),
+                  ),
+                ]),
+                hasSources &&
+                  Section(h, "Source", [
+                    ...BACKLOG_SOURCES.map((source) =>
+                      Chip(h, source, view.sources.includes(source), {
+                        ...view,
+                        sources: toggled(view.sources, source),
+                      }).children(SOURCE_NAMES[source]),
+                    ),
+                  ]),
               ),
-          ],
-        }),
-      ),
+              filters > 0 &&
+                h.div
+                  .class("flex items-center justify-between border-t px-3 py-2 text-[11px] text-muted-foreground")
+                  .children(
+                    h.span.class("tabular-nums").children(`${shown} of ${total} shown`),
+                    h.button
+                      .attr("type", "button")
+                      .class("rounded px-1 py-0.5 font-medium text-foreground hover:bg-accent")
+                      .on("click", BacklogFilterBarMessage.ClickedClearFilters())
+                      .children("Clear filters"),
+                  ),
+            ],
+          }),
+        ),
   });
 });
 
@@ -285,8 +281,6 @@ export const BacklogFilterBar = BacklogFilterBarDef.make({
     ClickedClearFilters: ($) => $.emit(BacklogFilterBarEvents.RequestedView({ view: withoutFilters($.props.view) })),
   },
   // No check of the shift key: on many keyboards "/" is typed with it.
-  subscriptions: () => [
-    HtmlSubscription.shortcuts([{ key: "/", message: BacklogFilterBarMessage.PressedSearchShortcut() }]),
-  ],
+  subscriptions: () => [HtmlSubscription.shortcuts([{ key: "/", message: BacklogFilterBarMessage.PressedSearchShortcut() }])],
   view: backlogFilterBarView,
 });

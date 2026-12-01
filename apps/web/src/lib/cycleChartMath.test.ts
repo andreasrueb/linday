@@ -17,14 +17,7 @@ function local(time: string): DateTime.Zoned {
   return DateTime.makeZonedUnsafe(time, { timeZone: zone, adjustForTimeZone: true });
 }
 
-
-function makeEntry(
-  taskId: string,
-  start: string,
-  end: string,
-  done = false,
-  estimateMinutes: number | null = null,
-): PlotEntry {
+function makeEntry(taskId: string, start: string, end: string, done = false, estimateMinutes: number | null = null): PlotEntry {
   return {
     taskId,
     done,

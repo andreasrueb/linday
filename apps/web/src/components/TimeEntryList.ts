@@ -7,6 +7,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { formatClock, formatMs } from "@/lib/format";
+import { pulledBy } from "@/lib/integrationNames";
 import {
   deleteRefusalText,
   IDLE_EDITOR,
@@ -135,9 +136,9 @@ const timeEntryListView = TimeEntryListDef.view((h, model) => {
                     .children(
                       isInterval(entry)
                         ? `${formatClock(entry.startedAtMs)} - ${formatClock(entry.endedAtMs)}`
-                        : entry.id.startsWith("everhour:")
-                          ? "Added in Everhour"
-                          : "Synced",
+                        : pulledBy(entry.id) === null
+                          ? "Synced"
+                          : `Added in ${pulledBy(entry.id)}`,
                     ),
                   h.span.class("font-medium").children(formatMs(entry.durationMs)),
                   isInterval(entry) &&
@@ -173,8 +174,7 @@ const timeEntryListView = TimeEntryListDef.view((h, model) => {
                   .on("click", TimeEntryListMessage.ClickedEditRunning({ start: formatClock(runningSinceMs) }))
                   .children(Icon(h, Pencil, "h-3 w-3")),
               )),
-        model.deleteError !== null &&
-          h.p.attr("role", "alert").class("text-xs text-destructive").children(model.deleteError),
+        model.deleteError !== null && h.p.attr("role", "alert").class("text-xs text-destructive").children(model.deleteError),
         editor._tag !== "Idle" &&
           editor.error !== null &&
           h.p.attr("role", "alert").class("text-xs text-destructive").children(editor.error),
@@ -223,8 +223,7 @@ export const TimeEntryListNoDeps = TimeEntryListDef.make({
   init: () => ({ expanded: false, ...IDLE_EDITOR, deleteError: null }),
   update: {
     ClickedToggle: ($) => $.evolve({ expanded: (expanded) => !expanded }),
-    ClickedEditEntry: ($, { entryId, start, end }) =>
-      $.evolve(send($.model, { _tag: "EditEntry", entryId, start, end })),
+    ClickedEditEntry: ($, { entryId, start, end }) => $.evolve(send($.model, { _tag: "EditEntry", entryId, start, end })),
     ClickedEditRunning: ($, { start }) => $.evolve(send($.model, { _tag: "EditRunning", start })),
     ClickedAddEntry: ($) => $.evolve(send($.model, { _tag: "Add" })),
     ChangedField: ($, { field, value }) => $.evolve(send($.model, { _tag: "Changed", field, value })),

@@ -11,20 +11,12 @@ import * as Semaphore from "effect/Semaphore";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Commands } from "@/data/Commands";
-import type { IntegrationDescriptor } from "@/data/integrations";
 import { findAll, findOne, run } from "@/data/rows";
 import type { TableName } from "@/data/schema";
 import { toTheEnd, writeTransaction } from "@/data/transaction";
 import { SealedSecret, type SecretUnavailable, SecretVault } from "@/data/secrets";
 import { interruptIfReplaced, StorageGuard } from "@/data/StorageGuard";
-import {
-  LinearApi,
-  type LinearError,
-  type LinearKey,
-  LinearStartedState,
-  LinearTeam,
-  RATE_LIMIT_BACKOFF_MS,
-} from "./LinearApi";
+import { LinearApi, type LinearError, type LinearKey, LinearStartedState, LinearTeam, RATE_LIMIT_BACKOFF_MS } from "./LinearApi";
 import {
   type HandOffChoice,
   HandOffChoices,
@@ -38,18 +30,6 @@ import {
   type SyncStep,
   taskIdOf,
 } from "./plan";
-
-/**
- * Linear owns the ticket text of the tasks it linked and, while connected, which
- * tasks there are: the user creates none. Everything else stays local.
- */
-export const linearDescriptor: IntegrationDescriptor = {
-  id: LINEAR,
-  displayName: "Linear",
-  ownedTaskFields: { title: "locked", description: "locked" },
-  ownsPulledTime: false,
-  ownsNewTasks: true,
-};
 
 const origin = { _tag: "Integration", integrationId: LINEAR } as const;
 
@@ -253,7 +233,13 @@ export class LinearSync extends Context.Service<
         if (Option.isNone(secret)) return [];
         const key = yield* vault.open(secret.value);
         const all = yield* api.teams(key);
-        const states = all.length === 0 ? [] : yield* api.startedStates(key, all.map((team) => team.id));
+        const states =
+          all.length === 0
+            ? []
+            : yield* api.startedStates(
+                key,
+                all.map((team) => team.id),
+              );
         return [...all]
           .sort((a, b) => a.key.localeCompare(b.key))
           .map(
@@ -390,8 +376,7 @@ export class LinearSync extends Context.Service<
         yield* vault.open(secret.value).pipe(
           Effect.flatMap((key) => pull(current.value.settings, key)),
           Effect.matchEffect({
-            onFailure: (error) =>
-              Effect.andThen(noteLimit(error), recordOutcome({ syncedAtMs: null, error: error.message })),
+            onFailure: (error) => Effect.andThen(noteLimit(error), recordOutcome({ syncedAtMs: null, error: error.message })),
             onSuccess: (refused) =>
               Effect.flatMap(Clock.currentTimeMillis, (now) =>
                 recordOutcome({

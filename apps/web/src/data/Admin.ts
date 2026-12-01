@@ -23,8 +23,8 @@ import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import { SnapshotInvalid } from "./errors";
 import { findBackupViolations } from "./invariants";
+import { type IntegrationDescriptor, Integrations } from "./integrations";
 import { findAll, run } from "./rows";
-import { baselineBookings } from "@/integrations/everhour/baseline";
 import { TABLES, type TableName } from "./schema";
 import { StorageGuard } from "./StorageGuard";
 import { writeTransaction } from "./transaction";
@@ -36,8 +36,7 @@ const CheckedDayRow = Schema.Struct({ day: Day });
 /** Time off the user entered; an integration's is not backed up. */
 const OwnTimeOffRow = Schema.Struct({ ...TimeOff.fields, source: Schema.Literal(OWN_TIME_OFF) });
 /** A key a backup from before it lacks; it imports as empty. */
-const since = <S extends Schema.Top>(schema: S) =>
-  Schema.Array(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
+const since = <S extends Schema.Top>(schema: S) => Schema.Array(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
 
 /**
  * A full backup of the database, as exported to and imported from JSON. A
@@ -81,31 +80,25 @@ const SNAPSHOT_TABLES = [
 ] as const satisfies ReadonlyArray<readonly [Exclude<keyof Snapshot, "version" | "exportedAtMs">, TableName]>;
 
 /**
- * Integration tables, children first. They are not part of a backup (the
- * secrets must never be). A reset empties them; an import drops the links,
- * which point at the replaced tasks, and the next sync links tasks again.
- * Everhour's bookings are counted again from the imported time, as at
- * connect: what was tracked before is taken to be in Everhour already.
+ * Integration tables, children first: the shared ones and each installed
+ * integration's own (`tables`). They are not part of a backup (the secrets
+ * must never be). A reset empties them; an import drops the links, which
+ * point at the replaced tasks, and the next sync links tasks again; each
+ * integration redoes what it keeps about the replaced tasks (`onImport`).
  * An integration's time off belongs to it, and it sends it again: a reset
  * empties it, and an import leaves it, as it does not point at tasks; only the
- * user's own time off (`OWN_TIME_OFF`) is in the backup. So do Everhour's day
- * totals.
+ * user's own time off (`OWN_TIME_OFF`) is in the backup. So do the other
+ * tables an import does not point at.
  */
-const INTEGRATION_TABLES = [
+const integrationTables = (installed: ReadonlyArray<IntegrationDescriptor>): ReadonlyArray<string> => [
   "time_off",
   "integration_task_links",
-  "everhour_task_links",
-  "everhour_bookings",
-  "everhour_booking_shares",
-  "everhour_timer_runs",
-  "everhour_records",
-  "everhour_days",
-  "everhour_account",
+  ...installed.flatMap((descriptor) => descriptor.tables ?? []),
   "integration_secrets",
   "integration_connections",
-] as const;
+];
 
-export type TableCounts = Partial<Record<TableName, number>>;
+type TableCounts = Partial<Record<TableName, number>>;
 
 /** What an import did, or would do (`dryRun`): rows deleted and inserted per table. */
 export const ImportResult = Schema.Struct({
@@ -150,6 +143,7 @@ export class Admin extends Context.Service<
       const reactivity = yield* Reactivity.Reactivity;
       const { replaced } = yield* StorageGuard;
       const zone = yield* DateTime.CurrentTimeZone;
+      const installed = yield* Integrations;
 
       /** One transaction; inside it, invalidations wait for the commit. */
       const transactional = writeTransaction(sql, reactivity);
@@ -210,9 +204,11 @@ export class Admin extends Context.Service<
       };
 
       const count = (table: TableName) =>
-        findAll({ Request: Schema.Void, Result: CountRow, execute: () => sql`SELECT COUNT(*) AS count FROM ${sql(table)}` })().pipe(
-          Effect.map(([row]) => row?.count ?? 0),
-        );
+        findAll({
+          Request: Schema.Void,
+          Result: CountRow,
+          execute: () => sql`SELECT COUNT(*) AS count FROM ${sql(table)}`,
+        })().pipe(Effect.map(([row]) => row?.count ?? 0));
 
       const ownTimeOffCount = findAll({
         Request: Schema.Void,
@@ -221,11 +217,9 @@ export class Admin extends Context.Service<
       })().pipe(Effect.map(([row]) => row?.count ?? 0));
 
       // Children first, so no row is left pointing at a deleted parent.
-      const deleteAll = Effect.forEach(
-        [...SNAPSHOT_TABLES].reverse(),
-        ([, table]) => run(sql`DELETE FROM ${sql(table)}`),
-        { discard: true },
-      );
+      const deleteAll = Effect.forEach([...SNAPSHOT_TABLES].reverse(), ([, table]) => run(sql`DELETE FROM ${sql(table)}`), {
+        discard: true,
+      });
 
       const exportSnapshot = Effect.gen(function* () {
         return {
@@ -266,9 +260,6 @@ export class Admin extends Context.Service<
           for (const [, table] of SNAPSHOT_TABLES) deletedCounts[table] = yield* count(table);
           yield* deleteAll;
           yield* run(sql`DELETE FROM integration_task_links`);
-          yield* run(sql`DELETE FROM everhour_bookings`);
-          yield* run(sql`DELETE FROM everhour_booking_shares`);
-          yield* run(sql`DELETE FROM everhour_timer_runs`);
           const insertedCounts: TableCounts = {};
           for (const [key, table] of SNAPSHOT_TABLES) {
             const rows: ReadonlyArray<Record<string, unknown>> = snapshot[key];
@@ -291,7 +282,11 @@ export class Admin extends Context.Service<
             Effect.provideService(DateTime.CurrentTimeZone, zone),
           );
           if (violations.length > 0) return yield* new SnapshotInvalid({ issues: violations });
-          yield* baselineBookings.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+          for (const descriptor of installed) {
+            if (descriptor.onImport !== undefined) {
+              yield* descriptor.onImport.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+            }
+          }
           const result: ImportResult = { dryRun: options.dryRun, deletedCounts, insertedCounts };
           if (options.dryRun) return yield* new DryRun({ result });
           yield* Ref.set(replaced, true);
@@ -308,7 +303,7 @@ export class Admin extends Context.Service<
 
       const resetAllData = Effect.gen(function* () {
         yield* deleteAll;
-        for (const table of INTEGRATION_TABLES) yield* run(sql`DELETE FROM ${sql(table)}`);
+        for (const table of integrationTables(installed)) yield* run(sql`DELETE FROM ${sql(table)}`);
         yield* Ref.set(replaced, true);
         yield* invalidateAll;
       }).pipe(transactional, Effect.withSpan("Admin.resetAllData"));

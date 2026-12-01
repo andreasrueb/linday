@@ -1,6 +1,8 @@
 import { expect, test } from "./fixtures";
 
-test("time on a task's page is added from the palette, corrected and added by hand, and it stays after a reload", async ({ page }) => {
+test("time on a task's page is added from the palette, corrected and added by hand, and it stays after a reload", async ({
+  page,
+}) => {
   await page.clock.install({ time: new Date(2026, 10, 2, 12, 0) });
   await page.goto("/backlog");
   const main = page.getByRole("main");

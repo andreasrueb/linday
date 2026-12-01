@@ -38,11 +38,16 @@ export function shippedPackages<Ref>(
     found.set(key, resolved.pkg);
     for (const name of resolved.pkg.dependencies) queue.push({ from: resolved.ref, name });
   }
-  return [...found.values()].sort((a, b) => (a.name === b.name ? a.version.localeCompare(b.version) : a.name.localeCompare(b.name)));
+  return [...found.values()].sort((a, b) =>
+    a.name === b.name ? a.version.localeCompare(b.version) : a.name.localeCompare(b.name),
+  );
 }
 
 /** The notices file: a header, then each package with its licence name and texts. */
-export function formatNotices(packages: ReadonlyArray<InstalledPackage>, extras: ReadonlyArray<{ readonly title: string; readonly text: string }>): string {
+export function formatNotices(
+  packages: ReadonlyArray<InstalledPackage>,
+  extras: ReadonlyArray<{ readonly title: string; readonly text: string }>,
+): string {
   const rule = "-".repeat(78);
   const sections = [
     ...packages.map((pkg) =>

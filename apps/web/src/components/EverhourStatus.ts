@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { elapsedSince } from "@/lib/tick";
 import { GetNow } from "../app/clock";
 import { GetEverhourAttention, GetEverhourConnection, GetEverhourStatus } from "../io/everhour";
-import { EverhourConnection } from "@/integrations/everhour/EverhourSync";
+import { EverhourConnection } from "@/integrations/everhour/model";
 import { Icon } from "../ui/Icon";
 import { AlertTriangle, CircleAlert, CircleCheck, CloudOff, RefreshCw } from "../ui/icons";
 import { PopoverContent } from "../ui/Popover";
@@ -50,7 +50,7 @@ const PILL_STYLE = {
   InSync: "text-sidebar-foreground hover:bg-sidebar-accent data-[popup-open]:bg-sidebar-accent",
 } as const;
 
-export const EverhourStatusMessage = UiSchema.TaggedEnum({
+const EverhourStatusMessage = UiSchema.TaggedEnum({
   RequestedOpenPanel: {},
   RequestedClosePanel: {},
 });
@@ -154,7 +154,9 @@ const EverhourPillNoDeps = EverhourPillDef.make({
   view: everhourPillView,
 });
 
-const EverhourPill = EverhourPillNoDeps.pipe(Component.provide([GetEverhourStatus.layer, GetEverhourAttention.layer, GetNow.layer]));
+const EverhourPill = EverhourPillNoDeps.pipe(
+  Component.provide([GetEverhourStatus.layer, GetEverhourAttention.layer, GetNow.layer]),
+);
 
 /**
  * The Everhour status in the top bar, while Everhour is connected: one pill

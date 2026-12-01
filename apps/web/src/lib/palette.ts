@@ -20,7 +20,10 @@ const SECTION_LIMITS: Record<TaskSection, number> = { Today: 8, Planned: 6, Back
 const fold = (text: string) => text.normalize("NFC").toLowerCase();
 
 /** The words of a query, lower-cased. */
-const tokensOf = (query: string): ReadonlyArray<string> => fold(query).split(/\s+/).filter((t) => t !== "");
+const tokensOf = (query: string): ReadonlyArray<string> =>
+  fold(query)
+    .split(/\s+/)
+    .filter((t) => t !== "");
 
 /** Whether every word of `query` occurs in `text`. An empty query matches. */
 export const matches = (text: string, query: string): boolean => {
@@ -29,13 +32,7 @@ export const matches = (text: string, query: string): boolean => {
 };
 
 export const sectionOf = (task: PaletteTask, today: string): TaskSection =>
-  task.status === "done"
-    ? "Done"
-    : task.plannedDay === today
-      ? "Today"
-      : task.plannedDay !== null
-        ? "Planned"
-        : "Backlog";
+  task.status === "done" ? "Done" : task.plannedDay === today ? "Today" : task.plannedDay !== null ? "Planned" : "Backlog";
 
 /** How well one word matches a task; 0 when it does not. */
 const tokenScore = (token: string, title: string, key: string, labels: ReadonlyArray<string>): number => {
@@ -48,7 +45,7 @@ const tokenScore = (token: string, title: string, key: string, labels: ReadonlyA
   return 0;
 };
 
-export interface TaskMatch {
+interface TaskMatch {
   readonly task: PaletteTask;
   readonly section: TaskSection;
   /** The Linear issue key of a linked task. */
@@ -99,7 +96,7 @@ export const searchTasks = (
   );
 };
 
-export interface TextPart {
+interface TextPart {
   readonly text: string;
   readonly match: boolean;
 }
@@ -147,7 +144,7 @@ export const parseDuration = (text: string, workdayMinutes: number): number | nu
   return rounded > 0 ? rounded : null;
 };
 
-export interface PlanDay {
+interface PlanDay {
   readonly day: string;
   /** "Today", "Tomorrow" or e.g. "Thu, Nov 26". */
   readonly label: string;

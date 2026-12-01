@@ -7,7 +7,7 @@ import { Icon } from "../ui/Icon";
 import { Trash2 } from "../ui/icons";
 import { PopoverContent } from "../ui/Popover";
 
-export const DeleteEntryButtonMessage = UiSchema.TaggedEnum({
+const DeleteEntryButtonMessage = UiSchema.TaggedEnum({
   RequestedOpenQuestion: {},
   RequestedCloseQuestion: {},
   ClickedCancel: {},
@@ -16,7 +16,7 @@ export const DeleteEntryButtonMessage = UiSchema.TaggedEnum({
 export type DeleteEntryButtonMessage = typeof DeleteEntryButtonMessage.Type;
 
 /** `Confirmed`: "Delete" was pressed in the question. */
-export const DeleteEntryButtonEvents = UiSchema.TaggedEnum({ Confirmed: {} });
+const DeleteEntryButtonEvents = UiSchema.TaggedEnum({ Confirmed: {} });
 
 /**
  * A time entry's bin, which asks "Delete this time entry?" in a popover
@@ -62,14 +62,16 @@ export const DeleteEntryButton = Html.component({
             className: "w-max p-3",
             children: [
               h.p.class("mb-2 text-xs").children("Delete this time entry?"),
-              h.div.class("flex justify-end gap-1.5").children(
-                Button(h, { variant: "ghost", size: "sm", className: "h-6 px-2 text-xs" })
-                  .on("click", DeleteEntryButtonMessage.ClickedCancel())
-                  .children("Cancel"),
-                Button(h, { variant: "destructive", size: "sm", className: "h-6 px-2 text-xs" })
-                  .on("click", DeleteEntryButtonMessage.ClickedDelete())
-                  .children("Delete"),
-              ),
+              h.div
+                .class("flex justify-end gap-1.5")
+                .children(
+                  Button(h, { variant: "ghost", size: "sm", className: "h-6 px-2 text-xs" })
+                    .on("click", DeleteEntryButtonMessage.ClickedCancel())
+                    .children("Cancel"),
+                  Button(h, { variant: "destructive", size: "sm", className: "h-6 px-2 text-xs" })
+                    .on("click", DeleteEntryButtonMessage.ClickedDelete())
+                    .children("Delete"),
+                ),
             ],
           }),
         ),
