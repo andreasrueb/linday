@@ -18,4 +18,10 @@ export const Channels = {
   backupStatus: "linday:backup-status",
   /** Window to main, answered: reveal a folder in Finder (`FolderRequest`: "data" or "backups"). */
   showFolder: "linday:show-folder",
+  /** Main to window: an update was downloaded (`UpdateReady`) and is installed at the next quit. */
+  updateReady: "linday:update-ready",
+  /** Window to main, answered: the downloaded update (`UpdateReady`), or `null`. */
+  updateStatus: "linday:update-status",
+  /** Window to main, answered: quit, install the downloaded update and start again (no payload). */
+  restartToUpdate: "linday:restart-to-update",
 } as const;

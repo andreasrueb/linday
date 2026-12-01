@@ -9,7 +9,10 @@ import {
 } from "@playwright/test";
 
 const MAIN = path.resolve(import.meta.dirname, "../dist/main.js");
-/** Set E2E_PACKAGED_APP to an app's executable to test a packaged build instead. */
+/**
+ * Set E2E_PACKAGED_APP to an app's executable to test a packaged build
+ * instead: one built with the test hooks (`bun run package:test`).
+ */
 const PACKAGED_APP = process.env.E2E_PACKAGED_APP;
 
 /** The running app: its main process, its window, and its menu bar item. */
@@ -33,10 +36,13 @@ export function electronEnv(): Record<string, string | undefined> {
   return env;
 }
 
-/** What the main process exposes when started with LINDAY_E2E=1 (main.ts). */
+/** What the main process exposes in the test build (`LINDAY_TEST_HOOKS` in main.ts). */
 interface TestGlobals {
-  readonly lindayTray: { title(): string; click(id: string): void };
+  readonly lindayTray?: { title(): string; click(id: string): void };
 }
+
+/** Whether the app under test is a test build; checked at each launch. */
+const hasTestHooks = () => (globalThis as unknown as TestGlobals).lindayTray !== undefined;
 
 export interface LaunchOptions {
   /** Runs before the window loads, e.g. to route its requests. */
@@ -75,7 +81,6 @@ export const test = base.extend<{ launchDesktop: (options?: LaunchOptions) => Pr
         env: {
           ...electronEnv(),
           LINDAY_USER_DATA: options.userData ?? userData,
-          LINDAY_E2E: "1",
           ...(options.renderer ? { LINDAY_E2E_RENDERER: options.renderer } : {}),
         },
       });
@@ -87,12 +92,18 @@ export const test = base.extend<{ launchDesktop: (options?: LaunchOptions) => Pr
         const text = `${message.location().url}: ${message.text()}`;
         if (message.type() === "error" && !options.expectedConsoleErrors?.test(text)) errors.push(text);
       });
+      // The hooks are set up with the menu bar item, right after the window.
+      await expect
+        .poll(() => app.evaluate(hasTestHooks), {
+          message: "The app has no test hooks: build it with `bun run build:test` or `bun run package:test`.",
+        })
+        .toBe(true);
       return {
         app,
         window,
         userData: options.userData ?? userData,
-        trayTitle: () => app.evaluate(() => (globalThis as unknown as TestGlobals).lindayTray.title()),
-        clickTray: (id) => app.evaluate((_, itemId) => (globalThis as unknown as TestGlobals).lindayTray.click(itemId), id),
+        trayTitle: () => app.evaluate(() => (globalThis as unknown as TestGlobals).lindayTray!.title()),
+        clickTray: (id) => app.evaluate((_, itemId) => (globalThis as unknown as TestGlobals).lindayTray!.click(itemId), id),
       };
     });
 

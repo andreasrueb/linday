@@ -24,6 +24,8 @@ import * as Schema from "effect/Schema";
 import { BackupRequest, backupStatus, FolderRequest, writeBackup } from "./backups";
 import { Channels } from "./channels";
 import { afterRendererGone } from "./crashes";
+import { startUpdater, readBuild, type Updater } from "./updater";
+import { readyVersion, RestartRequest, updatePolicy } from "./updates";
 import {
   API_ORIGINS,
   APP_ORIGIN,
@@ -52,11 +54,11 @@ const DEV_URL = devUrlOf({ packaged: app.isPackaged, devUrl: process.env.LINDAY_
 const START_URL = DEV_URL ?? `${APP_ORIGIN}/today`;
 /**
  * The web build to serve. The desktop upgrade test (e2e/upgrade.spec.ts) serves
- * another build at the same origin, to open the same data with it; never a
- * packaged app.
+ * another build at the same origin, to open the same data with it; only in the
+ * test build (`LINDAY_TEST_HOOKS`), never a packaged app.
  */
 const RENDERER_DIR =
-  !app.isPackaged && process.env.LINDAY_E2E === "1" && process.env.LINDAY_E2E_RENDERER
+  LINDAY_TEST_HOOKS && !app.isPackaged && process.env.LINDAY_E2E_RENDERER
     ? path.resolve(process.env.LINDAY_E2E_RENDERER)
     : path.join(import.meta.dirname, "renderer");
 const RESOURCES_DIR = path.join(import.meta.dirname, "..", "resources");
@@ -135,6 +137,12 @@ const createWindow = () => {
     },
   });
   win.once("ready-to-show", () => win.show());
+  // The Electron tests drive the window through the DevTools protocol only.
+  // Their windows open in parallel, and macOS sends a window that appears or
+  // reorders under the real pointer a move to wherever that pointer is: a
+  // hover submenu ("Plan for") then closes under the test. In the test build
+  // the window takes no mouse input from the system.
+  if (LINDAY_TEST_HOOKS) win.setIgnoreMouseEvents(true);
 
   // Closing hides the window: the renderer holds the database and keeps the
   // menu bar timer up to date, so it runs until the app quits.
@@ -244,8 +252,8 @@ const createTray = () => {
   // current while the window is hidden and its timers are throttled.
   Effect.runFork(Effect.repeat(renderTray, Schedule.spaced("1 second")));
 
-  // Lets the Electron tests read the menu bar and click its menu.
-  if (process.env.LINDAY_E2E === "1") {
+  // Lets the Electron tests read the menu bar and click its menu; only in the test build.
+  if (LINDAY_TEST_HOOKS) {
     Object.assign(globalThis, {
       lindayTray: { title: () => tray?.getTitle(), click: (id: string) => trayMenu?.getMenuItemById(id)?.click() },
     });
@@ -312,6 +320,39 @@ const handleBackups = () => {
   });
 };
 
+const decodeRestart = Schema.decodeUnknownOption(RestartRequest);
+
+/**
+ * The app's own updates (updater.ts), in a signed release only
+ * (`updatePolicy`). The window hears when one is downloaded and may ask to
+ * restart for it; otherwise it is installed at the next quit.
+ */
+const handleUpdates = () => {
+  let updater: Updater | null = null;
+  const fromWindow = (event: IpcMainInvokeEvent) => {
+    if (event.sender !== window?.webContents) throw new Error("Not the app window.");
+  };
+  ipcMain.handle(Channels.updateStatus, (event) => {
+    fromWindow(event);
+    const version = updater === null ? null : readyVersion(updater.state());
+    return version === null ? null : { version };
+  });
+  ipcMain.handle(Channels.restartToUpdate, (event, payload: unknown) => {
+    fromWindow(event);
+    if (Option.isNone(decodeRestart(payload))) throw new Error("Restart takes no payload.");
+    updater?.restart();
+  });
+  void readBuild(app.isPackaged).then((build) => {
+    if (updatePolicy(build)._tag === "Off") return;
+    updater = startUpdater({
+      onReady: (version) => window?.webContents.send(Channels.updateReady, { version }),
+      beforeQuit: () => {
+        quitting = true;
+      },
+    });
+  });
+};
+
 if (!app.requestSingleInstanceLock()) {
   // OPFS allows one open database: a second launch shows the running app.
   app.quit();
@@ -327,6 +368,7 @@ if (!app.requestSingleInstanceLock()) {
     if (DEV_URL === undefined) protocol.handle(APP_SCHEME, serveRenderer);
     handleSecrets();
     handleBackups();
+    handleUpdates();
     window = createWindow();
     createTray();
   });

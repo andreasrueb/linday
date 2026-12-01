@@ -25,6 +25,7 @@ import { DesktopSync } from "../components/DesktopSync";
 import { OpenFailure } from "../components/OpenFailure";
 import { RunningTimerBanner } from "../components/RunningTimerBanner";
 import { TopBar } from "../components/TopBar";
+import { UpdateNotice } from "../components/UpdateNotice";
 import { GetLinearConnection, SyncLinear } from "../io/linear";
 import { createsTasks } from "../model/taskCreation";
 import { StartDay } from "../io/tasks";
@@ -170,6 +171,7 @@ const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, review
             .on("click", AppMessage.ClickedRetryStartDay())
             .children("Retry"),
         ),
+    desktop !== undefined && UpdateNotice(h, {}),
     RunningTimerBanner(h, {}),
     CommandPalette(h, {
       key: today,

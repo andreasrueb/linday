@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
-import e2eUpgrade from "./e2eUpgrade";
 import m0001 from "./migrations/0001_schema";
 import m0002 from "./migrations/0002_integrations";
 import m0003 from "./migrations/0003_everhour";
@@ -12,6 +11,8 @@ import m0008 from "./migrations/0008_balance";
 import m0009 from "./migrations/0009_everhour_retry";
 import m0010 from "./migrations/0010_task_presence";
 import m0011 from "./migrations/0011_everhour_account";
+// Resolved by vite.config.ts: no migrations, or the upgrade test's in its build only.
+import { testMigrations } from "@/data/testMigrations";
 
 /**
  * Every schema change, in order. Users keep their data across releases, so a
@@ -32,12 +33,10 @@ const shipped = Migrator.fromRecord({
 });
 
 /**
- * The migrations this release runs: every shipped one. A build for the
+ * The migrations this release runs: every shipped one. The build for the
  * desktop upgrade test only (`VITE_LINDAY_E2E_UPGRADE=1`, never set for a
- * release) adds one after them all, so it opens data the normal build wrote
- * as a next release would.
+ * release) adds one after them all (`testMigrations`), so it opens data the
+ * normal build wrote as a next release would.
  */
 export const migrations: Migrator.Loader =
-  import.meta.env.VITE_LINDAY_E2E_UPGRADE === "1"
-    ? Effect.map(shipped, (all) => [...all, [9999, "e2e_upgrade", Effect.succeed(e2eUpgrade)] as const])
-    : shipped;
+  testMigrations.length === 0 ? shipped : Effect.map(shipped, (all) => [...all, ...testMigrations]);

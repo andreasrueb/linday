@@ -22,6 +22,7 @@ dist
 dist-ssr
 apps/*/dist
 apps/desktop/release
+apps/desktop/release-test
 coverage
 
 # Logs

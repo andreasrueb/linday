@@ -21,7 +21,7 @@ shell around the same web build.
 - `bun run dev` — start the web app (`apps/web`) in Vite
 - `bun run dev:desktop` — start Vite on a free port and open Electron against it
 - `bun run build` — build the web app
-- `bun run package:desktop` — build an unsigned arm64 `.dmg` into `apps/desktop/release`
+- `bun run package:desktop` — build an unsigned arm64 `.dmg` and `.zip` into `apps/desktop/release`
 - `bun run test` — run unit tests
 - `bun run test:e2e` — run the Playwright browser tests
 - `bun run test:e2e:desktop` — run the Playwright Electron tests
@@ -241,8 +241,27 @@ running timer. The web app stays the whole app; the desktop shell adds only nati
 - Closing the window hides it: the renderer holds the database and keeps the menu bar current.
   The app quits from the menu bar or with ⌘Q. A single instance lock keeps a second launch from
   opening the database twice.
-- The main process and preload are bundled with `bun build` (no runtime `node_modules`), so
-  electron-builder packs only `dist/` and `resources/`.
+- The main process and preload are bundled with `bun build` (`scripts/build-main.ts`, no runtime
+  `node_modules`), so electron-builder packs only `dist/` and `resources/`. Code only the Electron
+  tests need sits behind the build constant `LINDAY_TEST_HOOKS`, `true` only in the test build
+  (`build:test`, `package:test`, `LINDAY_TEST_BUILD=1`); a normal build drops it.
+  `scripts/check-bundle.ts` (run by `package` and `release`) fails if `dist/` holds any test code
+  (`releaseChecks.ts`).
+- One version: `version` in `apps/desktop/package.json`. Electron reads it (`app.getVersion()`),
+  Vite puts it in the web build (Settings shows it), and a release is tagged `v<version>`.
+- Never change `productName` ("Linday"): the data directory and the Keychain item holding the key
+  for stored API keys ("Linday Safe Storage") are named after it, not after `appId`.
+- Updates (`updater.ts`, rules in `updates.ts`): electron-updater reads GitHub Releases, only in a
+  packaged app with a feed that is signed with a Developer ID (`updatePolicy`), at launch and every
+  4 hours, downloads in the background and installs at the next quit. The window shows
+  `UpdateNotice` with "Restart now", which goes through the normal quit; the app never restarts
+  on its own.
+- Releases (`.github/workflows/release.yml`, on a tag `v<version>`): `scripts/release-check.ts`
+  refuses a wrong tag, missing secrets and test variables; the Electron suite runs against a
+  packaged test build; `bun run release` builds without test hooks, signs and notarises; the dmg,
+  zip and `latest-mac.yml` go to a draft GitHub Release. The packaged app ships `LICENSE` and
+  `THIRD_PARTY_NOTICES.txt`, written at build time by `scripts/notices.ts` from the runtime
+  `dependencies` of the workspaces and theirs.
 - Automatic backups (`backups.ts`): the window sends what to write over IPC, the main process
   writes it into `<userData>/backups` (temp name, then rename) and keeps the last 14 of each kind:
   the day's JSON export (`linday-<day>.json`, once a day, `app/backup.ts`) and the database file
@@ -250,7 +269,8 @@ running timer. The web app stays the whole app; the desktop shell adds only nati
   integration secrets removed). Neither holds a secret. Settings shows the last one; restoring is
   the usual import, which reads a `.sqlite` copy through the migrations (`data/databaseFile.ts`).
   `e2e/upgrade.spec.ts` covers it with a second web build that has one more migration
-  (`build:e2e-upgrade`, `VITE_LINDAY_E2E_UPGRADE=1`, served with `LINDAY_E2E_RENDERER`).
+  (`build:e2e-upgrade`, `VITE_LINDAY_E2E_UPGRADE=1`, which resolves `data/testMigrations.ts` to
+  `testMigrations.e2e.ts`; served with `LINDAY_E2E_RENDERER` by the test build).
 - The tray formats with the zone of the moment; the renderer reloads when the system's zone
   changes (`app/zone.ts`), so module-level `zoneMakeLocal()` values are read again.
 
@@ -332,5 +352,6 @@ Browser tests:
 - Install the browser once with `bunx playwright install chromium` in `apps/web`. Set
   `E2E_BASE_URL` to run against an already running app instead of a fresh build.
 - Electron tests import from `apps/desktop/e2e/fixtures` and start the app with `launchDesktop()`
-  (again for a restart; the data directory stays). Set `E2E_PACKAGED_APP` to the executable in
-  `release/mac-arm64/Linday.app` to test a packaged build.
+  (again for a restart; the data directory stays). They need the test build: `test:e2e` builds
+  it. Set `E2E_PACKAGED_APP` to the executable in `release-test/mac-arm64/Linday.app` (built by
+  `bun run --cwd apps/desktop package:test`) to test a packaged build.

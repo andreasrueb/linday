@@ -43,6 +43,12 @@ export interface DesktopBridge {
   backupStatus(): Promise<BackupStatus>;
   /** Reveals the data directory or its backups folder in Finder. */
   showFolder(folder: "data" | "backups"): Promise<void>;
+  /** The update downloaded and waiting for the next quit, or `null` (always `null` in an unsigned build). */
+  updateStatus(): Promise<{ readonly version: string } | null>;
+  /** Called when an update has been downloaded; returns an unsubscribe. */
+  onUpdateReady(listener: (update: { readonly version: string }) => void): () => void;
+  /** Quits through the app's normal quit, installs the downloaded update and starts the app again. */
+  restartToUpdate(): Promise<void>;
 }
 
 declare global {

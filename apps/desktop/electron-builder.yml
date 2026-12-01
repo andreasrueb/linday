@@ -1,16 +1,46 @@
-# Local, unsigned builds for Apple Silicon. Signing, notarization and
-# auto-update come with the first release.
+# `bun run package`: an unsigned app for this Mac (identity and notarisation
+# turned off on the command line), which never updates itself.
+# `bun run release` (the release workflow): signed with the Developer ID
+# certificate in CSC_LINK and notarised with the App Store Connect API key in
+# APPLE_API_KEY; the workflow publishes the dmg, the zip and latest-mac.yml
+# (which installed apps update from) to a draft GitHub Release.
+#
+# Never change productName: the data directory (~/Library/Application
+# Support/Linday) and the Keychain item holding the key for stored API keys
+# ("Linday Safe Storage") are named after it, not after appId.
 appId: dev.linday.app
 productName: Linday
+copyright: Copyright (c) 2026 linday contributors
 directories:
   output: release
+# The main process and preload are bundled (scripts/build-main.ts), so the
+# runtime dependencies are inside dist/ already and no node_modules ship.
 files:
+  - "!node_modules/**"
   - dist/**
+  - "!dist/THIRD_PARTY_NOTICES.txt"
+  - "!dist/renderer-upgrade/**"
   - resources/**
   - package.json
+extraResources:
+  - from: ../../LICENSE
+    to: LICENSE
+  - from: dist/THIRD_PARTY_NOTICES.txt
+    to: THIRD_PARTY_NOTICES.txt
+  - from: node_modules/electron/dist/LICENSES.chromium.html
+    to: LICENSES.chromium.html
 mac:
   category: public.app-category.productivity
   target:
+    # The dmg is for the first install, the zip for the updates after it.
     - target: dmg
       arch: [arm64]
-  identity: null
+    - target: zip
+      arch: [arm64]
+  hardenedRuntime: true
+  notarize: true
+publish:
+  provider: github
+  owner: andreasrueb
+  repo: linday
+  releaseType: draft

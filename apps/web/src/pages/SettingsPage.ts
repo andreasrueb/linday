@@ -3,6 +3,7 @@ import * as UiSchema from "@effect/ui/UiSchema";
 import * as Html from "@effect/ui/html/Html";
 import * as Schema from "effect/Schema";
 import { cn } from "@/lib/utils";
+import { APP_VERSION } from "@/lib/version";
 import { BalanceCard } from "../components/BalanceCard";
 import { AutomaticBackupsCard } from "../components/AutomaticBackupsCard";
 import { DangerZoneCard } from "../components/DangerZoneCard";
@@ -20,8 +21,8 @@ export const SettingsPageMessage = UiSchema.TaggedEnum({ ClickedTab: { tab: Tab 
 export type SettingsPageMessage = typeof SettingsPageMessage.Type;
 
 /**
- * Settings: the tabs General (work schedule, time off, balance, and the optional
- * integrations Linear and Everhour under their own heading) and
+ * Settings: the tabs General (work schedule, time off, balance, the optional
+ * integrations Linear and Everhour under their own heading, and the app's version) and
  * Admin Explorer (data explorer, export and import, danger zone).
  */
 export const SettingsPage = Html.component({
@@ -72,6 +73,7 @@ export const SettingsPage = Html.component({
                   LinearCard(h, { props: {} }),
                   EverhourCard(h, { props: {} }),
                 ),
+                h.p.class("mt-3 text-[12px] text-muted-foreground").children(`Linday ${APP_VERSION}`),
               )
           : h.div
               .class("mx-auto flex max-w-3xl flex-col gap-5")

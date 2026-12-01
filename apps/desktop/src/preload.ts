@@ -7,7 +7,7 @@ import { Channels } from "./channels";
  * running timer and the task to continue after a pause, hears requests to
  * pause the timer or start that task again, has secrets encrypted with
  * the macOS Keychain, has automatic backups written and a folder shown,
- * nothing else.
+ * hears of a downloaded update and asks to restart for it, nothing else.
  */
 contextBridge.exposeInMainWorld("lindayDesktop", {
   setRunningTimer: (timer: unknown) => ipcRenderer.send(Channels.running, timer),
@@ -24,6 +24,15 @@ contextBridge.exposeInMainWorld("lindayDesktop", {
   writeBackup: (request: unknown) => ipcRenderer.invoke(Channels.writeBackup, request),
   backupStatus: () => ipcRenderer.invoke(Channels.backupStatus),
   showFolder: (folder: unknown) => ipcRenderer.invoke(Channels.showFolder, folder),
+  updateStatus: () => ipcRenderer.invoke(Channels.updateStatus),
+  onUpdateReady: (listener: (update: unknown) => void) => {
+    const handler = (_event: IpcRendererEvent, update: unknown) => listener(update);
+    ipcRenderer.on(Channels.updateReady, handler);
+    return () => {
+      ipcRenderer.off(Channels.updateReady, handler);
+    };
+  },
+  restartToUpdate: () => ipcRenderer.invoke(Channels.restartToUpdate),
   onPauseRequested: (listener: (taskId: string) => void) => {
     const handler = (_event: IpcRendererEvent, taskId: string) => listener(taskId);
     ipcRenderer.on(Channels.pause, handler);

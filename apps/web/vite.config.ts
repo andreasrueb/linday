@@ -1,7 +1,18 @@
 import { defineConfig } from "vite";
 import tailwindcss from "@tailwindcss/vite";
+import { readFileSync } from "fs";
 import path from "path";
 import { API_ORIGINS, contentSecurityPolicy } from "../desktop/src/security";
+
+// The app's one version: the desktop package's, which the release is tagged with.
+const { version } = JSON.parse(readFileSync(path.resolve(__dirname, "../desktop/package.json"), "utf8")) as {
+  version: string;
+};
+
+// The build for the desktop upgrade test (`build:e2e-upgrade`) adds a test
+// migration; every other build resolves the module to an empty list.
+const testMigrations =
+  process.env.VITE_LINDAY_E2E_UPGRADE === "1" ? "./src/data/testMigrations.e2e.ts" : "./src/data/testMigrations.ts";
 
 // Loopback only, so the dev server is not reachable from the network;
 // LINDAY_DEV_HOST overrides it (e.g. 0.0.0.0 to open it from another device).
@@ -10,9 +21,13 @@ const host = process.env.LINDAY_DEV_HOST || "127.0.0.1";
 export default defineConfig({
   plugins: [tailwindcss()],
   resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-    },
+    alias: [
+      { find: /^@\/data\/testMigrations$/, replacement: path.resolve(__dirname, testMigrations) },
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+    ],
+  },
+  define: {
+    "import.meta.env.VITE_LINDAY_VERSION": JSON.stringify(version),
   },
   server: {
     host,

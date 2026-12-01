@@ -64,7 +64,11 @@ export class SecretVault extends Context.Service<
           if (sealed.scheme === "plain") return Redacted.make(sealed.value);
           const secret = yield* Effect.tryPromise({
             try: () => bridge.decryptSecret(sealed.value),
-            catch: () => new SecretUnavailable({ message: "Could not read the key from the macOS Keychain." }),
+            // E.g. Keychain access denied to a newly signed app: the key is entered again, nothing else is lost.
+            catch: () =>
+              new SecretUnavailable({
+                message: "Could not read the key from the macOS Keychain. Disconnect and connect again.",
+              }),
           });
           return Redacted.make(secret);
         }),
