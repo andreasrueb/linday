@@ -17,7 +17,11 @@ in
 
   languages.javascript = {
     enable = true;
-    nodejs.enable = false;
+    # Playwright and electron-builder run on Node (#!/usr/bin/env node);
+    # without it they fail, or `bun run` hands them to Bun, which they do not
+    # support.
+    nodejs.enable = true;
+    package = pkgs.nodejs_24;
     lsp.enable = false;
     bun = {
       enable = true;

@@ -33,6 +33,7 @@ Managed with **devenv.sh** (Nix). Bun is provided via devenv, not installed glob
 direnv auto-activates the shell. If tools are missing, run `devenv shell`.
 
 - `devenv up -d` / `devenv down` — run the web process in the background (port allocated per worktree, starting at 8100)
+  on 127.0.0.1 only; `LINDAY_DEV_HOST=0.0.0.0` opens it to the network
 - `logs [process] [-f]` — show or follow process logs (default: web)
 - `work-on <name> [branch]` — create the sibling worktree `../linday-<name>` and run `worktree-setup` in it
 - `worktree-setup [source]` — copy the ignored `.env*` and `*.local*` files from the main checkout
@@ -195,8 +196,10 @@ pkg.pr.new in `apps/web/package.json`. Read the docs shipped in the package:
   `View.Content<Msg, never>`. `View.Children<Msg>` defaults its requirement to `any`, which fails
   far away, in `main.ts`. Keep components that wrap ui-kit menus small and pass data as props, or
   the compiler gives up ("type instantiation is excessively deep").
-- Upgrade the snapshot deliberately: set the same new SHA in both URLs, `bun install`, read what
-  changed in `AGENTS.md`, then run every suite (`check`, `test`, `test:e2e`, `test:e2e:desktop`).
+- Upgrade the snapshot deliberately: set the same new SHA in all three URLs (two in
+  `apps/web/package.json`, one in the root's `overrides`, without which Bun looks for ui-kit's peer
+  `@effect/ui` on npm), `bun install`, read what changed in `AGENTS.md`, then run every suite
+  (`check`, `test`, `test:e2e`, `test:e2e:desktop`).
 
 ## Desktop
 
@@ -206,7 +209,12 @@ running timer. The web app stays the whole app; the desktop shell adds only nati
 - The packaged app serves the web build from `app://linday` (`protocol.handle` on a standard,
   secure scheme), a fixed origin, so the OPFS database persists across releases. Never change the
   scheme or host: users would lose their data. Development loads the Vite server instead
-  (`LINDAY_DEV_URL`), with its own data directory ("Linday Dev").
+  (`LINDAY_DEV_URL`, ignored by a packaged app), with its own data directory ("Linday Dev").
+- `security.ts` holds what the window may do: the Content-Security-Policy sent with every file of
+  `app://linday` (and by `vite preview`, so the browser suite runs under it too), which requests the
+  protocol handler serves, and the dev URL. The app's own files only, WebAssembly, inline style
+  attributes (Effect UI writes `.style(...)` as one) and the API origins in `API_ORIGINS`: a new
+  integration's server goes there. Every permission request is denied and `<webview>` is blocked.
 - The renderer is sandboxed. The preload (`preload.ts`) exposes `window.lindayDesktop`, typed in
   `apps/web/src/lib/desktop.ts`; the web app checks for it and runs without it in a browser.
   `DesktopSync` reports the running timer and the task to continue after a pause, and pauses the

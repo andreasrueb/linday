@@ -8,6 +8,7 @@ import {
   net,
   protocol,
   safeStorage,
+  session,
   shell,
   Tray,
 } from "electron";
@@ -23,6 +24,14 @@ import * as Schema from "effect/Schema";
 import { Channels } from "./channels";
 import { afterRendererGone } from "./crashes";
 import {
+  API_ORIGINS,
+  APP_ORIGIN,
+  APP_SCHEME,
+  contentSecurityPolicy,
+  devUrlOf,
+  routeRendererRequest,
+} from "./security";
+import {
   type ContinueOffer,
   ContinueReport,
   RunningReport,
@@ -34,12 +43,11 @@ import {
 /**
  * The packaged app serves the web build from app://linday. A standard, secure
  * scheme gives it a fixed origin, and with it a persistent OPFS database, in
- * every release. In development (LINDAY_DEV_URL) the window loads the Vite
- * server instead, whose origin keeps its own data.
+ * every release. In development (LINDAY_DEV_URL, honoured only when the app is
+ * not packaged) the window loads the Vite server instead, whose origin keeps
+ * its own data.
  */
-const SCHEME = "app";
-const APP_ORIGIN = `${SCHEME}://linday`;
-const DEV_URL = process.env.LINDAY_DEV_URL;
+const DEV_URL = devUrlOf({ packaged: app.isPackaged, devUrl: process.env.LINDAY_DEV_URL });
 const START_URL = DEV_URL ?? `${APP_ORIGIN}/today`;
 const RENDERER_DIR = path.join(import.meta.dirname, "renderer");
 const RESOURCES_DIR = path.join(import.meta.dirname, "..", "resources");
@@ -49,18 +57,40 @@ if (process.env.LINDAY_USER_DATA) app.setPath("userData", process.env.LINDAY_USE
 else if (DEV_URL) app.setPath("userData", path.join(app.getPath("appData"), "Linday Dev"));
 
 protocol.registerSchemesAsPrivileged([
-  { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+  { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
 ]);
+
+const CSP = contentSecurityPolicy(API_ORIGINS);
+
+/** A file of the web build, with the Content-Security-Policy; no body for HEAD. */
+const serveFile = async (file: string, method: string): Promise<Response> => {
+  const response = await net.fetch(pathToFileURL(file).toString());
+  const headers = new Headers(response.headers);
+  headers.set("Content-Security-Policy", CSP);
+  return new Response(method === "HEAD" ? null : response.body, { status: response.status, headers });
+};
 
 /** A file of the web build; client routes (no file extension) get index.html. */
 const serveRenderer = (request: Request): Promise<Response> | Response => {
-  const pathname = decodeURIComponent(new URL(request.url).pathname);
-  const file = path.join(RENDERER_DIR, pathname);
-  if (!file.startsWith(RENDERER_DIR + path.sep)) return new Response(null, { status: 404 });
-  if (existsSync(file) && statSync(file).isFile()) return net.fetch(pathToFileURL(file).toString());
-  if (path.extname(pathname) === "") return net.fetch(pathToFileURL(path.join(RENDERER_DIR, "index.html")).toString());
+  const route = routeRendererRequest(RENDERER_DIR, request.method, request.url);
+  if (route._tag === "Refuse") return new Response(null, { status: route.status });
+  if (existsSync(route.file) && statSync(route.file).isFile()) return serveFile(route.file, request.method);
+  if (route.orIndex) return serveFile(path.join(RENDERER_DIR, "index.html"), request.method);
   return new Response(null, { status: 404 });
 };
+
+/**
+ * The app asks for no permission (camera, microphone, location,
+ * notifications, ...), so every request and check is denied, and no page may
+ * embed a <webview>.
+ */
+const denyPermissions = () => {
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+};
+app.on("web-contents-created", (_event, contents) => {
+  contents.on("will-attach-webview", (event) => event.preventDefault());
+});
 
 let window: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -251,7 +281,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on("activate", showWindow);
 
   void app.whenReady().then(() => {
-    if (DEV_URL === undefined) protocol.handle(SCHEME, serveRenderer);
+    denyPermissions();
+    if (DEV_URL === undefined) protocol.handle(APP_SCHEME, serveRenderer);
     handleSecrets();
     window = createWindow();
     createTray();

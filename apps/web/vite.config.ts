@@ -1,6 +1,11 @@
 import { defineConfig } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import { API_ORIGINS, contentSecurityPolicy } from "../desktop/src/security";
+
+// Loopback only, so the dev server is not reachable from the network;
+// LINDAY_DEV_HOST overrides it (e.g. 0.0.0.0 to open it from another device).
+const host = process.env.LINDAY_DEV_HOST || "127.0.0.1";
 
 export default defineConfig({
   plugins: [tailwindcss()],
@@ -10,13 +15,19 @@ export default defineConfig({
     },
   },
   server: {
-    host: "0.0.0.0",
+    host,
     // devenv allocates PORT per worktree.
     port: Number(process.env.PORT) || 8100,
     strictPort: true,
     watch: {
       ignored: ["**/.devenv/**"],
     },
+  },
+  // The production build is previewed (and so tested in the browser suite)
+  // under the policy the desktop app sends with it.
+  preview: {
+    host,
+    headers: { "Content-Security-Policy": contentSecurityPolicy(API_ORIGINS) },
   },
   build: {
     target: "esnext",
