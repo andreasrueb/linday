@@ -26,6 +26,8 @@ test("after the window's page crashes it comes back with the timer, and the menu
   await page.keyboard.press("Escape");
   await page.keyboard.press("ControlOrMeta+k");
   await input.fill("report");
+  // Enter starts the timer of the row found; before the search answers there is none.
+  await expect(palette.getByRole("option", { selected: true })).toContainText("Write the report");
   await page.keyboard.press("Enter");
   await expect(runningLink).toBeVisible();
   await expect.poll(desktop.trayTitle).toMatch(/^ 0:00:\d\d {2}Write the report$/);

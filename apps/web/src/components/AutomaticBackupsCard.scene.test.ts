@@ -23,7 +23,7 @@ test("scene: the desktop app shows when the last automatic backup was written, a
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(AutomaticBackupsCardNoDeps, {});
       s.expectExact(ReadBackupStatus).resolve(ReadBackupStatus, { days: ["2026-12-01"], lastWrittenAtMs: writtenMs });
-      s.expect(HtmlLocator.role("status")).toHaveText("Last automatic backup: Dec 1, 2026 at 9:30 AM");
+      s.expect(HtmlLocator.role("status")).toHaveText("Last automatic backup: Dec 1, 09:30");
       s.click(showFolder)
         .expectExact(ShowBackupsFolder)
         .fail(ShowBackupsFolder, new BackupFailed({ message: "Could not show the folder: gone" }));

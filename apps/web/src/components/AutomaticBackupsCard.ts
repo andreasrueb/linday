@@ -2,9 +2,9 @@ import * as Command from "@effect/ui/Command";
 import * as Component from "@effect/ui/Component";
 import * as UiSchema from "@effect/ui/UiSchema";
 import * as Html from "@effect/ui/html/Html";
-import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { BackupStatus } from "@/data/backups";
+import { formatClock, formatShortDate } from "@/lib/format";
 import { ReadBackupStatus, ShowBackupsFolder } from "../io/backups";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -34,12 +34,8 @@ const readStatus = ReadBackupStatus.make().pipe(
   }),
 );
 
-/** When a backup was written, as the card shows it ("Dec 1, 2026, 9:30 AM"), in the zone of the moment. */
-const writtenAtText = (ms: number): string =>
-  DateTime.format(DateTime.makeZonedUnsafe(ms, { timeZone: DateTime.zoneMakeLocal() }), {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+/** When a backup was written, as the cards say when they last synced ("Dec 1, 09:30"), whatever the system's locale. */
+const writtenAtText = (ms: number): string => `${formatShortDate(ms)}, ${formatClock(ms)}`;
 
 /**
  * The desktop app's automatic backups, under Export & Import: when the last
