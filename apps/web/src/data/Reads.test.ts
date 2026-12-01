@@ -452,6 +452,49 @@ test("the balance reads its start, corrections and checked days, and each day's 
   });
 });
 
+test("the user's time off reads latest first, without an integration's on the same days, and says whether Everhour is connected", async () => {
+  const result = await runTest(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* setLocalTime("2026-11-03T12:00");
+      const own = (id: string, startDay: string, endDay = startDay): Command => ({
+        _tag: "SaveTimeOff",
+        id,
+        startDay,
+        endDay,
+        portion: "full",
+        minutes: null,
+        kind: "Vacation",
+      });
+      yield* run([own("past", "2026-10-30"), own("week", "2026-12-21", "2026-12-24"), own("holiday", "2026-11-02")]);
+      // Everhour has the same Monday, as an Everhour sync after the user's entry would write it.
+      yield* run(
+        [
+          {
+            _tag: "ReplaceTimeOff",
+            source: "everhour",
+            from: "2026-11-01",
+            to: "2026-11-30",
+            entries: [
+              { sourceId: "9", startDay: "2026-11-02", endDay: "2026-11-02", portion: "full", minutes: null, weekends: "skip", kind: "Holiday", note: null },
+            ],
+          },
+        ],
+        everhour,
+      );
+      const unconnected = yield* (yield* Reads).ownTimeOff;
+      yield* sql`INSERT INTO integration_connections (integration_id, settings) VALUES ('everhour', '{}')`;
+      const connected = yield* (yield* Reads).ownTimeOff;
+      return {
+        ids: unconnected.entries.map((entry) => entry.sourceId),
+        everhour: [unconnected.everhour, connected.everhour],
+        all: (yield* (yield* Reads).timeOff).length,
+      };
+    }),
+  );
+  expect(result).toEqual({ ids: ["week", "holiday", "past"], everhour: [false, true], all: 4 });
+});
+
 test("whether any task exists: none in an empty database, and a booked task counts as one", async () => {
   const result = await runTest(
     Effect.gen(function* () {

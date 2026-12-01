@@ -11,7 +11,8 @@ import {
   snapshot,
   task,
 } from "./fixtures";
-import type { TimeOff, TimeOffEntry } from "./model";
+import type { SaveTimeOff as SaveTimeOffCommand } from "./commands";
+import { OWN_TIME_OFF, type TimeOff, type TimeOffEntry } from "./model";
 import { DEFAULT_WORK_SCHEDULE } from "./schedule";
 
 const TODAY = "2026-11-03";
@@ -774,6 +775,99 @@ describe("time off", () => {
       { _tag: "InvalidTimeOff", message: "Time off 1 is by the hour but has no minutes." },
       { _tag: "InvalidTimeOff", message: "Time off 1 is listed twice." },
       { _tag: "InvalidTimeOff", message: "The range ends before it starts." },
+    ]);
+  });
+});
+
+describe("time off entered by the user", () => {
+  const own = (id: string, startDay: string, parts: Partial<TimeOff> = {}): TimeOff => ({
+    source: OWN_TIME_OFF,
+    sourceId: id,
+    startDay,
+    endDay: startDay,
+    portion: "full",
+    minutes: null,
+    weekends: "include",
+    kind: "Vacation",
+    note: null,
+    ...parts,
+  });
+  const save = (id: string, startDay: string, parts: Partial<Omit<typeof SaveTimeOffCommand.Type, "_tag" | "id">> = {}) =>
+    ({ _tag: "SaveTimeOff", id, startDay, endDay: startDay, portion: "full", minutes: null, kind: "Vacation", ...parts }) as const;
+  const everhourEntry: TimeOff = { ...own("e1", "2026-11-10"), source: "everhour", weekends: "skip" };
+
+  test("a new entry is saved under the user's source, counting every day of its range by the schedule", () => {
+    expect(changes(save("t1", "2026-11-06", { endDay: "2026-11-09" }), context([]), env(NOW))).toEqual([
+      { _tag: "PutTimeOff", before: null, after: own("t1", "2026-11-06", { endDay: "2026-11-09" }) },
+    ]);
+  });
+
+  test("a day in the past is allowed: the balance counts through yesterday", () => {
+    expect(changes(save("t1", "2025-12-25"), context([]), env(NOW))).toEqual([
+      { _tag: "PutTimeOff", before: null, after: own("t1", "2025-12-25") },
+    ]);
+  });
+
+  test("a changed entry replaces the saved one under its id; the same one again writes nothing", () => {
+    const saved = own("t1", "2026-11-10");
+    const ctx = context([], { timeOff: [saved] });
+    expect([
+      changes(save("t1", "2026-11-10", { portion: "hours", minutes: 120, kind: "  Doctor  " }), ctx, env(NOW)),
+      changes(save("t1", "2026-11-10"), ctx, env(NOW)),
+    ]).toEqual([
+      [{ _tag: "PutTimeOff", before: saved, after: own("t1", "2026-11-10", { portion: "hours", minutes: 120, kind: "Doctor" }) }],
+      [],
+    ]);
+  });
+
+  test("an entry without a name is called time off", () => {
+    expect(changes(save("t1", "2026-11-10", { kind: "   " }), context([]), env(NOW))).toEqual([
+      { _tag: "PutTimeOff", before: null, after: own("t1", "2026-11-10", { kind: "Time off" }) },
+    ]);
+  });
+
+  test("a range ending before it starts, and minutes that do not match the portion, are refused", () => {
+    expect([
+      rejection(save("t1", "2026-11-10", { endDay: "2026-11-09" }), context([]), env(NOW)),
+      rejection(save("t1", "2026-11-10", { portion: "hours" }), context([]), env(NOW)),
+      rejection(save("t1", "2026-11-10", { portion: "half", minutes: 60 }), context([]), env(NOW)),
+    ]).toEqual([
+      { _tag: "InvalidTimeOff", message: "The last day is before the first." },
+      { _tag: "InvalidTimeOff", message: "Enter the hours off." },
+      { _tag: "InvalidTimeOff", message: "Only time off by the hour has hours." },
+    ]);
+  });
+
+  test("an entry on a day an integration already has time off is saved beside it; both count, up to the day's hours", () => {
+    const ctx = context([], { timeOff: [everhourEntry] });
+    expect(changes(save("e1", "2026-11-10", { portion: "half" }), ctx, env(NOW))).toEqual([
+      { _tag: "PutTimeOff", before: null, after: own("e1", "2026-11-10", { portion: "half" }) },
+    ]);
+  });
+
+  test("deleting removes the user's entry, and never an integration's with the same id", () => {
+    const mine = own("t1", "2026-11-10");
+    const ctx = context([], { timeOff: [mine, everhourEntry] });
+    expect([
+      changes({ _tag: "DeleteTimeOff", id: "t1" }, ctx, env(NOW)),
+      changes({ _tag: "DeleteTimeOff", id: "e1" }, ctx, env(NOW)),
+    ]).toEqual([[{ _tag: "DeleteTimeOff", timeOff: mine }], []]);
+  });
+
+  test("an integration's replace leaves the user's entries in its range alone, and may not replace them itself", () => {
+    const mine = own("t1", "2026-11-10");
+    const ctx = context([], { timeOff: [mine, everhourEntry] });
+    const everhourOrigin = { _tag: "Integration", integrationId: "everhour" } as const;
+    expect([
+      changes({ _tag: "ReplaceTimeOff", source: "everhour", from: "2026-11-01", to: "2026-11-30", entries: [] }, ctx, env(NOW, everhourOrigin)),
+      rejection(
+        { _tag: "ReplaceTimeOff", source: OWN_TIME_OFF, from: "2026-11-01", to: "2026-11-30", entries: [] },
+        ctx,
+        env(NOW, everhourOrigin),
+      ),
+    ]).toEqual([
+      [{ _tag: "DeleteTimeOff", timeOff: everhourEntry }],
+      { _tag: "InvalidTimeOff", message: "Time off entered in linday is not replaced by a source." },
     ]);
   });
 });

@@ -38,6 +38,7 @@ const seed = Effect.gen(function* () {
     { _tag: "SetBalanceStart", start: { firstDay: "2026-11-01", openingMinutes: 1110, note: "HR statement" } },
     { _tag: "SaveBalanceCorrection", correction: { id: "c1", day: "2026-11-02", minutes: -600, note: "Paid out" } },
     { _tag: "SetDayChecked", day: "2026-11-02", checked: true },
+    { _tag: "SaveTimeOff", id: "t1", startDay: "2026-11-02", endDay: "2026-11-02", portion: "full", minutes: null, kind: "Public holiday" },
     { _tag: "Start", taskId: "a" },
   ]);
   yield* setLocalTime("2026-11-03T09:30");
@@ -73,12 +74,26 @@ test("an exported backup imports into an empty database unchanged", async () => 
     balance_start: 1,
     balance_corrections: 1,
     balance_checked_days: 1,
+    time_off: 1,
   });
   expect(result.again.workSchedules).toEqual([schedule]);
   expect([result.again.balanceStart, result.again.balanceCorrections, result.again.balanceCheckedDays]).toEqual([
     [{ id: 1, firstDay: "2026-11-01", openingMinutes: 1110, note: "HR statement" }],
     [{ id: "c1", day: "2026-11-02", minutes: -600, note: "Paid out" }],
     [{ day: "2026-11-02" }],
+  ]);
+  expect(result.again.timeOff).toEqual([
+    {
+      source: "linday",
+      sourceId: "t1",
+      startDay: "2026-11-02",
+      endDay: "2026-11-02",
+      portion: "full",
+      minutes: null,
+      weekends: "include",
+      kind: "Public holiday",
+      note: null,
+    },
   ]);
   expect({ ...result.again, exportedAtMs: 0 }).toEqual({ ...result.snapshot, exportedAtMs: 0 });
 });
@@ -124,6 +139,7 @@ test("a dry run reports the counts and changes nothing", async () => {
         balance_start: 0,
         balance_corrections: 0,
         balance_checked_days: 0,
+        time_off: 0,
       },
       insertedCounts: {
         labels: 1,
@@ -136,10 +152,106 @@ test("a dry run reports the counts and changes nothing", async () => {
         balance_start: 1,
         balance_corrections: 1,
         balance_checked_days: 1,
+        time_off: 1,
       },
     },
     titles: [{ title: "Kept" }],
   });
+});
+
+test("an import replaces the user's time off and keeps the integration's; twice is the same as once", async () => {
+  const json = await exportedJson();
+  const everhour = { _tag: "Integration", integrationId: "everhour" } as const;
+  const result = await runTest(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const commands = yield* Commands;
+      yield* setLocalTime("2026-11-20T09:00");
+      yield* commands.execute(
+        {
+          _tag: "ReplaceTimeOff",
+          source: "everhour",
+          from: "2026-11-01",
+          to: "2026-11-30",
+          entries: [
+            {
+              sourceId: "1",
+              startDay: "2026-11-02",
+              endDay: "2026-11-02",
+              portion: "half",
+              minutes: null,
+              weekends: "skip",
+              kind: "Vacation",
+              note: null,
+            },
+          ],
+        },
+        everhour,
+      );
+      // Entered after the backup was written: the import takes it back out.
+      yield* run([
+        { _tag: "SaveTimeOff", id: "t2", startDay: "2026-11-13", endDay: "2026-11-13", portion: "full", minutes: null, kind: "Vacation" },
+      ]);
+      const admin = yield* Admin;
+      const snapshot = yield* admin.parseSnapshot(json);
+      const first = yield* admin.importSnapshot(snapshot, { dryRun: false });
+      const afterFirst = yield* sql`SELECT source, source_id, start_day FROM time_off ORDER BY source, source_id`;
+      const second = yield* admin.importSnapshot(snapshot, { dryRun: false });
+      const afterSecond = yield* sql`SELECT source, source_id, start_day FROM time_off ORDER BY source, source_id`;
+      return {
+        counts: [first, second].map((r) => [r.deletedCounts.time_off, r.insertedCounts.time_off]),
+        afterFirst,
+        same: afterSecond,
+      };
+    }),
+  );
+  const rows = [
+    { source: "everhour", sourceId: "1", startDay: "2026-11-02" },
+    { source: "linday", sourceId: "t1", startDay: "2026-11-02" },
+  ];
+  expect(result).toEqual({ counts: [[1, 1], [1, 1]], afterFirst: rows, same: rows });
+});
+
+test("a backup from before time off was entered imports without the user's, and keeps the integration's", async () => {
+  const json = await exportedJson();
+  const result = await runTest(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // What an earlier release exported: the same file without the time off key.
+      // @effect-diagnostics-next-line preferSchemaOverJson:off - the test edits the raw file
+      const { timeOff: _timeOff, ...old } = JSON.parse(json);
+      yield* setLocalTime("2026-11-20T09:00");
+      yield* (yield* Commands).execute(
+        {
+          _tag: "ReplaceTimeOff",
+          source: "everhour",
+          from: "2026-11-01",
+          to: "2026-11-30",
+          entries: [
+            {
+              sourceId: "1",
+              startDay: "2026-11-02",
+              endDay: "2026-11-02",
+              portion: "full",
+              minutes: null,
+              weekends: "skip",
+              kind: "Vacation",
+              note: null,
+            },
+          ],
+        },
+        { _tag: "Integration", integrationId: "everhour" },
+      );
+      yield* run([
+        { _tag: "SaveTimeOff", id: "t2", startDay: "2026-11-13", endDay: "2026-11-13", portion: "full", minutes: null, kind: "Vacation" },
+      ]);
+      const admin = yield* Admin;
+      // @effect-diagnostics-next-line preferSchemaOverJson:off - the test edits the raw file
+      yield* admin.importSnapshot(yield* admin.parseSnapshot(JSON.stringify(old)), { dryRun: false });
+      return yield* sql`SELECT source, source_id FROM time_off`;
+    }),
+  );
+  expect(result).toEqual([{ source: "everhour", sourceId: "1" }]);
 });
 
 test("a backup that breaks a rule across rows is refused with the rule, and the data is kept", async () => {

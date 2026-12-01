@@ -43,6 +43,7 @@ import { Segmented } from "../ui/Segmented";
 import { BalanceChart } from "./BalanceChart";
 import { BalanceStartForm } from "./BalanceStartForm";
 import { ReadHistoryButton } from "./ReadHistoryButton";
+import { TimeOffForm } from "./TimeOffForm";
 import { Placeholder } from "../ui/Placeholder";
 
 const localZone = DateTime.zoneMakeLocal();
@@ -57,6 +58,8 @@ export const BalanceViewMessage = UiSchema.TaggedEnum({
   FinishedStart: {},
   ClickedOpenDay: { day: Schema.String },
   ClickedItsRight: { day: Schema.String },
+  ClickedDayOff: { day: Schema.String },
+  FinishedDayOff: {},
   ClickedPeriod: { key: Schema.String },
 });
 export type BalanceViewMessage = typeof BalanceViewMessage.Type;
@@ -71,6 +74,8 @@ const BalanceViewModel = Schema.Struct({
   editingStart: Schema.Boolean,
   /** The week opened into its days. */
   open: Schema.NullOr(Schema.String),
+  /** The day without time whose time off is being entered. */
+  dayOff: Schema.NullOr(Schema.String),
 });
 
 const BalanceViewDef = Html.component({
@@ -94,7 +99,7 @@ const BalanceViewDef = Html.component({
       },
     },
   },
-  restore: (model) => ({ ...model, editingStart: false }),
+  restore: (model) => ({ ...model, editingStart: false, dayOff: null }),
 });
 
 const NO_VERSIONS: ReadonlyArray<WorkSchedule> = [];
@@ -394,7 +399,13 @@ const UnknownDaysWarning = (
  * The first working days without time and time off, each to open or to
  * confirm; with Everhour connected, time off missing there is the likely cause.
  */
-const DaysWithoutTimeWarning = (h: Html.H<Msg>, balance: Balance, today: string, everhour: boolean) =>
+const DaysWithoutTimeWarning = (
+  h: Html.H<Msg>,
+  balance: Balance,
+  today: string,
+  everhour: boolean,
+  dayOff: string | null,
+) =>
   Warning(h, "rounded-lg").children(
     Icon(h, AlertTriangle, "mt-0.5 size-3.5 shrink-0 text-short"),
     h.div.class("flex flex-1 flex-col gap-1.5").children(
@@ -424,9 +435,22 @@ const DaysWithoutTimeWarning = (h: Html.H<Msg>, balance: Balance, today: string,
               Button(h, { variant: "outline", size: "sm", className: "h-6 px-2 text-[11px]" })
                 .on("click", BalanceViewMessage.ClickedOpenDay({ day: day.day }))
                 .children("Open day"),
+              // With Everhour connected, time off belongs there: entered here too, it would count twice.
+              !everhour &&
+                Button(h, { variant: "outline", size: "sm", className: "h-6 px-2 text-[11px]" })
+                  .attr("aria-label", `Enter time off on ${formatDay(day.day, today)}`)
+                  .on("click", BalanceViewMessage.ClickedDayOff({ day: day.day }))
+                  .children("Day off"),
               Button(h, { variant: "outline", size: "sm", className: "h-6 px-2 text-[11px]" })
                 .on("click", BalanceViewMessage.ClickedItsRight({ day: day.day }))
                 .children("It's right"),
+              dayOff === day.day &&
+                h.div.class("basis-full rounded-md border bg-background px-3 py-2").children(
+                  TimeOffForm(h, {
+                    props: { entry: null, day: day.day },
+                    onEmit: { Done: () => BalanceViewMessage.FinishedDayOff() },
+                  }),
+                ),
             ),
         ),
       ),
@@ -533,7 +557,7 @@ const Ready = (h: Html.H<Msg>, options: ReadyOptions) => {
           },
         }),
       ),
-    balance.withoutTime.length > 0 && DaysWithoutTimeWarning(h, balance, today, data.everhour),
+    balance.withoutTime.length > 0 && DaysWithoutTimeWarning(h, balance, today, data.everhour, model.dayOff),
     ChartSection(h, options),
     LedgerSection(h, options),
   );
@@ -584,7 +608,14 @@ const balanceViewView = BalanceViewDef.view((h, model) => {
  * months or years. Without a start it asks where the balance starts.
  */
 export const BalanceViewNoDeps = BalanceViewDef.make({
-  init: () => ({ range: "start" as const, grouping: "week" as const, year: null, editingStart: false, open: null }),
+  init: () => ({
+    range: "start" as const,
+    grouping: "week" as const,
+    year: null,
+    editingStart: false,
+    open: null,
+    dayOff: null,
+  }),
   update: {
     ClickedRange: ($, { range }) => $.evolve({ range }),
     ClickedGrouping: ($, { grouping }) => $.evolve({ grouping }),
@@ -599,6 +630,8 @@ export const BalanceViewNoDeps = BalanceViewDef.make({
           ignoreRefusal,
         ),
       ),
+    ClickedDayOff: ($, { day }) => $.evolve({ dayOff: (open) => (open === day ? null : day) }),
+    FinishedDayOff: ($) => $.evolve({ dayOff: null }),
     ClickedPeriod: ($, { key }) => $.evolve({ open: (open) => (open === key ? null : key) }),
   },
   view: balanceViewView,

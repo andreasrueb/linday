@@ -65,9 +65,13 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   the time the timer was stopped, derived from the gaps between tracked work (`pausesOf`).
   Time off (`TimeOff`) takes hours off a day: a full day, half of it, or minutes, on every day of
   a range, without a time of day (`timeOffMinutesOn`, `targetMinutesOn`); the day's place on the
-  clock (`workdayPlanOn`) and so the review chart stay as scheduled. linday never enters it:
-  a source (an integration) sends what it holds for a range of days with `ReplaceTimeOff`, which
-  adds and updates entries by the source's id and removes those that are gone there.
+  clock (`workdayPlanOn`) and so the review chart stay as scheduled. Each entry belongs to a
+  source, keyed by its id. An integration sends what it holds for a range of days with
+  `ReplaceTimeOff`, which adds and updates entries by the source's id and removes those that are
+  gone there. The user enters their own under `OWN_TIME_OFF` with `SaveTimeOff` and
+  `DeleteTimeOff`, past days included; `ReplaceTimeOff` never touches them, and the user never
+  touches an integration's. Entries on one day add up, capped at its hours, whatever their source.
+  Only the user's are in the backup.
   The settings form never changes days that are over unless asked: changing the version in force
   saves a new version from today (`saveCommands` in `apps/web/src/lib/schedule.ts`).
 - `apps/web/src/data`: `Commands` (the only write path: loads the context, runs `decide`, writes,
@@ -108,9 +112,12 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
 
 - Time off on screen: `lib/timeOff.ts` says a day's time off in words (`dayOffOn`), shown with
   `TimeOffChip` / `TimeOffBadge` (grey on purpose: neither done nor a problem) and the
-  `time-off-hatch` pattern. The Everhour sync reads it about hourly, and at once on "Sync now"
-  (`integrations/everhour/timeOff.ts`: Everhour answers with the whole team's, only the user's own
-  rows are read; a read that fails changes nothing).
+  `time-off-hatch` pattern, the same for every source. The user enters theirs in the Time off card
+  in Settings (`TimeOffCard`, `TimeOffForm`, `lib/timeOffForm.ts`) or with "Day off" on a day the
+  balance points out. While Everhour is connected it is the source: the card offers no form (the
+  same day would count twice) and only lists earlier entries to delete. The Everhour sync reads it
+  about hourly, and at once on "Sync now" (`integrations/everhour/timeOff.ts`: Everhour answers
+  with the whole team's, only the user's own rows are read; a read that fails changes nothing).
 
 - `apps/web/src/components/CommandPalette.ts`: the command palette (⌘K, or C for a new task),
   mounted once by `App`. What it computes from typed text (ranking, durations, days) is pure and

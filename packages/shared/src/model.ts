@@ -202,12 +202,19 @@ export type TimeOffEntry = typeof TimeOffEntry.Type;
 
 /**
  * Time off: days, or part of them, without hours to work. It has no time of
- * day, so work tracked on such a day is never "during" it. linday does not
- * enter time off itself: a `source` (an integration) keeps its own entries
- * current, keyed by the source's id.
+ * day, so work tracked on such a day is never "during" it. A `source` keeps
+ * its own entries, keyed by its id: an integration keeps them current, and
+ * the user enters theirs under `OWN_TIME_OFF`.
  */
 export const TimeOff = Schema.Struct({ source: Schema.String, ...TimeOffEntry.fields });
 export type TimeOff = typeof TimeOff.Type;
+
+/**
+ * The source of time off the user enters in linday. Its entries include
+ * weekends: a day without hours has nothing to take off, so the schedule
+ * decides.
+ */
+export const OWN_TIME_OFF = "linday";
 
 /** A balance or a change to it in minutes: over when positive, short when negative; at most 10,000 hours either way. */
 export const BalanceMinutes = Schema.Int.check(Schema.isBetween({ minimum: -600_000, maximum: 600_000 }));

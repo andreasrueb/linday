@@ -172,7 +172,7 @@ const ghost = (className = "") => ({ variant: "ghost" as const, size: "sm" as co
 /**
  * The overtime balance in Settings: where it starts, and the corrections that
  * are not tracked time (payouts, a cap at year end, a correction by HR). Time
- * off is not entered here: it comes from its source.
+ * off is not entered here: it has its own card, or comes from Everhour.
  */
 const BalanceCardNoDeps = BalanceCardDef.make({
   init: () => ({ editingStart: false, confirmStop: false, editing: null }),

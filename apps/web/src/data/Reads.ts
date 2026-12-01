@@ -9,6 +9,7 @@ import {
   TaskPresence,
   TaskStatus,
   TimeEntry,
+  OWN_TIME_OFF,
   TimeOff,
   WorkSchedule,
 } from "@linday/shared";
@@ -151,6 +152,14 @@ export const BalanceData = Schema.Struct({
 });
 export type BalanceData = typeof BalanceData.Type;
 
+/** The time off the user entered, latest first, and whether Everhour supplies time off too. */
+export const OwnTimeOff = Schema.Struct({
+  entries: Schema.Array(TimeOff),
+  /** Whether Everhour is connected, so its time off counts beside these. */
+  everhour: Schema.Boolean,
+});
+export type OwnTimeOff = typeof OwnTimeOff.Type;
+
 export interface DayRange {
   readonly from?: string | undefined;
   readonly to?: string | undefined;
@@ -233,6 +242,8 @@ export class Reads extends Context.Service<
     workSchedules: Effect.Effect<ReadonlyArray<WorkSchedule>>;
     /** Every saved time off, of any source, earliest first. */
     timeOff: Effect.Effect<ReadonlyArray<TimeOff>>;
+    /** The time off the user entered, latest first, for Settings. */
+    ownTimeOff: Effect.Effect<OwnTimeOff>;
     /**
      * The task of the latest tracked interval, to continue after a pause;
      * `null` when that task is done or nothing was tracked yet.
@@ -404,6 +415,13 @@ export class Reads extends Context.Service<
         Result: TimeOff,
         execute: () => sql`SELECT * FROM time_off ORDER BY start_day, source, source_id`,
       });
+      const enteredTimeOff = findAll({
+        Request: Schema.Void,
+        Result: TimeOff,
+        execute: () => sql`
+          SELECT * FROM time_off WHERE source = ${OWN_TIME_OFF}
+          ORDER BY start_day DESC, end_day DESC, source_id`,
+      });
       // The latest interval of any task; a finished task is told apart afterwards,
       // so an earlier task is not offered in its place.
       const latestWork = findOne({
@@ -513,6 +531,9 @@ export class Reads extends Context.Service<
         running: Effect.map(runningTimer(), Option.getOrNull),
         workSchedules: allSchedules(),
         timeOff: allTimeOff(),
+        ownTimeOff: Effect.gen(function* () {
+          return { entries: yield* enteredTimeOff(), everhour: (yield* everhourConnected()).length > 0 };
+        }).pipe(snapshot, Effect.withSpan("Reads.ownTimeOff")),
         lastWorked: Effect.map(latestWork(), (row) =>
           Option.isSome(row) && row.value.status !== "done"
             ? { taskId: row.value.taskId, title: row.value.title, endedAtMs: row.value.endedAtMs }

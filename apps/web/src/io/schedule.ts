@@ -1,12 +1,12 @@
 import * as Command from "@effect/ui/Command";
 import * as Query from "@effect/ui/Query";
-import { BalanceMinutes, CommandRejected, Day, TimeOff, WorkSchedule } from "@linday/shared";
+import { BalanceMinutes, CommandRejected, Day, TimeOff, TimeOffEntry, TimeOffPortion, WorkSchedule } from "@linday/shared";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { Commands, Reads } from "@/data/services";
 import { liveRead } from "./live";
-import { BalanceData } from "@/data/Reads";
+import { BalanceData, OwnTimeOff } from "@/data/Reads";
 
 /** Every version of the work schedule, earliest first; empty while the default applies. */
 export class GetWorkSchedules extends Query.StreamService<GetWorkSchedules>()("data/GetWorkSchedules", {
@@ -28,6 +28,48 @@ export class GetTimeOff extends Query.StreamService<GetTimeOff>()("data/GetTimeO
     Effect.gen(function* () {
       const reads = yield* Reads;
       return yield* liveRead(["time_off"], () => reads.timeOff);
+    }),
+  );
+}
+
+/** The time off the user entered, latest first, and whether Everhour is connected. */
+export class GetOwnTimeOff extends Query.StreamService<GetOwnTimeOff>()("data/GetOwnTimeOff", { success: OwnTimeOff }) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const reads = yield* Reads;
+      return yield* liveRead(["time_off", "integration_connections"], () => reads.ownTimeOff);
+    }),
+  );
+}
+
+/** Saves time off the user entered; a new entry (without `id`) gets its id here. */
+export class SaveTimeOff extends Command.Service<SaveTimeOff>()("data/SaveTimeOff", {
+  args: {
+    id: Schema.optional(Schema.String),
+    startDay: Day,
+    endDay: Day,
+    portion: TimeOffPortion,
+    minutes: TimeOffEntry.fields.minutes,
+    kind: Schema.String,
+  },
+  success: Schema.Void,
+  error: CommandRejected,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const commands = yield* Commands;
+      const random = yield* SecureRandom.SecureRandom;
+      return Effect.fn("SaveTimeOff")(function* (input: {
+        readonly id?: string | undefined;
+        readonly startDay: string;
+        readonly endDay: string;
+        readonly portion: TimeOffPortion;
+        readonly minutes: number | null;
+        readonly kind: string;
+      }) {
+        const { id, ...entry } = input;
+        yield* commands.execute({ _tag: "SaveTimeOff", id: id ?? (yield* random.uuidV4()), ...entry });
+      });
     }),
   );
 }

@@ -29,8 +29,9 @@ const warningWith = (everhour: boolean) =>
   );
 
 const days = HtmlLocator.role("list", { name: "Days without time" });
+const dayOff = HtmlLocator.role("button", { name: "Enter time off on Yesterday" });
 
-test("scene: a working day without time asks after Everhour only while it is connected", () =>
+test("scene: a working day without time asks after Everhour while it is connected, and offers a day off only without it", () =>
   run(
     Effect.gen(function* () {
       const alone = yield* warningWith(false);
@@ -40,13 +41,22 @@ test("scene: a working day without time asks after Everhour only while it is con
         .expect(Locator.text("Time not tracked, or a day off?"))
         .toExist()
         .expect(Locator.text("Everhour", { exact: false }))
-        .toBeAbsent();
+        .toBeAbsent()
+        .expect(dayOff)
+        .toExist();
     }),
   ).then(() =>
     run(
       Effect.gen(function* () {
         const connected = yield* warningWith(true);
-        connected.expect(Locator.text("A holiday or sick day missing in Everhour?")).toExist();
+        // Entered here too, Everhour's time off for the day would count twice.
+        connected
+          .expect(Locator.text("A holiday or sick day missing in Everhour?"))
+          .toExist()
+          .expect(dayOff)
+          .toBeAbsent()
+          .expect(HtmlLocator.role("button", { name: "It's right" }))
+          .toExist();
       }),
     ),
   ));

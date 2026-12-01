@@ -265,6 +265,13 @@ test("a range over a weekend leaves Saturday's hours unless it includes weekends
   ]);
 });
 
+test("a range over a schedule change takes each day by its own version, half of an odd day rounded", () => {
+  // 42h until Wednesday, then 40.25h: 483 minutes a day, half of it 241.5. Weekends included, as the user's are.
+  const versions = [even("1970-01-01", 42), even("2026-11-26", 40.25)];
+  const halfWeek = [off("a", "2026-11-23", { endDay: "2026-11-29", portion: "half", weekends: "include" })];
+  expect(week(versions, "2026-11-23", halfWeek)).toEqual([252, 252, 252, 241, 241, 0, 0]);
+});
+
 test("time off on a day without hours takes nothing", () => {
   expect(timeOffMinutesOn([even("1970-01-01", 42)], "2026-11-28", [off("a", "2026-11-28")])).toBe(0);
 });

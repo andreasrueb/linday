@@ -229,6 +229,8 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
         needsSchedules = true;
         break;
       case "ReplaceTimeOff":
+      case "SaveTimeOff":
+      case "DeleteTimeOff":
         needsTimeOff = true;
         break;
       case "SetBalanceStart":

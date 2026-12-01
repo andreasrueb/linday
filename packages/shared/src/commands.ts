@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { BalanceCorrection, BalanceStart, Day, Millis, Minutes, TaskPresence, TimeOffEntry, Title, WorkSchedule } from "./model";
+import { BalanceCorrection, BalanceStart, Day, Millis, Minutes, TaskPresence, TimeOffEntry, TimeOffPortion, Title, WorkSchedule } from "./model";
 
 /** Who issued a command: the user, or an integration applying remote changes. */
 export const Origin = Schema.Union([
@@ -119,6 +119,7 @@ export const DeleteWorkSchedule = Schema.TaggedStruct("DeleteWorkSchedule", { ef
  * it there: entries are added or updated by their id, and a saved one that
  * touches the range and is not among them is removed (it was cancelled or
  * moved away). Entries of other sources and entries outside the range stay.
+ * The user's own entries (`OWN_TIME_OFF`) are never replaced this way.
  */
 export const ReplaceTimeOff = Schema.TaggedStruct("ReplaceTimeOff", {
   source: Schema.String,
@@ -126,6 +127,23 @@ export const ReplaceTimeOff = Schema.TaggedStruct("ReplaceTimeOff", {
   to: Day,
   entries: Schema.Array(TimeOffEntry),
 });
+
+/**
+ * Saves time off the user enters, under `id`, replacing their entry with that
+ * id: every day from `startDay` to `endDay`, each by `portion` (`minutes` for
+ * `hours` only). `kind` names it ("Vacation"); blank, it is "Time off". Days
+ * already over are allowed: the balance follows.
+ */
+export const SaveTimeOff = Schema.TaggedStruct("SaveTimeOff", {
+  id: Schema.String,
+  startDay: Day,
+  endDay: Day,
+  portion: TimeOffPortion,
+  minutes: TimeOffEntry.fields.minutes,
+  kind: Schema.String,
+});
+/** Deletes time off the user entered; an integration's is never touched. */
+export const DeleteTimeOff = Schema.TaggedStruct("DeleteTimeOff", { id: Schema.String });
 
 /** Sets where the balance starts, or with `null` stops counting it. */
 export const SetBalanceStart = Schema.TaggedStruct("SetBalanceStart", { start: Schema.NullOr(BalanceStart) });
@@ -164,6 +182,8 @@ export const Command = Schema.Union([
   SetWorkSchedule,
   DeleteWorkSchedule,
   ReplaceTimeOff,
+  SaveTimeOff,
+  DeleteTimeOff,
   SetBalanceStart,
   SaveBalanceCorrection,
   DeleteBalanceCorrection,

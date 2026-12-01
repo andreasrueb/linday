@@ -9,6 +9,7 @@ import { DataExplorerTable } from "../components/DataExplorerTable";
 import { EverhourCard } from "../components/EverhourCard";
 import { ExportImportCard } from "../components/ExportImportCard";
 import { LinearCard } from "../components/LinearCard";
+import { TimeOffCard } from "../components/TimeOffCard";
 import { WorkScheduleCard } from "../components/WorkScheduleCard";
 
 const TABS = ["General", "Admin Explorer"] as const;
@@ -18,7 +19,7 @@ export const SettingsPageMessage = UiSchema.TaggedEnum({ ClickedTab: { tab: Tab 
 export type SettingsPageMessage = typeof SettingsPageMessage.Type;
 
 /**
- * Settings: the tabs General (work schedule, balance, and the optional
+ * Settings: the tabs General (work schedule, time off, balance, and the optional
  * integrations Linear and Everhour under their own heading) and
  * Admin Explorer (data explorer, export and import, danger zone).
  */
@@ -58,6 +59,7 @@ export const SettingsPage = Html.component({
               .class("mx-auto flex max-w-3xl flex-col gap-5")
               .children(
                 WorkScheduleCard(h, { props: { today: h.props.today } }),
+                TimeOffCard(h, { props: { today: h.props.today } }),
                 BalanceCard(h, { props: { today: h.props.today } }),
                 h.section.attr("aria-label", "Integrations").class("mt-3 flex flex-col gap-3").children(
                   h.div.children(

@@ -1,4 +1,16 @@
-import { BalanceCorrection, BalanceStart, Day, Label, Task, TaskDay, TaskTransition, TimeEntry, WorkSchedule } from "@linday/shared";
+import {
+  BalanceCorrection,
+  BalanceStart,
+  Day,
+  Label,
+  OWN_TIME_OFF,
+  Task,
+  TaskDay,
+  TaskTransition,
+  TimeEntry,
+  TimeOff,
+  WorkSchedule,
+} from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -21,6 +33,8 @@ const TaskLabelRow = Schema.Struct({ taskId: Schema.String, labelId: Schema.Stri
 /** The one row of `balance_start`, with its fixed id. */
 const BalanceStartRow = Schema.Struct({ id: Schema.Literal(1), ...BalanceStart.fields });
 const CheckedDayRow = Schema.Struct({ day: Day });
+/** Time off the user entered; an integration's is not backed up. */
+const OwnTimeOffRow = Schema.Struct({ ...TimeOff.fields, source: Schema.Literal(OWN_TIME_OFF) });
 /** A key a backup from before it lacks; it imports as empty. */
 const since = <S extends Schema.Top>(schema: S) =>
   Schema.Array(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
@@ -29,7 +43,8 @@ const since = <S extends Schema.Top>(schema: S) =>
  * A full backup of the database, as exported to and imported from JSON. A
  * backup from before work schedules has none; it imports with none, so the
  * default schedule applies. One from before the balance imports without a
- * start, so no balance is counted.
+ * start, so no balance is counted. One from before time off was entered in
+ * linday imports without the user's time off.
  */
 export const Snapshot = Schema.Struct({
   version: Schema.Literal(1),
@@ -44,6 +59,7 @@ export const Snapshot = Schema.Struct({
   balanceStart: since(BalanceStartRow),
   balanceCorrections: since(BalanceCorrection),
   balanceCheckedDays: since(CheckedDayRow),
+  timeOff: since(OwnTimeOffRow),
 });
 export type Snapshot = typeof Snapshot.Type;
 
@@ -70,9 +86,10 @@ const SNAPSHOT_TABLES = [
  * which point at the replaced tasks, and the next sync links tasks again.
  * Everhour's bookings are counted again from the imported time, as at
  * connect: what was tracked before is taken to be in Everhour already.
- * Time off belongs to its source, which sends it again: a reset empties it,
- * and an import leaves it, as it does not point at tasks. So do Everhour's
- * day totals.
+ * An integration's time off belongs to it, and it sends it again: a reset
+ * empties it, and an import leaves it, as it does not point at tasks; only the
+ * user's own time off (`OWN_TIME_OFF`) is in the backup. So do Everhour's day
+ * totals.
  */
 const INTEGRATION_TABLES = [
   "time_off",
@@ -183,12 +200,23 @@ export class Admin extends Context.Service<
           Result: CheckedDayRow,
           execute: () => sql`SELECT * FROM balance_checked_days ORDER BY day`,
         }),
+        timeOff: findAll({
+          Request: Schema.Void,
+          Result: OwnTimeOffRow,
+          execute: () => sql`SELECT * FROM time_off WHERE source = ${OWN_TIME_OFF} ORDER BY start_day, source_id`,
+        }),
       };
 
       const count = (table: TableName) =>
         findAll({ Request: Schema.Void, Result: CountRow, execute: () => sql`SELECT COUNT(*) AS count FROM ${sql(table)}` })().pipe(
           Effect.map(([row]) => row?.count ?? 0),
         );
+
+      const ownTimeOffCount = findAll({
+        Request: Schema.Void,
+        Result: CountRow,
+        execute: () => sql`SELECT COUNT(*) AS count FROM time_off WHERE source = ${OWN_TIME_OFF}`,
+      })().pipe(Effect.map(([row]) => row?.count ?? 0));
 
       // Children first, so no row is left pointing at a deleted parent.
       const deleteAll = Effect.forEach(
@@ -211,6 +239,7 @@ export class Admin extends Context.Service<
           balanceStart: yield* tableRows.balanceStart(),
           balanceCorrections: yield* tableRows.balanceCorrections(),
           balanceCheckedDays: yield* tableRows.balanceCheckedDays(),
+          timeOff: yield* tableRows.timeOff(),
         };
       }).pipe(transactional, Effect.withSpan("Admin.exportSnapshot"));
 
@@ -246,6 +275,14 @@ export class Admin extends Context.Service<
             }
             insertedCounts[table] = rows.length;
           }
+          // The user's time off shares its table with the integrations', which stays.
+          deletedCounts.time_off = yield* ownTimeOffCount;
+          yield* run(sql`DELETE FROM time_off WHERE source = ${OWN_TIME_OFF}`);
+          for (let i = 0; i < snapshot.timeOff.length; i += BATCH) {
+            const [first, ...rest] = snapshot.timeOff.slice(i, i + BATCH);
+            if (first !== undefined) yield* sql`INSERT INTO time_off ${sql.insert([first, ...rest])}`;
+          }
+          insertedCounts.time_off = snapshot.timeOff.length;
           const violations = yield* findViolations.pipe(
             Effect.provideService(SqlClient.SqlClient, sql),
             Effect.provideService(DateTime.CurrentTimeZone, zone),

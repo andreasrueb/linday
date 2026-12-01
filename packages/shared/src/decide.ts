@@ -16,7 +16,7 @@ import type {
   TimeOff,
   WorkSchedule,
 } from "./model";
-import { dayKindRank, isInterval, isPlanKind, labelNameKey } from "./model";
+import { dayKindRank, isInterval, isPlanKind, labelNameKey, OWN_TIME_OFF } from "./model";
 import { nothingOwned, type Ownership, ownershipViolation } from "./ownership";
 import { CommandRejected, type RejectionReason } from "./rejection";
 import { DEFAULT_WORK_SCHEDULE, sameSchedule, sameTimeOff, scheduleProblem, timeOffProblem } from "./schedule";
@@ -53,7 +53,7 @@ export interface Context {
   readonly labels: ReadonlyArray<Label>;
   /** Every version of the work schedule, for the commands that change it. */
   readonly workSchedules: ReadonlyArray<WorkSchedule>;
-  /** Every saved time off, of any source, for the command that replaces it. */
+  /** Every saved time off, of any source, for the commands about time off. */
   readonly timeOff: ReadonlyArray<TimeOff>;
   /** Where the balance starts, for the commands about the balance. */
   readonly balanceStart: BalanceStart | null;
@@ -698,6 +698,7 @@ const run = (command: Command, draft: Draft): void => {
     case "ReplaceTimeOff": {
       const { source, from, to, entries } = command;
       const invalid = (message: string) => reject({ _tag: "InvalidTimeOff", message });
+      if (source === OWN_TIME_OFF) invalid("Time off entered in linday is not replaced by a source.");
       if (to < from) invalid("The range ends before it starts.");
       const listed = new Set<string>();
       for (const entry of entries) {
@@ -720,6 +721,32 @@ const run = (command: Command, draft: Draft): void => {
           draft.emit({ _tag: "DeleteTimeOff", timeOff });
         }
       }
+      return;
+    }
+    case "SaveTimeOff": {
+      const invalid = (message: string) => reject({ _tag: "InvalidTimeOff", message });
+      if (command.endDay < command.startDay) invalid("The last day is before the first.");
+      if (command.portion === "hours" && command.minutes === null) invalid("Enter the hours off.");
+      if (command.portion !== "hours" && command.minutes !== null) invalid("Only time off by the hour has hours.");
+      const kind = command.kind.trim();
+      const after: TimeOff = {
+        source: OWN_TIME_OFF,
+        sourceId: command.id,
+        startDay: command.startDay,
+        endDay: command.endDay,
+        portion: command.portion,
+        minutes: command.minutes,
+        weekends: "include",
+        kind: kind === "" ? "Time off" : kind,
+        note: null,
+      };
+      const before = ownTimeOff(ctx, command.id);
+      if (before === null || !sameTimeOff(before, after)) draft.emit({ _tag: "PutTimeOff", before, after });
+      return;
+    }
+    case "DeleteTimeOff": {
+      const timeOff = ownTimeOff(ctx, command.id);
+      if (timeOff !== null) draft.emit({ _tag: "DeleteTimeOff", timeOff });
       return;
     }
     case "SetBalanceStart": {
@@ -760,6 +787,10 @@ const run = (command: Command, draft: Draft): void => {
     }
   }
 };
+
+/** The user's own entry with `id`; an integration's entry under the same id is another entry. */
+const ownTimeOff = (ctx: Context, id: string): TimeOff | null =>
+  ctx.timeOff.find((saved) => saved.source === OWN_TIME_OFF && saved.sourceId === id) ?? null;
 
 const sameBalanceStart = (a: BalanceStart, b: BalanceStart): boolean =>
   a.firstDay === b.firstDay && a.openingMinutes === b.openingMinutes && a.note === b.note;
