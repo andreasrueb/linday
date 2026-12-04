@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import { linearTicks } from "./chartScale";
 import {
   chartBounds,
+  showsRibbonLabel,
   describePlan,
   hourTicks,
   offHours,
@@ -115,6 +116,7 @@ test("a running timer is open on the day it started, but not on the next: it sto
   expect(runningEntry(running, "2026-11-01", zone, [unplaced])).toEqual([
     {
       taskId: "t",
+      title: "T",
       done: false,
       estimateMinutes: 90,
       estimateUsedMinutes: 30,
@@ -138,4 +140,15 @@ test("a running timer is open on the day it started, but not on the next: it sto
     leftTo: 0,
     rightFrom: 170,
   });
+});
+
+test("a ribbon block names its task when enough of the name fits, and shows no stub of one", () => {
+  // 120 pixels: the start of a long title with an ellipsis. 50: "U..." would name nothing.
+  // Bug caught: a stub of two letters, or a title hidden that would mostly fit.
+  expect([
+    showsRibbonLabel("Fix the flaky upload test", 120),
+    showsRibbonLabel("Update dependencies", 50),
+    showsRibbonLabel("Break", 40),
+    showsRibbonLabel("Break", 31),
+  ]).toEqual([true, false, true, false]);
 });

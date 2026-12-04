@@ -118,6 +118,32 @@ test("scene: a day with estimates shows each task against its estimate, the day'
     }),
   ));
 
+const block = (name: string) => HtmlLocator.role("link", { name });
+
+test("scene: the ribbon under the chart shows each piece of the day on the clock, the 1h task within and then over, and the break", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* open(story, { stat: stat(405, 2) });
+      const ribbon = HtmlLocator.role("list", { name: "Work through the day" });
+      // Bugs caught: the 1h task in one colour all afternoon, "over" missing from its text,
+      // the break left out, the running piece not ending now.
+      s.expect(Locator.inside(ribbon, HtmlLocator.role("listitem")))
+        .toHaveCount(5)
+        .expect(block("Rebuild the invoice export, 09:00 to 11:30"))
+        .toHaveText("Rebuild the invoice export")
+        .expect(block("Fix the flaky upload test, 11:30 to 12:30"))
+        .toHaveText("Fix the flaky upload test")
+        .expect(HtmlLocator.role("img", { name: "Break, 12:30 to 13:15" }))
+        .toHaveText("Break")
+        .expect(block("Fix the flaky upload test, over estimate, 13:15 to 16:30"))
+        .toHaveText("Fix the flaky upload test · over")
+        .expect(block("Fix the flaky upload test, over estimate, 13:15 to 16:30"))
+        .toHaveAttribute("title", "Fix the flaky upload test, over estimate, 13:15 to 16:30")
+        .expect(block("Update dependencies, 16:30 to 16:55"))
+        .toHaveAttribute("href", "/todo/deps");
+    }),
+  ));
+
 test("scene: a day without estimates has nothing to compare and its lines run together", () =>
   run(
     Effect.gen(function* () {

@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 /** A piece of tracked time as the chart plots it. */
 export interface PlotEntry {
   readonly taskId: string;
+  readonly title: string;
   /** Whether the task was finished on the charted day. */
   readonly done: boolean;
   readonly estimateMinutes: number | null;
@@ -20,6 +21,7 @@ export type Point = { x: number; y: number };
 
 interface NormalizedEntry {
   taskId: string;
+  title: string;
   done: boolean;
   estimateMinutes: number | null;
   estimateUsedMinutes: number;
@@ -66,6 +68,7 @@ export function normalizeOverlappingEntries(entries: PlotEntry[], isToday: boole
 
     normalized.push({
       taskId: entry.taskId,
+      title: entry.title,
       done: entry.done,
       estimateMinutes: entry.estimateMinutes,
       estimateUsedMinutes: entry.estimateUsedMinutes,
@@ -199,6 +202,40 @@ export interface EstimateSeries {
 /** Time under a minute's thousandth is rounding, not work. */
 const EPSILON = 1e-6;
 
+/** A piece of work measured against what was left of its task's estimate when it began. */
+interface BudgetedPiece {
+  readonly entry: NormalizedEntry;
+  /** `null` without an estimate. */
+  readonly estimate: number | null;
+  /** The estimate's minutes used before this piece. */
+  readonly usedBefore: number;
+  /** Its minutes within the estimate, and over it. */
+  readonly within: number;
+  readonly over: number;
+  /** The hour its estimate ran out, its end when it did not. */
+  readonly usedUpAt: number;
+}
+
+/** Each piece of the day against its task's estimate, in order: the one rule the lines and the ribbon share. */
+function budgetedPieces(normalized: ReadonlyArray<NormalizedEntry>): BudgetedPiece[] {
+  const used = new Map<string, number>();
+  return normalized.map((entry) => {
+    const estimate = entry.estimateMinutes !== null && entry.estimateMinutes > 0 ? entry.estimateMinutes : null;
+    const usedBefore = used.get(entry.taskId) ?? entry.estimateUsedMinutes;
+    const left = estimate === null ? Number.POSITIVE_INFINITY : Math.max(0, estimate - usedBefore);
+    const within = Math.min(entry.durationMinutes, left);
+    used.set(entry.taskId, usedBefore + entry.durationMinutes);
+    return {
+      entry,
+      estimate,
+      usedBefore,
+      within,
+      over: entry.durationMinutes - within,
+      usedUpAt: entry.startHour + within / 60,
+    };
+  });
+}
+
 /**
  * The day's tracked line and its estimated progress (see `EstimateSeries`).
  * Overlapping entries are laid end to end as on the tracked line. Today both
@@ -214,23 +251,15 @@ export function computeEstimateSeries(entries: PlotEntry[], isToday: boolean, no
     if (entry.done && entry.isClosed) finishedAt.set(entry.taskId, i);
   });
 
-  const used = new Map<string, number>();
   const tracked: Point[] = [];
   const estimated: Point[] = [];
   const overRuns: Point[][] = [];
   let trackedSum = 0;
   let estimatedSum = 0;
 
-  normalized.forEach((entry, i) => {
-    const estimate = entry.estimateMinutes !== null && entry.estimateMinutes > 0 ? entry.estimateMinutes : null;
-    const usedBefore = used.get(entry.taskId) ?? entry.estimateUsedMinutes;
-    const left = estimate === null ? Number.POSITIVE_INFINITY : Math.max(0, estimate - usedBefore);
-    const within = Math.min(entry.durationMinutes, left);
-    const over = entry.durationMinutes - within;
-
+  budgetedPieces(normalized).forEach(({ entry, estimate, usedBefore, within, over, usedUpAt }, i) => {
     tracked.push({ x: entry.startHour, y: trackedSum });
     estimated.push({ x: entry.startHour, y: estimatedSum });
-    const usedUpAt = entry.startHour + within / 60;
     if (within > EPSILON && over > EPSILON) {
       tracked.push({ x: usedUpAt, y: trackedSum + within });
       estimated.push({ x: usedUpAt, y: estimatedSum + within });
@@ -245,7 +274,6 @@ export function computeEstimateSeries(entries: PlotEntry[], isToday: boolean, no
         { x: entry.endHour, y: trackedSum },
       ]);
     }
-    used.set(entry.taskId, usedBefore + entry.durationMinutes);
 
     if (estimate !== null && finishedAt.get(entry.taskId) === i) {
       const unused = estimate - usedBefore - entry.durationMinutes;
@@ -351,4 +379,46 @@ export function gapBands(tracked: ReadonlyArray<Point>, estimated: ReadonlyArray
   }
   close();
   return bands;
+}
+
+/** What a block of the ribbon under the chart stands for. */
+export type RibbonKind = "within" | "over" | "none" | "break";
+
+/** A block of the ribbon: a stretch of work on one task, within or over its estimate or without one, or a break. */
+export interface RibbonBlock {
+  readonly kind: RibbonKind;
+  /** `null` for a break. */
+  readonly taskId: string | null;
+  readonly title: string;
+  /** Hours of the clock, as the chart's lines have them. */
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * The day's work on the clock as blocks, in order: each piece on its task,
+ * split where its estimate ran out, as the tracked line changes colour there;
+ * the breaks taken between them. Today the running piece ends now; on a
+ * later day it has no length and no block.
+ */
+export function ribbonBlocks(entries: PlotEntry[], isToday: boolean, now: DateTime.Zoned): RibbonBlock[] {
+  const blocks: RibbonBlock[] = [];
+  let workedUntil: number | null = null;
+  for (const { entry, estimate, within, over, usedUpAt } of budgetedPieces(normalizeOverlappingEntries(entries, isToday, now))) {
+    // A piece without length, such as one left open seen from a later day, is no work and ends no break.
+    if (entry.durationMinutes <= EPSILON) continue;
+    if (workedUntil !== null && entry.startHour - workedUntil >= 1 / 60) {
+      blocks.push({ kind: "break", taskId: null, title: "Break", from: workedUntil, to: entry.startHour });
+    }
+    workedUntil = workedUntil === null ? entry.endHour : Math.max(workedUntil, entry.endHour);
+    const block = (kind: RibbonKind, from: number, to: number) =>
+      blocks.push({ kind, taskId: entry.taskId, title: entry.title, from, to });
+    if (estimate === null) {
+      block("none", entry.startHour, entry.endHour);
+      continue;
+    }
+    if (within > EPSILON) block("within", entry.startHour, usedUpAt);
+    if (over > EPSILON) block("over", usedUpAt, entry.endHour);
+  }
+  return blocks;
 }

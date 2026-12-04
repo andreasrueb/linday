@@ -11,8 +11,24 @@ import type { PlotEntry, Point } from "./cycleChartMath";
  * returns in plain SVG.
  */
 
-export const CHART_HEIGHT = 208;
-export const MARGIN = { top: 16, right: 12, bottom: 32, left: 36 } as const;
+/** The ribbon of the day's work under the plot: its gap to the plot and to the hours below, and its height. */
+export const RIBBON = { gap: 4, height: 18 } as const;
+/**
+ * Whether a ribbon block `width` pixels wide shows `label`: when at least 8
+ * of its characters fit, or all of a shorter one; the rest is cut with an
+ * ellipsis. Fewer would be a stub that names nothing.
+ */
+export const showsRibbonLabel = (label: string, width: number): boolean => {
+  // About 5.6 pixels a character at the ribbon's size, and 10 of padding and border.
+  const fits = Math.floor((width - 10) / 5.6);
+  return fits >= Math.min(label.length, 8);
+};
+
+/** The space the ribbon takes between the plot and the hours. */
+const RIBBON_SPACE = 2 * RIBBON.gap + RIBBON.height;
+
+export const CHART_HEIGHT = 208 + RIBBON_SPACE;
+export const MARGIN = { top: 16, right: 12, bottom: 32 + RIBBON_SPACE, left: 36 } as const;
 
 /** The hours kept right of the lines' end for their readout. */
 const READOUT_ROOM = 1.5;
@@ -142,6 +158,7 @@ export const toPlotEntries = (entries: ReadonlyArray<ChartEntry>): Array<PlotEnt
       ? [
           {
             taskId: entry.taskId,
+            title: entry.title,
             done: entry.doneDay === entry.day,
             estimateMinutes: entry.estimateMinutes,
             estimateUsedMinutes: entry.trackedBeforeMs / 60_000 + unplacedMinutes(entries, entry.taskId, entry.day),
@@ -168,6 +185,7 @@ export const runningEntry = (
     : [
         {
           taskId: running.taskId,
+          title: running.title,
           done: false,
           estimateMinutes: running.estimateMinutes,
           estimateUsedMinutes: running.trackedBeforeMs / 60_000 + unplacedMinutes(entries, running.taskId, day),

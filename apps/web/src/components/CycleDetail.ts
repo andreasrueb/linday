@@ -18,12 +18,16 @@ import {
   minuteTicks,
   offHours,
   readoutPlacement,
+  RIBBON,
   runningEntry,
+  showsRibbonLabel,
   toPlotEntries,
 } from "@/lib/cycleChartLayout";
 import { linearScale } from "@/lib/chartScale";
 import {
   type Band,
+  type RibbonBlock,
+  ribbonBlocks,
   computeAverageCurve,
   computeEstimateSeries,
   type EstimateSeries,
@@ -36,7 +40,7 @@ import { type ChartEntry, DayStat } from "@/data/Reads";
 import { cn } from "@/lib/utils";
 import { memoLast } from "@/lib/memo";
 import { formatMinutes, formatMs, localDayOf } from "@/lib/format";
-import { formatHours } from "@/lib/schedule";
+import { formatHours, formatTimeOfDay } from "@/lib/schedule";
 import { type DaySummary, daySummary, foldRows, rowScaleMs, type TaskResult, taskResults } from "@/lib/dayEstimates";
 import { AppRoute } from "../app/routes";
 import { EVERY_MINUTE, elapsedSince } from "@/lib/tick";
@@ -105,12 +109,97 @@ interface ChartData {
   readonly bands: ReadonlyArray<Band>;
   readonly avgCurve: ReadonlyArray<Point>;
   readonly pauses: ReadonlyArray<HourSpan>;
+  readonly ribbon: ReadonlyArray<RibbonBlock>;
   readonly minHour: number;
   readonly maxHour: number;
   readonly maxMinutes: number;
   readonly isToday: boolean;
   readonly nowHour: number;
 }
+
+/** The day's chart in plain SVG, with the ribbon of its work laid over the space under the plot. */
+const Chart = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
+  const innerWidth = data.width - MARGIN.left - MARGIN.right;
+  const x = linearScale([data.minHour, data.maxHour], [0, innerWidth]);
+  return h.div.class("relative").children(
+    ChartSvg(h, data),
+    Ribbon(h, data.ribbon, (hour) => Math.min(innerWidth, Math.max(0, x(hour))), {
+      top: CHART_HEIGHT - MARGIN.bottom + RIBBON.gap,
+      left: MARGIN.left,
+      width: innerWidth,
+    }),
+  );
+};
+
+/** A block's times on the clock: "13:15 to 13:30". */
+const blockTimes = (block: RibbonBlock) =>
+  `${formatTimeOfDay(Math.round(block.from * 60))} to ${formatTimeOfDay(Math.round(block.to * 60))}`;
+
+/** What a block says, and its full name for assistive technology and its tooltip. */
+const blockText = (block: RibbonBlock): { readonly label: string; readonly name: string } => {
+  switch (block.kind) {
+    case "break":
+      return { label: "Break", name: `Break, ${blockTimes(block)}` };
+    case "over":
+      return { label: `${block.title} · over`, name: `${block.title}, over estimate, ${blockTimes(block)}` };
+    case "none":
+      return { label: block.title, name: `${block.title}, no estimate, ${blockTimes(block)}` };
+    case "within":
+      return { label: block.title, name: `${block.title}, ${blockTimes(block)}` };
+  }
+};
+
+const BLOCK_TINT: Record<RibbonBlock["kind"], string> = {
+  within: "border-primary/35 bg-primary/15",
+  over: "border-over-estimate/45 bg-over-estimate/20",
+  none: "border-muted-foreground/30 bg-muted-foreground/15",
+  // The pauses' blue in the plot above, which runs down into it.
+  break: "border-transparent bg-sky-300/30 text-muted-foreground",
+};
+
+/**
+ * The day's work on the plot's clock, one block per piece of work and per
+ * break, so a bend in a line sits straight above the block that made it. A
+ * block names its task as far as it fits and opens it.
+ */
+const Ribbon = (
+  h: Html.H<CycleDetailMessage>,
+  blocks: ReadonlyArray<RibbonBlock>,
+  x: (hour: number) => number,
+  at: { readonly top: number; readonly left: number; readonly width: number },
+) =>
+  h.ul
+    .attr("aria-label", "Work through the day")
+    .class("absolute")
+    .style({ top: `${at.top}px`, left: `${at.left}px`, width: `${at.width}px`, height: `${RIBBON.height}px` })
+    .children(
+      blocks.map((block) => {
+        const left = x(block.from);
+        const width = x(block.to) - left;
+        const { label, name } = blockText(block);
+        const body = cn(
+          "block h-full truncate rounded-[3px] border px-1 text-[10.5px] leading-[16px] text-foreground",
+          BLOCK_TINT[block.kind],
+        );
+        const text = showsRibbonLabel(label, width) ? label : "";
+        return h.li
+          .key(`${block.kind}-${block.from}`)
+          .class("absolute inset-y-0")
+          .style({ left: `${left}px`, width: `${Math.max(1, width)}px` })
+          .children(
+            block.taskId === null
+              ? h.div.attrs({ role: "img", "aria-label": name, title: name }).class(body).children(text)
+              : h.a
+                  .attrs({
+                    href: AppRoute.print(AppRoute.Task({ params: { id: block.taskId } })),
+                    "aria-label": name,
+                    title: name,
+                  })
+                  .class(cn(body, "hover:brightness-95"))
+                  .children(text),
+          );
+      }),
+    );
 
 /** The day's chart in plain SVG. */
 const ChartSvg = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
@@ -188,12 +277,13 @@ const ChartSvg = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
             opacity: "0.7",
           }),
         // The pauses taken: the gaps between tracked work.
+        // The pauses taken, down to their blocks in the ribbon.
         pauses.map((pause) =>
           h.rect.key(String(pause.from)).attrs({
             x: String(clampX(pause.from)),
             y: "0",
             width: String(Math.max(0, clampX(pause.to) - clampX(pause.from))),
-            height: String(innerHeight),
+            height: String(innerHeight + RIBBON.gap),
             fill: "#7DD3FC",
             opacity: "0.3",
           }),
@@ -240,22 +330,21 @@ const ChartSvg = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
             x1: String(x(nowHour)),
             y1: "0",
             x2: String(x(nowHour)),
-            y2: String(innerHeight),
+            // Through the ribbon, where the running block ends.
+            y2: String(innerHeight + RIBBON.gap + RIBBON.height),
             stroke: "#E5484D",
             "stroke-width": "1",
             "stroke-dasharray": "4 3",
             opacity: "0.6",
           }),
-        // The hours along the bottom, with ticks 4 long.
-        h.g.attr("transform", `translate(0, ${innerHeight})`).children(
+        // The plot's floor; the ribbon below it stands in for the hours' ticks.
+        crisp(0.5, innerHeight, innerWidth + 0.5, innerHeight, AXIS, "1"),
+        // The hours along the bottom, under the ribbon.
+        h.g.attr("transform", `translate(0, ${innerHeight + 2 * RIBBON.gap + RIBBON.height})`).children(
           hourTicks(minHour, maxHour).map((hour) =>
-            h.g.key(String(hour)).children(
-              crisp(x(hour), 0, x(hour), 4, AXIS, "1").attr("stroke-linecap", "square"),
-              // 0.25em below the tick's end and the font's size.
-              label(formatHourTick(hour), { x: x(hour), y: 4 + 10 + 2.5, anchor: "middle" }),
-            ),
+            // 0.25em below the ribbon and the font's size.
+            h.g.key(String(hour)).children(label(formatHourTick(hour), { x: x(hour), y: 10 + 2.5, anchor: "middle" })),
           ),
-          crisp(0.5, 0, innerWidth + 0.5, 0, AXIS, "1"),
         ),
         // The minutes along the left, labels 4 further left and 3 down.
         h.g.children(
@@ -601,7 +690,7 @@ const cycleDetailView = CycleDetailDef.view((h, model) => {
           // Nothing narrower than 10 pixels, and nothing until it is measured.
           model.width !== null &&
             model.width >= 10 &&
-            ChartSvg(h, {
+            Chart(h, {
               day,
               width: model.width,
               plan,
@@ -609,6 +698,7 @@ const cycleDetailView = CycleDetailDef.view((h, model) => {
               bands: gapBands(series.tracked, series.estimated),
               avgCurve,
               pauses: pauseSpans(entries, isToday, now),
+              ribbon: ribbonBlocks(entries, isToday, now),
               ...bounds,
               isToday,
               nowHour,

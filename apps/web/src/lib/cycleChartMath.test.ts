@@ -6,6 +6,7 @@ import {
   computeCumulativeCurve,
   computeEstimateSeries,
   gapBands,
+  ribbonBlocks,
   normalizeOverlappingEntries,
   pauseSpans,
 } from "./cycleChartMath";
@@ -20,6 +21,7 @@ function local(time: string): DateTime.Zoned {
 function makeEntry(taskId: string, start: string, end: string, done = false, estimateMinutes: number | null = null): PlotEntry {
   return {
     taskId,
+    title: taskId,
     done,
     estimateMinutes,
     estimateUsedMinutes: 0,
@@ -73,6 +75,7 @@ const piece = (
   task: { readonly estimate?: number; readonly done?: boolean; readonly usedBefore?: number } = {},
 ): PlotEntry => ({
   taskId,
+  title: `Task ${taskId}`,
   done: task.done ?? false,
   estimateMinutes: task.estimate ?? null,
   estimateUsedMinutes: task.usedBefore ?? 0,
@@ -80,6 +83,11 @@ const piece = (
   endedAtMs: to === null ? null : DateTime.toEpochMillis(local(`2026-01-05T${to}`)),
 });
 const evening = local("2026-01-05T20:00");
+/** A time of the clock as the chart's hours: "13:30" is 13.5. */
+const at = (hhmm: string) => {
+  const [hours, minutes] = hhmm.split(":").map(Number);
+  return hours! + minutes! / 60;
+};
 
 describe("estimated progress", () => {
   test("a day without time has no lines", () => {
@@ -281,6 +289,66 @@ describe("gapBands", () => {
       { x: 10, y: 60 },
     ];
     expect(gapBands(line, line)).toEqual([]);
+  });
+});
+
+describe("ribbonBlocks", () => {
+  const block = (kind: string, taskId: string | null, from: string, to: string) => ({
+    kind,
+    taskId,
+    title: taskId === null ? "Break" : `Task ${taskId}`,
+    from: at(from),
+    to: at(to),
+  });
+
+  test("a piece splits where its estimate runs out, its pieces around a break adding up, with the break between", () => {
+    // The README's 1h task: 45m before lunch, the last 15m of its estimate after it, then over.
+    // Bugs caught: no split (all within, or all over), each piece measured alone (the afternoon within again), no break.
+    expect(
+      ribbonBlocks(
+        [piece("a", "11:45", "12:30", { estimate: 60, done: true }), piece("a", "13:15", "16:30", { estimate: 60, done: true })],
+        false,
+        evening,
+      ),
+    ).toEqual([
+      block("within", "a", "11:45", "12:30"),
+      block("break", null, "12:30", "13:15"),
+      block("within", "a", "13:15", "13:30"),
+      block("over", "a", "13:30", "16:30"),
+    ]);
+  });
+
+  test("a task over from earlier days is over from its start; one without an estimate is neither", () => {
+    // Bugs caught: earlier days ignored (within at first), or a task without an estimate shown as within.
+    expect(
+      ribbonBlocks(
+        [piece("a", "09:00", "10:00", { estimate: 60, usedBefore: 75 }), piece("b", "10:00", "11:00")],
+        false,
+        evening,
+      ),
+    ).toEqual([block("over", "a", "09:00", "10:00"), block("none", "b", "10:00", "11:00")]);
+  });
+
+  test("overlapping entries are laid end to end as on the lines, with no break between them", () => {
+    expect(
+      ribbonBlocks(
+        [piece("a", "09:00", "10:00", { estimate: 120 }), piece("b", "09:30", "10:00", { estimate: 60 })],
+        false,
+        evening,
+      ),
+    ).toEqual([block("within", "a", "09:00", "10:00"), block("within", "b", "10:00", "10:30")]);
+  });
+
+  test("today the running piece ends now and turns over when it crosses its estimate; a later day shows no block for it", () => {
+    const running = [piece("a", "09:00", "10:00", { estimate: 60, done: true }), piece("b", "10:30", null, { estimate: 30 })];
+    // Bug caught: the running piece left out, or running on to now on a past day.
+    expect(ribbonBlocks(running, true, local("2026-01-05T11:15"))).toEqual([
+      block("within", "a", "09:00", "10:00"),
+      block("break", null, "10:00", "10:30"),
+      block("within", "b", "10:30", "11:00"),
+      block("over", "b", "11:00", "11:15"),
+    ]);
+    expect(ribbonBlocks(running, false, local("2026-01-05T11:15"))).toEqual([block("within", "a", "09:00", "10:00")]);
   });
 });
 
