@@ -1,4 +1,4 @@
-# Linday
+# Linday - Every day is a cycle
 
 A Mac app for getting better at estimating your work. Estimate a task, track
 the time, and see how the two compare. It started as a side project and became
