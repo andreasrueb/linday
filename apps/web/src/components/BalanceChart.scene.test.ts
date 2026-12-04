@@ -1,8 +1,8 @@
 import { test } from "bun:test";
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
-import * as Locator from "@effect/ui/testing/Locator";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
@@ -39,13 +39,13 @@ test("scene: the day hovered is found from the chart's own left edge, read as th
       s.expect(chart).toBeAbsent().mounted(TrackWidth, 252).expect(chart).toExist();
 
       // The chart starts 300 pixels into the window: 450 is 150 into it, the middle day.
-      s.fire(chart, "mouseenter", { x: 450 }).expectExact(HtmlCommand.Measure);
+      s.fire(chart, "pointerenter", { x: 450 }).expectExact(HtmlCommand.Measure);
       s.resolve(HtmlCommand.Measure, rect(300)).expect(Locator.text("Yesterday")).toExist();
       s.fire(chart, "pointermove", { x: 540 }).expect(Locator.text("Today")).toExist();
 
       // Moved with the page (the drawer opened): the next entry reads the edge again.
-      s.fire(chart, "mouseleave").expect(Locator.text("Today")).toBeAbsent();
-      s.fire(chart, "mouseenter", { x: 450 }).expectExact(HtmlCommand.Measure);
+      s.fire(chart, "pointerleave").expect(Locator.text("Today")).toBeAbsent();
+      s.fire(chart, "pointerenter", { x: 450 }).expectExact(HtmlCommand.Measure);
       s.resolve(HtmlCommand.Measure, rect(10)).expect(Locator.text("Today")).toExist();
     }),
   ));

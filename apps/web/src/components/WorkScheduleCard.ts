@@ -1,8 +1,8 @@
-import * as Command from "@effect/ui/Command";
-import * as Component from "@effect/ui/Component";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as View from "@effect/ui/View";
-import * as Html from "@effect/ui/html/Html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as View from "effect/ui/View";
+import * as Html from "effect/ui/html/Html";
 import { DEFAULT_WORK_SCHEDULE, scheduleOn, WEEKDAYS, type Weekday, type WorkSchedule } from "@linday/shared";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

@@ -1,9 +1,9 @@
-import * as Command from "@effect/ui/Command";
-import * as Component from "@effect/ui/Component";
-import * as UiSchema from "@effect/ui/UiSchema";
-import type * as View from "@effect/ui/View";
-import * as Html from "@effect/ui/html/Html";
-import { Dialog } from "@effect/ui-kit/Dialog";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import type * as View from "effect/ui/View";
+import * as Html from "effect/ui/html/Html";
+import { Dialog } from "effect/ui/kit/Dialog";
 import * as Schema from "effect/Schema";
 import { EverhourImport, ImportPreview, ImportStarted } from "@/integrations/everhour/model";
 import { importAmount, matchLabel, monthLabel } from "@/lib/everhourImport";

@@ -188,10 +188,8 @@ package: `apps/web/node_modules/effect/AGENTS.md`, `ai-docs/` and `src/` there.
 
 The web app is an Effect UI app: components declared with Schemas (props, Model, messages, events)
 and pure `init`, `update` and `view`; side effects are Commands, Subscriptions and queries run by
-the runtime. `@effect/ui` and `@effect/ui-kit` are pre-release snapshots, pinned to one SHA from
-pkg.pr.new in `apps/web/package.json`. Read the docs shipped in the package:
-`apps/web/node_modules/@effect/ui/AGENTS.md` (also naming rules for messages), `ai-docs/` and
-`src/` there.
+the runtime. Effect UI (`effect/ui`, `effect/ui/html`, `effect/ui/kit`) ships inside `effect`
+(`4.2.0`).
 
 - Layout of `apps/web/src`: `main.ts` (mounts `App` with the path router), `app/` (root component,
   `routes.ts`, `clock.ts`, root Subscriptions in `sync.ts`), `pages/` (one per route),

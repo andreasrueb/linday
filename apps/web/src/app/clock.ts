@@ -1,5 +1,5 @@
-import * as Command from "@effect/ui/Command";
-import * as Query from "@effect/ui/Query";
+import * as Command from "effect/ui/Command";
+import * as Query from "effect/ui/Query";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

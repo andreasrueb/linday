@@ -1,4 +1,4 @@
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 import { lastSynced } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "../ui/Button";

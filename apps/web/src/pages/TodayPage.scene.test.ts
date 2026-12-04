@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import * as Router from "@effect/ui/Router";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
-import * as Locator from "@effect/ui/testing/Locator";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type { BoardItem } from "@/data/Reads";
@@ -33,10 +33,9 @@ const page = (initialDay: string, items: ReadonlyArray<BoardItem>) =>
   );
 
 /** The card faded where it was dragged from. */
-const faded: Locator.Locator = {
-  description: ".drag-source",
-  all: (root) => Locator.elements(root).filter((node) => node.attrs?.class?.split(" ").includes("drag-source") === true),
-};
+const faded: Locator.Locator = Locator.make(".drag-source", (root) =>
+  Locator.elements(root).filter((node) => node.attrs?.class?.split(" ").includes("drag-source") === true),
+);
 
 const boardArgs = (s: { readonly queryInfo: ReadonlyArray<{ readonly name: string; readonly args: unknown }> }) =>
   s.queryInfo.find((info) => info.name === "board")?.args;

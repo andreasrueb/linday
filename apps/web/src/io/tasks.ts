@@ -1,6 +1,6 @@
-import * as Command from "@effect/ui/Command";
-import * as Component from "@effect/ui/Component";
-import * as Query from "@effect/ui/Query";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
 import { CommandRejected, IntervalTime, Label, Command as LindayCommand, Minutes } from "@linday/shared";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";

@@ -1,7 +1,7 @@
-import * as Command from "@effect/ui/Command";
-import * as Component from "@effect/ui/Component";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";

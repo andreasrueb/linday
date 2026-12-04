@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import * as Component from "@effect/ui/Component";
-import * as Story from "@effect/ui/testing/Story";
+import * as Component from "effect/ui/Component";
+import * as Story from "effect/ui/testing/Story";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import { EverhourImportRefused, type EverhourImport, type ImportPreview } from "@/integrations/everhour/model";

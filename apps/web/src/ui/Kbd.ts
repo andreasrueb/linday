@@ -1,4 +1,4 @@
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 
 /** A key to press, such as "C" or "⌘K", drawn as a small keycap. */
 export const Kbd = <M>(h: Html.H<M>, key: string) =>

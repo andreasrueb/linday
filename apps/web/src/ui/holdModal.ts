@@ -1,5 +1,5 @@
-import * as Mount from "@effect/ui/Mount";
-import * as HtmlSubscription from "@effect/ui/html/HtmlSubscription";
+import * as Mount from "effect/ui/Mount";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

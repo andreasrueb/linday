@@ -1,5 +1,5 @@
-import * as Command from "@effect/ui/Command";
-import * as Query from "@effect/ui/Query";
+import * as Command from "effect/ui/Command";
+import * as Query from "effect/ui/Query";
 import { CommandRejected, Command as LindayCommand } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import { OWN_TIME_OFF } from "@linday/shared";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";

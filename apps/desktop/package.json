@@ -21,7 +21,7 @@
     "check": "tsc --noEmit && tsc --noEmit -p e2e && effect-language-service diagnostics --project tsconfig.json"
   },
   "dependencies": {
-    "effect": "4.1.7",
+    "effect": "4.2.0",
     "electron-updater": "^6.8.11"
   },
   "devDependencies": {

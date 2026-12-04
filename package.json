@@ -25,9 +25,6 @@
     "apps/*",
     "packages/*"
   ],
-  "overrides": {
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@22128c6"
-  },
   "devDependencies": {
     "@biomejs/biome": "2.6.9"
   }

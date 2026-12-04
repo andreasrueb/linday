@@ -1,7 +1,7 @@
-import type * as Component from "@effect/ui/Component";
-import type * as Html from "@effect/ui/html/Html";
-import type * as View from "@effect/ui/View";
-import type { Popover } from "@effect/ui-kit/Popover";
+import type * as Component from "effect/ui/Component";
+import type * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
+import type { Popover } from "effect/ui/kit/Popover";
 import { cn } from "@/lib/utils";
 import { HoldModal } from "./holdModal";
 
@@ -20,7 +20,7 @@ export const PopoverContent = <M, C extends View.Children<M>>(
   popover: PopoverParts,
   options: { readonly className?: string; readonly children: C },
 ) =>
-  popover.portal(h.dialog)?.children(
+  popover.portal(h.div)?.children(
     popover.positioner(h.div).children(
       popover
         .popup(h.div.class(cn(POPUP, options.className)))

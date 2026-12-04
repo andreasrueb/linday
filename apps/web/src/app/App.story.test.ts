@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import * as Component from "@effect/ui/Component";
-import * as Story from "@effect/ui/testing/Story";
+import * as Component from "effect/ui/Component";
+import * as Story from "effect/ui/testing/Story";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
@@ -16,7 +16,7 @@ const run = (body: Effect.Effect<void, never, Scope.Scope>) => Effect.runPromise
 const MONDAY = "2026-11-02";
 const TUESDAY = "2026-11-03";
 const midnight = (day: string) => `midnight:"${day}"`;
-const FOCUS = '@effect/ui/html/window:"focus"';
+const FOCUS = 'effect/ui/html/window:"focus"';
 
 /** The app started on Monday. */
 const started = Effect.gen(function* () {
@@ -80,7 +80,7 @@ test("story: nothing waits for midnight or syncs before the data is open and the
   run(
     Effect.gen(function* () {
       const s = yield* Story.make(AppNoDeps, { route: AppRoute.Today() });
-      expect(s.subscriptions.filter((key) => key !== "@effect/ui/Router")).toEqual([]);
+      expect(s.subscriptions.filter((key) => key !== "effect/ui/Router")).toEqual([]);
       s.resolve(StartDay, MONDAY).loaded("linear", Option.none());
       expect(s.subscriptions).toContain("linearAutoSync");
     }),

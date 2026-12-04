@@ -1,10 +1,10 @@
-import * as Component from "@effect/ui/Component";
-import type * as View from "@effect/ui/View";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
-import * as HtmlSubscription from "@effect/ui/html/HtmlSubscription";
-import { Popover } from "@effect/ui-kit/Popover";
+import * as Component from "effect/ui/Component";
+import type * as View from "effect/ui/View";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
+import { Popover } from "effect/ui/kit/Popover";
 import { Label } from "@linday/shared";
 import * as Schema from "effect/Schema";
 import {

@@ -1,6 +1,6 @@
-import * as Router from "@effect/ui/Router";
-import * as BrowserHost from "@effect/ui/html/BrowserHost";
-import * as BrowserRouter from "@effect/ui/html/BrowserRouter";
+import * as Router from "effect/ui/Router";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as BrowserRouter from "effect/ui/html/BrowserRouter";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 // Inter, bundled from rsms's release files: the full font, with the character

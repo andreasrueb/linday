@@ -1,8 +1,8 @@
-import * as Command from "@effect/ui/Command";
-import * as Router from "@effect/ui/Router";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
-import { Menu } from "@effect/ui-kit/Menu";
+import * as Command from "effect/ui/Command";
+import * as Router from "effect/ui/Router";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { Menu } from "effect/ui/kit/Menu";
 import * as Schema from "effect/Schema";
 import { AppRoute } from "../app/routes";
 import { buttonClass } from "../ui/Button";

@@ -1,4 +1,4 @@
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 import type { IconNode, SVGProps } from "lucide";
 
 /** An icon's shape attributes as strings, without lucide's `key`, which is no SVG attribute. */

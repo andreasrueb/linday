@@ -14,13 +14,11 @@
     "check": "tsc --noEmit && tsc --noEmit -p e2e && effect-language-service diagnostics --project tsconfig.json"
   },
   "dependencies": {
-    "@effect/sql-sqlite-wasm": "4.1.7",
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@22128c6",
-    "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@22128c6",
+    "@effect/sql-sqlite-wasm": "4.2.0",
     "@effect/wa-sqlite": "0.1.2",
     "@linday/shared": "workspace:*",
     "clsx": "^2.1.1",
-    "effect": "4.1.7",
+    "effect": "4.2.0",
     "inter-ui": "^4.1.1",
     "lucide": "^0.575.0",
     "tailwind-merge": "^3.5.0",

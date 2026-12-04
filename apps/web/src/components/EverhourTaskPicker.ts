@@ -1,6 +1,6 @@
-import * as Component from "@effect/ui/Component";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

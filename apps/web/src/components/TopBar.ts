@@ -1,9 +1,9 @@
-import * as Command from "@effect/ui/Command";
-import * as Component from "@effect/ui/Component";
-import * as Router from "@effect/ui/Router";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
-import * as HtmlSubscription from "@effect/ui/html/HtmlSubscription";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { runningMs } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";

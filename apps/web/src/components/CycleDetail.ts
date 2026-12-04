@@ -1,8 +1,8 @@
-import * as Component from "@effect/ui/Component";
-import * as Mount from "@effect/ui/Mount";
-import * as UiSchema from "@effect/ui/UiSchema";
-import type * as View from "@effect/ui/View";
-import * as Html from "@effect/ui/html/Html";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import type * as View from "effect/ui/View";
+import * as Html from "effect/ui/html/Html";
 import { pausedMs, runningMsOn, type WorkdayPlan, workdayPlanOn } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";

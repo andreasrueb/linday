@@ -1,4 +1,4 @@
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 import { mondayOf } from "@/lib/time";
 import { type Balance, formatBalance } from "@/lib/balance";
 import { formatWeekday } from "@/lib/format";

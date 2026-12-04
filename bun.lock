@@ -12,7 +12,7 @@
       "name": "@linday/desktop",
       "version": "0.2.0",
       "dependencies": {
-        "effect": "4.1.7",
+        "effect": "4.2.0",
         "electron-updater": "^6.8.11",
       },
       "devDependencies": {
@@ -28,13 +28,11 @@
     "apps/web": {
       "name": "@linday/web",
       "dependencies": {
-        "@effect/sql-sqlite-wasm": "4.1.7",
-        "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@22128c6",
-        "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@22128c6",
+        "@effect/sql-sqlite-wasm": "4.2.0",
         "@effect/wa-sqlite": "0.1.2",
         "@linday/shared": "workspace:*",
         "clsx": "^2.1.1",
-        "effect": "4.1.7",
+        "effect": "4.2.0",
         "inter-ui": "^4.1.1",
         "lucide": "^0.575.0",
         "tailwind-merge": "^3.5.0",
@@ -52,15 +50,12 @@
     "packages/shared": {
       "name": "@linday/shared",
       "dependencies": {
-        "effect": "4.1.7",
+        "effect": "4.2.0",
       },
       "devDependencies": {
         "@effect/language-service": "0.87.5",
       },
     },
-  },
-  "overrides": {
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@22128c6",
   },
   "packages": {
     "@biomejs/biome": ["@biomejs/biome@2.6.9", "", { "optionalDependencies": { "@biomejs/cli-android-arm64": "2.6.9", "@biomejs/cli-android-x64": "2.6.9", "@biomejs/cli-darwin-arm64": "2.6.9", "@biomejs/cli-darwin-x64": "2.6.9", "@biomejs/cli-linux-arm64": "2.6.9", "@biomejs/cli-linux-arm64-musl": "2.6.9", "@biomejs/cli-linux-x64": "2.6.9", "@biomejs/cli-linux-x64-musl": "2.6.9", "@biomejs/cli-win32-arm64": "2.6.9", "@biomejs/cli-win32-x64": "2.6.9" }, "bin": { "biome": "bin/biome" } }, "sha512-RelCBDzTXu4DBU8c35P4iMrDO80SUjW0OgjDA7CT1z3UcCU5IclWTZ2XnMelI4frQL//xg2K2BQxAhcOKxdPQA=="],
@@ -87,11 +82,7 @@
 
     "@effect/language-service": ["@effect/language-service@0.87.5", "", { "bin": { "effect-language-service": "cli.js" } }, "sha512-np/zJgk71/PyHxtoqyUKLYcpQhoRBI+L6+1Z0ILk35JSQ/lvXzwlwOwddYZLDkeC4bdF2ukKekqKlla/F88R5w=="],
 
-    "@effect/sql-sqlite-wasm": ["@effect/sql-sqlite-wasm@4.1.7", "", { "peerDependencies": { "@effect/wa-sqlite": ">=0.1.2 <0.2.0", "effect": "^4.1.7" } }, "sha512-vO0NJxpVODBLKtfcD4s//m/Op2jvTRJVpP2IZmpKKMXerwLfi4C/moWOnzVBAhjA8iquIBPMjqGvVP07Mahzrg=="],
-
-    "@effect/ui": ["@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@22128c6", { "peerDependencies": { "effect": "^4.1.4" } }, "sha512-b0RsW02XDOdvCfglyl3oGB1wfFpiLc/ANQa+zmKe8qS0z7Z1rTdxsa3fVZfTAlgkdxsyc0jtijYOHC1Mgh5JFQ=="],
-
-    "@effect/ui-kit": ["@effect/ui-kit@https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@22128c6", { "peerDependencies": { "@effect/ui": "^0.0.0", "effect": "^4.1.6" } }, "sha512-wC3Lkd7DT8STI7k0COgue0kN4MbX1R/78atWdnjvcbmBAjrhmsTCWYCBNkA8XdoBfkTOZ9UfK2nnLJg3kk09HQ=="],
+    "@effect/sql-sqlite-wasm": ["@effect/sql-sqlite-wasm@4.2.0", "", { "peerDependencies": { "@effect/wa-sqlite": ">=0.1.2 <0.2.0", "effect": "^4.2.0" } }, "sha512-aYthXd8VFzJSP7bLRLMB/mfZOfx515JFMCRb16WQsR0KZi0ayPffXufHwvbglR5S8jW0BPpt3uqTRJGczEBT4Q=="],
 
     "@effect/wa-sqlite": ["@effect/wa-sqlite@0.1.2", "", {}, "sha512-2JvJ9BDkBOwfeY/gXsC0XwEKC0AwisP2W5ABJ6mx14QyXTK12MGDIybDlHieuZt1TEFSMiKfpg7yyqyRWRooJQ=="],
 
@@ -415,7 +406,7 @@
 
     "duplexer2": ["duplexer2@0.1.4", "", { "dependencies": { "readable-stream": "^2.0.2" } }, "sha512-asLFVfWWtJ90ZyOUHMqk7/S2w2guQKxUI2itj3d92ADHhxUSbCMGi1f1cBcJ7xM1To+pE/Khbwo1yuNbMEPKeA=="],
 
-    "effect": ["effect@4.1.7", "", {}, "sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing=="],
+    "effect": ["effect@4.2.0", "", {}, "sha512-F5lnrhVrAME4UWzeguo4Wi7PEKzWB9hLWa23FU1ZN5j3mY0EgJkLw0Oi+7Xu06IS+ek6Lyhop1lT3mN0+f6yvQ=="],
 
     "ejs": ["ejs@3.1.10", "", { "dependencies": { "jake": "^10.8.5" }, "bin": { "ejs": "bin/cli.js" } }, "sha512-UeJmFfOrAQS8OJWPZ4qtgHyWExa088/MtK5UEyoJGFH67cDEXkZSviOiKRCZ4Xij0zxI3JECgYs3oKx+AizQBA=="],
 

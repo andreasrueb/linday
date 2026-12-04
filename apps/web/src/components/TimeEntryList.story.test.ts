@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import * as Story from "@effect/ui/testing/Story";
+import * as Story from "effect/ui/testing/Story";
 import { CommandRejected } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

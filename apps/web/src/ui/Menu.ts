@@ -1,7 +1,7 @@
-import type * as Component from "@effect/ui/Component";
-import type * as Html from "@effect/ui/html/Html";
-import type * as View from "@effect/ui/View";
-import type { Menu } from "@effect/ui-kit/Menu";
+import type * as Component from "effect/ui/Component";
+import type * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
+import type { Menu } from "effect/ui/kit/Menu";
 import { cn } from "@/lib/utils";
 import { Icon } from "./Icon";
 import { ChevronRight } from "./icons";

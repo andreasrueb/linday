@@ -1,9 +1,9 @@
 import { test } from "bun:test";
-import * as Router from "@effect/ui/Router";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
-import * as Locator from "@effect/ui/testing/Locator";
-import * as TestHost from "@effect/ui/testing/TestHost";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { SecretVault } from "@/data/secrets";

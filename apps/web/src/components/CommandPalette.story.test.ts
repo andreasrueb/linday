@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import * as Router from "@effect/ui/Router";
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
-import * as Story from "@effect/ui/testing/Story";
+import * as Router from "effect/ui/Router";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Story from "effect/ui/testing/Story";
 import { CommandRejected } from "@linday/shared";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { CommandRejected } from "@linday/shared";
-import * as Story from "@effect/ui/testing/Story";
+import * as Story from "effect/ui/testing/Story";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";

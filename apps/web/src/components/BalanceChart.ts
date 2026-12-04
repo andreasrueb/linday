@@ -1,7 +1,7 @@
-import * as Mount from "@effect/ui/Mount";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -77,9 +77,9 @@ const balanceChartView = BalanceChartDef.view((h, model) => {
       h.svg
         .ref(ChartSvg)
         .attrs({ width: String(width), height: String(HEIGHT), role: "img", "aria-label": balanceChartLabel(days) })
-        .on("mouseenter", ({ x }) => BalanceChartMessage.EnteredChart({ x }))
+        .on("pointerenter", ({ x }) => BalanceChartMessage.EnteredChart({ x }))
         .on("pointermove", ({ x }) => BalanceChartMessage.MovedPointer({ x }))
-        .on("mouseleave", BalanceChartMessage.LeftChart())
+        .on("pointerleave", BalanceChartMessage.LeftChart())
         .children(
           h.defs.children(
             h.clipPath

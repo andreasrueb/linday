@@ -1,8 +1,8 @@
-import * as Command from "@effect/ui/Command";
-import * as Component from "@effect/ui/Component";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as Schema from "effect/Schema";
 import { SearchEverhourTasks } from "../io/everhour";
 import { EverhourTaskRef } from "@/integrations/everhour/plan";

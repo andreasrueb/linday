@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import * as Component from "@effect/ui/Component";
-import * as Router from "@effect/ui/Router";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
-import * as Locator from "@effect/ui/testing/Locator";
-import * as TestHost from "@effect/ui/testing/TestHost";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
 import { evenSchedule } from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -44,12 +44,12 @@ const card = (title: string) => Locator.text(title);
 const shownA = (snapshot: unknown) => {
   const { result, patched } = (
     snapshot as {
-      "~@effect/ui/Query/Snapshot": {
+      "~effect/ui/Query/Snapshot": {
         result: { value: ReadonlyArray<{ task: { id: string; runningSinceMs: number | null } }> };
         patched: boolean;
       };
     }
-  )["~@effect/ui/Query/Snapshot"];
+  )["~effect/ui/Query/Snapshot"];
   const a = result.value.find((item) => item.task.id === "a");
   return { place: a === undefined ? "gone" : a.task.runningSinceMs === null ? "todo" : "running", patched };
 };

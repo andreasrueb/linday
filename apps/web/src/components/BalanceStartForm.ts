@@ -1,8 +1,8 @@
-import * as Command from "@effect/ui/Command";
-import * as Component from "@effect/ui/Component";
-import * as UiSchema from "@effect/ui/UiSchema";
-import type * as View from "@effect/ui/View";
-import * as Html from "@effect/ui/html/Html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import type * as View from "effect/ui/View";
+import * as Html from "effect/ui/html/Html";
 import { TimeOff, WorkSchedule } from "@linday/shared";
 import * as Schema from "effect/Schema";
 import { EARLIEST_DAY, firstKnownDay, formatBalance } from "@/lib/balance";

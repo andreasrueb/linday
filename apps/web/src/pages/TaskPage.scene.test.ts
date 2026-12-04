@@ -1,7 +1,7 @@
 import { test } from "bun:test";
-import * as Router from "@effect/ui/Router";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";

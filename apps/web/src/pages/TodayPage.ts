@@ -1,7 +1,7 @@
-import * as Component from "@effect/ui/Component";
-import * as Head from "@effect/ui/Head";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
+import * as Component from "effect/ui/Component";
+import * as Head from "effect/ui/Head";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   type BoardColumn,
   Command as LindayCommand,

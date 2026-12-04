@@ -1,4 +1,4 @@
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 import { cn } from "@/lib/utils";
 
 /** A button's looks. */

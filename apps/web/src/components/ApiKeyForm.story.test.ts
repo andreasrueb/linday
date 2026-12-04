@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import * as Story from "@effect/ui/testing/Story";
+import * as Story from "effect/ui/testing/Story";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";

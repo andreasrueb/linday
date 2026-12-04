@@ -1,4 +1,4 @@
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 import type { BadgeStatus } from "@/lib/badge";
 import { cn } from "@/lib/utils";
 

@@ -1,7 +1,7 @@
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Component from "@effect/ui/Component";
-import * as Html from "@effect/ui/html/Html";
-import { Popover } from "@effect/ui-kit/Popover";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Component from "effect/ui/Component";
+import * as Html from "effect/ui/html/Html";
+import { Popover } from "effect/ui/kit/Popover";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { formatBalance, workedTodayMinutes } from "@/lib/balance";

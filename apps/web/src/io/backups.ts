@@ -1,4 +1,4 @@
-import * as Command from "@effect/ui/Command";
+import * as Command from "effect/ui/Command";
 import * as Schema from "effect/Schema";
 import { AutomaticBackups, BackupFailed, BackupStatus } from "@/data/backups";
 

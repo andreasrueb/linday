@@ -1,6 +1,6 @@
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
-import { Popover } from "@effect/ui-kit/Popover";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { Popover } from "effect/ui/kit/Popover";
 import * as Schema from "effect/Schema";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";

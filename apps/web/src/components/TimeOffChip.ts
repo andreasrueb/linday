@@ -1,6 +1,6 @@
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
-import { Popover } from "@effect/ui-kit/Popover";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { Popover } from "effect/ui/kit/Popover";
 import * as Schema from "effect/Schema";
 import { formatHours } from "@/lib/schedule";
 import { dayOffLabel, sourceNames } from "@/lib/timeOff";

@@ -1,10 +1,10 @@
-import * as Command from "@effect/ui/Command";
-import * as Component from "@effect/ui/Component";
-import * as Head from "@effect/ui/Head";
-import * as Router from "@effect/ui/Router";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Head from "effect/ui/Head";
+import * as Router from "effect/ui/Router";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { dayOf, type DayKind, Command as LindayCommand } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";

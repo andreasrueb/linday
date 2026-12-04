@@ -1,6 +1,6 @@
-import * as Command from "@effect/ui/Command";
-import * as Route from "@effect/ui/Route";
-import * as Router from "@effect/ui/Router";
+import * as Command from "effect/ui/Command";
+import * as Route from "effect/ui/Route";
+import * as Router from "effect/ui/Router";
 import { Day } from "@linday/shared";
 import * as Schema from "effect/Schema";
 

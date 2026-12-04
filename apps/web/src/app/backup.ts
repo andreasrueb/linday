@@ -1,4 +1,4 @@
-import * as Subscription from "@effect/ui/Subscription";
+import * as Subscription from "effect/ui/Subscription";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";

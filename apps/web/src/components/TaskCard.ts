@@ -1,4 +1,4 @@
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 import { type Card, cardBadge } from "@/lib/cards";
 import { formatEstimate, formatMs, formatShortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";

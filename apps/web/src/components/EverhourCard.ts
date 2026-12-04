@@ -1,13 +1,13 @@
-import * as Component from "@effect/ui/Component";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { desktop } from "@/lib/desktop";
 import { DisconnectEverhour, DisconnectEverhourAnyway, GetEverhourConnection, SyncEverhour } from "../io/everhour";
 import { EverhourConnection } from "@/integrations/everhour/model";
-import * as Command from "@effect/ui/Command";
+import * as Command from "effect/ui/Command";
 import { Button } from "../ui/Button";
 import { ApiKeyForm } from "./ApiKeyForm";
 import { ConnectionHeader, DisconnectButton } from "./ConnectionHeader";

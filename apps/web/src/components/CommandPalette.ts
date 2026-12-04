@@ -1,12 +1,12 @@
-import * as Command from "@effect/ui/Command";
-import * as Component from "@effect/ui/Component";
-import * as Router from "@effect/ui/Router";
-import * as UiSchema from "@effect/ui/UiSchema";
-import type * as View from "@effect/ui/View";
-import * as Html from "@effect/ui/html/Html";
-import * as HtmlCommand from "@effect/ui/html/HtmlCommand";
-import * as HtmlSubscription from "@effect/ui/html/HtmlSubscription";
-import { Dialog } from "@effect/ui-kit/Dialog";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as UiSchema from "effect/ui/UiSchema";
+import type * as View from "effect/ui/View";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
+import { Dialog } from "effect/ui/kit/Dialog";
 import { type Label, type Command as LindayCommand, type WorkSchedule } from "@linday/shared";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -640,7 +640,7 @@ const commandPaletteView = CommandPaletteDef.view((h, model) =>
       Settled: () => undefined,
     },
     view: (dialog) =>
-      dialog.portal(h.dialog.class(PORTAL))?.children(
+      dialog.portal(h.div.class(PORTAL))?.children(
         dialog.backdrop(h.div.class("fixed inset-0 z-50 bg-black/20")),
         dialog
           .popup(

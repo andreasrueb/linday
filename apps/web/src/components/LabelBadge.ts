@@ -1,4 +1,4 @@
-import type * as Html from "@effect/ui/html/Html";
+import type * as Html from "effect/ui/html/Html";
 import type { Label } from "@linday/shared";
 
 /** A label's coloured dot and name; `compact` shows the dot only, named in its tooltip. */

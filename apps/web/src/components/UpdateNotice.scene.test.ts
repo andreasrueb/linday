@@ -1,7 +1,7 @@
 import { test } from "bun:test";
-import * as Component from "@effect/ui/Component";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
+import * as Component from "effect/ui/Component";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import { RestartFailed, RestartToUpdate } from "../io/updates";

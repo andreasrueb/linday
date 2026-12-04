@@ -1,6 +1,6 @@
-import * as Head from "@effect/ui/Head";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
+import * as Head from "effect/ui/Head";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import * as Schema from "effect/Schema";
 import { cn } from "@/lib/utils";
 import { APP_VERSION } from "@/lib/version";

@@ -1,6 +1,6 @@
-import type * as Html from "@effect/ui/html/Html";
-import type * as View from "@effect/ui/View";
-import type { AlertDialogParts } from "@effect/ui-kit/AlertDialog";
+import type * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
+import type { AlertDialogParts } from "effect/ui/kit/AlertDialog";
 import { cn } from "@/lib/utils";
 import { Icon } from "./Icon";
 import { X } from "./icons";
@@ -39,7 +39,7 @@ export const DialogContent = <M, C extends View.Children<M>>(
   options: { readonly className?: string; readonly close?: boolean; readonly children: C },
 ) =>
   dialog
-    .portal(h.dialog.class(PORTAL))
+    .portal(h.div.class(PORTAL))
     ?.children(
       dialog.backdrop(h.div.class(OVERLAY)),
       dialog

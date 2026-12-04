@@ -1,7 +1,7 @@
 import { test } from "bun:test";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlScene from "@effect/ui/html/testing/HtmlScene";
-import * as Locator from "@effect/ui/testing/Locator";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import { PlanningPageNoDeps } from "../pages/PlanningPage";

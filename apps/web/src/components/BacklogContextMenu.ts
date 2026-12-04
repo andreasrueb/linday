@@ -1,9 +1,9 @@
-import * as Component from "@effect/ui/Component";
-import * as UiSchema from "@effect/ui/UiSchema";
-import * as Html from "@effect/ui/html/Html";
-import type * as View from "@effect/ui/View";
-import { ContextMenu } from "@effect/ui-kit/ContextMenu";
-import { Menu } from "@effect/ui-kit/Menu";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
+import { ContextMenu } from "effect/ui/kit/ContextMenu";
+import { Menu } from "effect/ui/kit/Menu";
 import type { WorkSchedule } from "@linday/shared";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

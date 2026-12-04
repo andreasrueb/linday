@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import * as Router from "@effect/ui/Router";
+import * as Router from "effect/ui/Router";
 import { nothingOwned } from "@linday/shared";
-import * as Html from "@effect/ui/html/Html";
-import * as HtmlLocator from "@effect/ui/html/testing/HtmlLocator";
-import * as HtmlPlay from "@effect/ui/html/testing/HtmlPlay";
-import * as TestHost from "@effect/ui/testing/TestHost";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestHost from "effect/ui/testing/TestHost";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -58,7 +58,7 @@ test("play: a task created in the palette is saved although Escape closes the pa
       yield* setLocalTime(`${DAY}T09:00`);
       const play = yield* HtmlPlay.make(CommandPalette, { today: DAY, route: AppRoute.Today(), canCreate: true });
       const field = HtmlLocator.role("combobox");
-      yield* play.keydown("document", "c");
+      yield* play.press("c");
       yield* play.type(field, "Call the supplier");
       // Enter creates it in the backlog; Escape closes the palette while the transaction waits on the test clock.
       yield* play.keydown(field, "Enter");
