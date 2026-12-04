@@ -21,13 +21,15 @@ Inspired by Linear's cycles, with one difference: a cycle lasts a day.
 
 The violet line is the time you tracked. The green line is your estimated
 progress: it rises with the work until a task's estimate is used up, then stays
-flat. Finishing a task early lifts it to the full estimate. While a task runs over,
-the tracked line turns orange, and the shaded gap is how far off the day is.
+flat. Finishing a task early lifts it to the full estimate with a dashed green
+step. While a task runs over, the tracked line turns orange, and the shaded gap
+is how far off the day is.
 
 In this day, a 4h task was done in 2h 30m, which puts the day 1h 30m ahead. The
 next one looked like an hour and took 4h 15m: the green line goes flat at half
-past twelve and the tracked time crosses it mid-afternoon. The rows below name
-each task with its estimate and what it took.
+past twelve and the tracked time crosses it mid-afternoon. The strip under the
+chart places each task and break on the clock, and the rows below name each task
+with its estimate and what it took.
 
 ## Install
 
