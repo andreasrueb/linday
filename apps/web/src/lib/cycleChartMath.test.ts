@@ -318,6 +318,17 @@ describe("ribbonBlocks", () => {
     ]);
   });
 
+  test("a part of a piece under a minute joins the rest of the piece, so no sliver stands before its title", () => {
+    // Bug caught: half a minute of estimate left when the piece starts draws its own block under the next one's title.
+    expect(
+      ribbonBlocks(
+        [piece("a", "13:15", "16:30", { estimate: 60, usedBefore: 59.5 }), piece("b", "16:30", "17:30", { estimate: 59.5 })],
+        false,
+        evening,
+      ),
+    ).toEqual([block("over", "a", "13:15", "16:30"), block("within", "b", "16:30", "17:30")]);
+  });
+
   test("a task over from earlier days is over from its start; one without an estimate is neither", () => {
     // Bugs caught: earlier days ignored (within at first), or a task without an estimate shown as within.
     expect(

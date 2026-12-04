@@ -417,8 +417,13 @@ export function ribbonBlocks(entries: PlotEntry[], isToday: boolean, now: DateTi
       block("none", entry.startHour, entry.endHour);
       continue;
     }
-    if (within > EPSILON) block("within", entry.startHour, usedUpAt);
-    if (over > EPSILON) block("over", usedUpAt, entry.endHour);
+    // A part under a minute is too thin to see or to name: it joins the rest of its piece.
+    if (within >= 1 && over >= 1) {
+      block("within", entry.startHour, usedUpAt);
+      block("over", usedUpAt, entry.endHour);
+    } else {
+      block(over > within ? "over" : "within", entry.startHour, entry.endHour);
+    }
   }
   return blocks;
 }
