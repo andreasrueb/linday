@@ -114,7 +114,12 @@ test("scene: a day with estimates shows each task against its estimate, the day'
         .expect(Locator.text("1h 45m over estimate", { exact: true }))
         .toExist()
         .expect(Locator.text("Estimated 5h 25m", { exact: true }))
-        .toExist();
+        .toExist()
+        // The early-finish jump: named on the plot and linked to its task with the full explanation.
+        .expect(Locator.text("1h 30m under estimate", { exact: true }))
+        .toExist()
+        .expect(HtmlLocator.role("link", { name: "Rebuild the invoice export finished 1h 30m under its 4h estimate" }))
+        .toHaveAttribute("href", "/todo/under");
     }),
   ));
 

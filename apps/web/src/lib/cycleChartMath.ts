@@ -197,6 +197,22 @@ export interface EstimateSeries {
   readonly estimated: ReadonlyArray<Point>;
   /** The pieces of the tracked line where the task worked on was over its estimate. */
   readonly overRuns: ReadonlyArray<ReadonlyArray<Point>>;
+  /** Where estimated progress steps up: a task finished under its estimate. */
+  readonly steps: ReadonlyArray<EstimateStep>;
+}
+
+/** A step up of estimated progress: a task finished that day under what was left of its estimate. */
+export interface EstimateStep {
+  readonly taskId: string;
+  readonly title: string;
+  /** The hour it finished, and estimated progress before and after the step, in minutes. */
+  readonly x: number;
+  readonly from: number;
+  readonly to: number;
+  /** Its whole estimate, what of it was left when the day began, and its time on the day, in minutes. */
+  readonly estimateMinutes: number;
+  readonly leftMinutes: number;
+  readonly trackedMinutes: number;
 }
 
 /** Time under a minute's thousandth is rounding, not work. */
@@ -243,7 +259,7 @@ function budgetedPieces(normalized: ReadonlyArray<NormalizedEntry>): BudgetedPie
  */
 export function computeEstimateSeries(entries: PlotEntry[], isToday: boolean, now: DateTime.Zoned): EstimateSeries {
   const normalized = normalizeOverlappingEntries(entries, isToday, now);
-  if (normalized.length === 0) return { tracked: [], estimated: [], overRuns: [] };
+  if (normalized.length === 0) return { tracked: [], estimated: [], overRuns: [], steps: [] };
 
   // Where each task finished that day steps up: its last closed entry.
   const finishedAt = new Map<string, number>();
@@ -254,6 +270,8 @@ export function computeEstimateSeries(entries: PlotEntry[], isToday: boolean, no
   const tracked: Point[] = [];
   const estimated: Point[] = [];
   const overRuns: Point[][] = [];
+  const steps: EstimateStep[] = [];
+  const trackedOnDay = new Map<string, number>();
   let trackedSum = 0;
   let estimatedSum = 0;
 
@@ -275,9 +293,21 @@ export function computeEstimateSeries(entries: PlotEntry[], isToday: boolean, no
       ]);
     }
 
+    trackedOnDay.set(entry.taskId, (trackedOnDay.get(entry.taskId) ?? 0) + entry.durationMinutes);
+
     if (estimate !== null && finishedAt.get(entry.taskId) === i) {
       const unused = estimate - usedBefore - entry.durationMinutes;
       if (unused > EPSILON) {
+        steps.push({
+          taskId: entry.taskId,
+          title: entry.title,
+          x: entry.endHour,
+          from: estimatedSum,
+          to: estimatedSum + unused,
+          estimateMinutes: estimate,
+          leftMinutes: Math.max(0, estimate - entry.estimateUsedMinutes),
+          trackedMinutes: trackedOnDay.get(entry.taskId) ?? 0,
+        });
         estimatedSum += unused;
         estimated.push({ x: entry.endHour, y: estimatedSum });
       }
@@ -293,7 +323,7 @@ export function computeEstimateSeries(entries: PlotEntry[], isToday: boolean, no
     }
   }
 
-  return { tracked, estimated, overRuns };
+  return { tracked, estimated, overRuns, steps };
 }
 
 /** Which line is above in a band between the two: the estimates ahead of the time, or the time over them. */

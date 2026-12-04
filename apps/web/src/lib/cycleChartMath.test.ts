@@ -91,7 +91,7 @@ const at = (hhmm: string) => {
 
 describe("estimated progress", () => {
   test("a day without time has no lines", () => {
-    expect(computeEstimateSeries([], true, evening)).toEqual({ tracked: [], estimated: [], overRuns: [] });
+    expect(computeEstimateSeries([], true, evening)).toEqual({ tracked: [], estimated: [], overRuns: [], steps: [] });
   });
 
   test("a task finished under its estimate rises with its work, then steps up to all of it at its end", () => {
@@ -212,6 +212,67 @@ describe("estimated progress", () => {
     expect([series.tracked.at(-1), series.estimated.at(-1)]).toEqual([
       { x: 12, y: 60 },
       { x: 12, y: 60 },
+    ]);
+  });
+});
+
+describe("steps of estimated progress", () => {
+  const step = (taskId: string, x: string, from: number, to: number, estimate: number, left: number, tracked: number) => ({
+    taskId,
+    title: `Task ${taskId}`,
+    x: at(x),
+    from,
+    to,
+    estimateMinutes: estimate,
+    leftMinutes: left,
+    trackedMinutes: tracked,
+  });
+
+  test("a task finished under its estimate steps where it finished, by what it left unused, after its pieces", () => {
+    // 4h task done in 2h 30m over two pieces. Bug caught: a step at its first piece's end, or by the whole estimate.
+    const series = computeEstimateSeries(
+      [
+        piece("a", "09:00", "10:00", { estimate: 240, done: true }),
+        piece("b", "10:00", "10:30"),
+        piece("a", "10:30", "12:00", { estimate: 240, done: true }),
+      ],
+      false,
+      evening,
+    );
+    expect(series.steps).toEqual([step("a", "12:00", 180, 270, 240, 240, 150)]);
+    // The step is the line's: from and to are points on it.
+    expect(series.estimated.filter((p) => p.x === at("12:00")).map((p) => p.y)).toEqual([180, 270]);
+  });
+
+  test("two tasks finished close together each have their step, in order", () => {
+    const series = computeEstimateSeries(
+      [piece("a", "09:00", "09:30", { estimate: 60, done: true }), piece("b", "09:30", "09:40", { estimate: 30, done: true })],
+      false,
+      evening,
+    );
+    // Bug caught: the second step folded into the first, or the first counted again.
+    expect(series.steps).toEqual([step("a", "09:30", 30, 60, 60, 60, 30), step("b", "09:40", 70, 90, 30, 30, 10)]);
+  });
+
+  test("a task finished over several days steps only by what was left of its estimate", () => {
+    // 2h, 1h 30m used before: 20m today leaves 10m. Bug caught: the step or its words against the whole 2h.
+    const [only] = computeEstimateSeries(
+      [piece("a", "09:00", "09:20", { estimate: 120, usedBefore: 90, done: true })],
+      false,
+      evening,
+    ).steps;
+    expect(only!.to - only!.from).toBeCloseTo(10, 6);
+    expect(only!.leftMinutes).toBe(30);
+    expect(only!.trackedMinutes).toBeCloseTo(20, 6);
+  });
+
+  test("no step without a finish under the estimate; a past day keeps its steps", () => {
+    const over = [piece("a", "09:00", "11:00", { estimate: 60, done: true }), piece("b", "11:00", "11:30", { estimate: 60 })];
+    // Bugs caught: a step for a task over its estimate or one not finished.
+    expect(computeEstimateSeries(over, true, local("2026-01-05T12:00")).steps).toEqual([]);
+    const under = [piece("a", "09:00", "09:30", { estimate: 60, done: true })];
+    expect(computeEstimateSeries(under, false, local("2026-01-08T12:00")).steps).toEqual([
+      step("a", "09:30", 30, 60, 60, 60, 30),
     ]);
   });
 });

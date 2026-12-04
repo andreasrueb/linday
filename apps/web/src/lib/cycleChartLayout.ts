@@ -3,7 +3,8 @@ import type * as DateTime from "effect/DateTime";
 import type { ChartEntry, ChartRunning } from "@/data/Reads";
 import { formatHours, formatTimeOfDay } from "@/lib/schedule";
 import { linearTicks } from "./chartScale";
-import type { PlotEntry, Point } from "./cycleChartMath";
+import type { EstimateStep, PlotEntry, Point } from "./cycleChartMath";
+import { formatMinutes } from "./format";
 
 /*
  * Where the day chart puts things: its size, the hours and minutes its axes
@@ -204,4 +205,105 @@ export const offHours = (
   return plan === null
     ? { leftTo: innerWidth, rightFrom: innerWidth }
     : { leftTo: clampX(plan.startMinutes / 60), rightFrom: clampX(plan.endMinutes / 60) };
+};
+
+/** Minutes as a duration to the nearest minute: "1h 30m". */
+const minutesText = (minutes: number) => formatMinutes(Math.round(minutes) * 60);
+
+/**
+ * What a step of estimated progress says: on the chart, how much its task
+ * finished under its estimate ("1h 30m under estimate", the panel's words
+ * for the row's "\u22121h 30m"); in full, which task and against what.
+ */
+export const stepText = (step: EstimateStep): { readonly label: string; readonly name: string } => {
+  const gained = minutesText(step.to - step.from);
+  const estimate = minutesText(step.estimateMinutes);
+  const against =
+    step.leftMinutes < step.estimateMinutes
+      ? `the ${minutesText(step.leftMinutes)} left of its ${estimate} estimate`
+      : `its ${estimate} estimate`;
+  return { label: `${gained} under estimate`, name: `${step.title} finished ${gained} under ${against}` };
+};
+
+/** A rectangle on the plot, in pixels from its top left. */
+export interface Box {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+/** A step's label: its height, its gap to the step, and the smallest step it is shown for, in minutes and pixels. */
+export const STEP_LABEL = { height: 14, gap: 6, minMinutes: 15, minPixels: 8 } as const;
+
+const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/** Whether a line, left to right in pixels, runs through `box`: sampled every 2 pixels across it. */
+const crosses = (line: ReadonlyArray<Point>, box: Box): boolean => {
+  for (let x = box.left; x <= box.right; x += 2) {
+    for (let i = 1; i < line.length; i++) {
+      const a = line[i - 1]!;
+      const b = line[i]!;
+      if (x < a.x || x > b.x) continue;
+      // A step straight up crosses all it spans.
+      const low = a.x === b.x ? Math.min(a.y, b.y) : a.y + ((x - a.x) / (b.x - a.x)) * (b.y - a.y);
+      const high = a.x === b.x ? Math.max(a.y, b.y) : low;
+      if (high >= box.top && low <= box.bottom) return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Where the labels of the steps of estimated progress go, in pixels on the
+ * plot (`null`: the step keeps only its marker). A step gets a label when it
+ * is `STEP_LABEL.minMinutes` and `minPixels` high; the largest steps are
+ * placed first, each in the first free place of: left of the step beside
+ * its rise, right of it above its top, left of it above its top. A place is
+ * free inside the plot, off every line and off every box `blocked` (the
+ * readout, the breaks) and every label placed before it.
+ */
+export const placeStepLabels = (input: {
+  readonly steps: ReadonlyArray<{
+    readonly x: number;
+    readonly top: number;
+    readonly bottom: number;
+    readonly minutes: number;
+    readonly width: number;
+  }>;
+  readonly lines: ReadonlyArray<ReadonlyArray<Point>>;
+  readonly blocked: ReadonlyArray<Box>;
+  readonly innerWidth: number;
+  readonly innerHeight: number;
+}): Array<Box | null> => {
+  const { height, gap } = STEP_LABEL;
+  const taken = [...input.blocked];
+  const placed: Array<Box | null> = input.steps.map(() => null);
+  const order = input.steps.map((_, i) => i).sort((a, b) => input.steps[b]!.minutes - input.steps[a]!.minutes);
+  for (const i of order) {
+    const step = input.steps[i]!;
+    if (step.minutes < STEP_LABEL.minMinutes || step.bottom - step.top < STEP_LABEL.minPixels) continue;
+    const box = (left: number, top: number): Box => ({ left, top, right: left + step.width, bottom: top + height });
+    const beside =
+      step.bottom - step.top >= height ? [box(step.x - gap - step.width, (step.top + step.bottom - height) / 2)] : [];
+    const candidates = [
+      ...beside,
+      box(step.x + gap, step.top - gap - height),
+      box(step.x - gap - step.width, step.top - gap - height),
+    ];
+    const free = candidates.find(
+      (c) =>
+        c.left >= 0 &&
+        c.right <= input.innerWidth &&
+        c.top >= 0 &&
+        c.bottom <= input.innerHeight &&
+        !taken.some((t) => overlaps(c, t)) &&
+        !input.lines.some((line) => crosses(line, c)),
+    );
+    if (free !== undefined) {
+      placed[i] = free;
+      taken.push(free);
+    }
+  }
+  return placed;
 };

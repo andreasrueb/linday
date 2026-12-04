@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
+  type Box,
   CHART_HEIGHT,
   chartBounds,
   describePlan,
@@ -17,23 +18,28 @@ import {
   MARGIN,
   minuteTicks,
   offHours,
+  placeStepLabels,
+  READOUT_LINE,
   readoutPlacement,
   RIBBON,
   runningEntry,
   showsRibbonLabel,
+  STEP_LABEL,
+  stepText,
   toPlotEntries,
 } from "@/lib/cycleChartLayout";
 import { linearScale } from "@/lib/chartScale";
 import {
   type Band,
-  type RibbonBlock,
-  ribbonBlocks,
-  computeAverageCurve,
-  computeEstimateSeries,
   type EstimateSeries,
-  gapBands,
+  type EstimateStep,
   type HourSpan,
   type Point,
+  type RibbonBlock,
+  computeAverageCurve,
+  computeEstimateSeries,
+  gapBands,
+  ribbonBlocks,
 } from "@/lib/cycleChartMath";
 import { pauseSpans } from "@/lib/cycleChartMath";
 import { type ChartEntry, DayStat } from "@/data/Reads";
@@ -101,6 +107,22 @@ const CycleDetailDef = Html.component({
 const linePath = (points: ReadonlyArray<Point>, x: (v: number) => number, y: (v: number) => number) =>
   points.map((p, i) => `${i === 0 ? "M" : "L"}${x(p.x)},${y(p.y)}`).join("");
 
+/** Continuous non-vertical runs of `points`, split where a vertical step up occurs. */
+const splitAtSteps = (points: ReadonlyArray<Point>): Point[][] => {
+  if (points.length === 0) return [];
+  const runs: Point[][] = [[points[0]!]];
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1]!;
+    const cur = points[i]!;
+    if (cur.x === prev.x && cur.y !== prev.y) {
+      runs.push([cur]);
+    } else {
+      runs.at(-1)!.push(cur);
+    }
+  }
+  return runs.filter((r) => r.length > 1);
+};
+
 interface ChartData {
   readonly day: string;
   readonly width: number;
@@ -117,12 +139,38 @@ interface ChartData {
   readonly nowHour: number;
 }
 
+/** Hover and click targets laid over each early-finish jump so hovering names the task and clicking opens it. */
+const StepTargets = (
+  h: Html.H<CycleDetailMessage>,
+  steps: ReadonlyArray<EstimateStep>,
+  x: (hour: number) => number,
+  y: (minutes: number) => number,
+) =>
+  steps.map((step) => {
+    const { name } = stepText(step);
+    const sx = MARGIN.left + x(step.x);
+    const top = MARGIN.top + y(step.to) - 4;
+    const height = Math.max(12, y(step.from) - y(step.to) + 8);
+    return h.a
+      .key(`step-hit-${step.taskId}-${step.x}`)
+      .attrs({
+        href: AppRoute.print(AppRoute.Task({ params: { id: step.taskId } })),
+        "aria-label": name,
+        title: name,
+      })
+      .class("absolute block rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-estimated")
+      .style({ left: `${sx - 7}px`, top: `${top}px`, width: "14px", height: `${height}px` });
+  });
+
 /** The day's chart in plain SVG, with the ribbon of its work laid over the space under the plot. */
 const Chart = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
   const innerWidth = data.width - MARGIN.left - MARGIN.right;
+  const innerHeight = CHART_HEIGHT - MARGIN.top - MARGIN.bottom;
   const x = linearScale([data.minHour, data.maxHour], [0, innerWidth]);
+  const y = linearScale([0, data.maxMinutes], [innerHeight, 0]);
   return h.div.class("relative").children(
     ChartSvg(h, data),
+    StepTargets(h, data.series.steps, x, y),
     Ribbon(h, data.ribbon, (hour) => Math.min(innerWidth, Math.max(0, x(hour))), {
       top: CHART_HEIGHT - MARGIN.bottom + RIBBON.gap,
       left: MARGIN.left,
@@ -243,6 +291,38 @@ const ChartSvg = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
   const lastTracked = series.tracked.at(-1);
   const lastEstimated = series.estimated.at(-1);
   const lines = { "stroke-width": "2", "stroke-linejoin": "round", "stroke-linecap": "round" };
+  const visibleAvg = avgCurve.filter((p) => p.x >= minHour && p.x <= maxHour);
+  const readout =
+    lastTracked !== undefined && lastEstimated !== undefined
+      ? readoutLayout({
+          tracked: lastTracked,
+          estimated: lastEstimated,
+          x: x(lastTracked.x),
+          y,
+          innerWidth,
+          innerHeight,
+        })
+      : null;
+  const stepTexts = series.steps.map(stepText);
+  const blocked: Box[] = [
+    ...pauses.map((p) => ({ left: clampX(p.from), top: 0, right: clampX(p.to), bottom: innerHeight })),
+    ...(readout === null ? [] : [readout.box]),
+  ];
+  const stepBoxes = placeStepLabels({
+    steps: series.steps.map((s, i) => ({
+      x: x(s.x),
+      top: y(s.to),
+      bottom: y(s.from),
+      minutes: s.to - s.from,
+      width: stepTexts[i]!.label.length * 6.2,
+    })),
+    lines: [series.tracked, series.estimated, ...(visibleAvg.length > 1 ? [visibleAvg] : [])].map((pts) =>
+      pts.map((p) => ({ x: x(p.x), y: y(p.y) })),
+    ),
+    blocked,
+    innerWidth,
+    innerHeight,
+  });
 
   return h.svg
     .attrs({ width: String(width), height: String(CHART_HEIGHT), role: "img", "aria-label": describePlan(plan) })
@@ -302,12 +382,8 @@ const ChartSvg = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
             opacity: "0.4",
           }),
         // The average of the last days with time.
-        avgCurve.length > 1 &&
-          line(
-            avgCurve.filter((p) => p.x >= minHour && p.x <= maxHour),
-            TRACKED,
-            { "stroke-width": "1.5", "stroke-dasharray": "5 3", "stroke-opacity": "0.5" },
-          ),
+        visibleAvg.length > 1 &&
+          line(visibleAvg, TRACKED, { "stroke-width": "1.5", "stroke-dasharray": "5 3", "stroke-opacity": "0.5" }),
         // Between the lines: estimates ahead of the time, or the time over them.
         bands.map((band, i) =>
           h.path.key(`${band.kind}-${i}`).attrs({
@@ -317,10 +393,65 @@ const ChartSvg = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
             stroke: "none",
           }),
         ),
-        // Estimated progress, then the time tracked over it, in the over colour where its task was over.
-        series.estimated.length > 1 && line(series.estimated, ESTIMATED, lines),
+        // Estimated progress (solid between steps), then the time tracked over it, in the over colour where its task was over.
+        series.estimated.length > 1 &&
+          splitAtSteps(series.estimated).map((run, i) => line(run, ESTIMATED, lines).key(`est-${i}`)),
         series.tracked.length > 1 && line(series.tracked, TRACKED, lines),
         series.overRuns.map((run, i) => line(run, OVER, lines).key(`over-${i}`)),
+        // Early-finish jumps: dashed rise matching the saved-estimate bar below, linked down to the ribbon.
+        series.steps.map((step, i) => {
+          const sx = x(step.x);
+          const yTop = y(step.to);
+          const yBot = y(step.from);
+          const box = stepBoxes[i] ?? null;
+          return h.g.key(`step-${step.taskId}-${step.x}`).children(
+            h.line.attrs({
+              x1: String(sx),
+              y1: String(yBot),
+              x2: String(sx),
+              y2: String(innerHeight + RIBBON.gap),
+              stroke: ESTIMATED,
+              "stroke-width": "1",
+              "stroke-dasharray": "2.5 2.5",
+              opacity: "0.55",
+            }),
+            h.line.attrs({
+              x1: String(sx),
+              y1: String(yBot),
+              x2: String(sx),
+              y2: String(yTop),
+              stroke: ESTIMATED,
+              "stroke-width": "2",
+              "stroke-dasharray": "3 2.5",
+              "stroke-linecap": "round",
+            }),
+            h.circle.attrs({
+              cx: String(sx),
+              cy: String(yBot),
+              r: "3",
+              fill: "#FFFFFF",
+              stroke: ESTIMATED,
+              "stroke-width": "1.75",
+            }),
+            h.circle.attrs({ cx: String(sx), cy: String(yTop), r: "3.5", fill: ESTIMATED }),
+            box !== null &&
+              h.svgText
+                .attrs({
+                  x: String(box.left),
+                  y: String(box.top + STEP_LABEL.height - 3),
+                  fill: ESTIMATED,
+                  "font-size": "11",
+                  "font-weight": "500",
+                  "font-family": AXIS_FONT,
+                  "text-anchor": "start",
+                  stroke: "#FFFFFF",
+                  "stroke-width": "3",
+                  "stroke-linejoin": "round",
+                  "paint-order": "stroke",
+                })
+                .children(stepTexts[i]!.label),
+          );
+        }),
         lastEstimated !== undefined && dot(lastEstimated, ESTIMATED),
         lastTracked !== undefined && dot(lastTracked, TRACKED),
         isToday &&
@@ -358,16 +489,7 @@ const ChartSvg = (h: Html.H<CycleDetailMessage>, data: ChartData) => {
           ),
           crisp(0, innerHeight + 0.5, 0, 0.5, AXIS, "1"),
         ),
-        lastTracked !== undefined &&
-          lastEstimated !== undefined &&
-          Readout(h, {
-            tracked: lastTracked,
-            estimated: lastEstimated,
-            x: x(lastTracked.x),
-            y,
-            innerWidth,
-            innerHeight,
-          }),
+        readout !== null && Readout(h, readout),
       ),
     );
 };
@@ -378,21 +500,15 @@ const wholeMinutes = (minutes: number) => Math.round(minutes);
 /** Minutes as a duration: "1h 45m". */
 const durationOf = (minutes: number) => formatMinutes(minutes * 60);
 
-/**
- * The lines' ends named: the time tracked, estimated progress, and between
- * them how far the time is over or under the estimates.
- */
-const Readout = (
-  h: Html.H<CycleDetailMessage>,
-  at: {
-    readonly tracked: Point;
-    readonly estimated: Point;
-    readonly x: number;
-    readonly y: (minutes: number) => number;
-    readonly innerWidth: number;
-    readonly innerHeight: number;
-  },
-) => {
+/** Text, position and bounding box of the readout at the lines' ends. */
+const readoutLayout = (at: {
+  readonly tracked: Point;
+  readonly estimated: Point;
+  readonly x: number;
+  readonly y: (minutes: number) => number;
+  readonly innerWidth: number;
+  readonly innerHeight: number;
+}) => {
   const tracked = wholeMinutes(at.tracked.y);
   const estimated = wholeMinutes(at.estimated.y);
   const difference = tracked - estimated;
@@ -401,15 +517,32 @@ const Readout = (
     difference: difference === 0 ? "" : `${durationOf(Math.abs(difference))} ${difference > 0 ? "over" : "under"} estimate`,
     estimated: `Estimated ${durationOf(estimated)}`,
   };
+  // About the width of the longest line at this size.
+  const width = Math.max(...Object.values(texts).map((text) => text.length)) * 6.2;
   const place = readoutPlacement({
     endX: at.x,
     trackedY: at.y(at.tracked.y),
     estimatedY: at.y(at.estimated.y),
     innerWidth: at.innerWidth,
     innerHeight: at.innerHeight,
-    // About the width of the longest line at this size.
-    width: Math.max(...Object.values(texts).map((text) => text.length)) * 6.2,
+    width,
   });
+  const left = place.anchor === "start" ? place.x : place.x - width;
+  const ys = [place.trackedY, place.estimatedY, ...(texts.difference === "" ? [] : [place.differenceY])];
+  const box: Box = {
+    left,
+    top: Math.min(...ys) - READOUT_LINE,
+    right: left + width,
+    bottom: Math.max(...ys) + 4,
+  };
+  return { difference, texts, place, box };
+};
+
+/**
+ * The lines' ends named: the time tracked, estimated progress, and between
+ * them how far the time is over or under the estimates.
+ */
+const Readout = (h: Html.H<CycleDetailMessage>, { difference, texts, place }: ReturnType<typeof readoutLayout>) => {
   const text = (y: number, fill: string, content: string) =>
     h.svgText
       .attrs({

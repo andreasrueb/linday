@@ -1,9 +1,11 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import * as DateTime from "effect/DateTime";
 import { linearTicks } from "./chartScale";
 import {
   chartBounds,
+  placeStepLabels,
   showsRibbonLabel,
+  stepText,
   describePlan,
   hourTicks,
   offHours,
@@ -151,4 +153,89 @@ test("a ribbon block names its task when enough of the name fits, and shows no s
     showsRibbonLabel("Break", 40),
     showsRibbonLabel("Break", 31),
   ]).toEqual([true, false, true, false]);
+});
+
+test("a step says how much its task finished under its estimate, in full against what was left of it", () => {
+  const step = {
+    taskId: "a",
+    title: "Rebuild the invoice export",
+    x: 11.5,
+    from: 150,
+    to: 239.9,
+    estimateMinutes: 240,
+    leftMinutes: 240,
+    trackedMinutes: 150.1,
+  };
+  // Bug caught: words that say something else than the row's "\u22121h 30m", or seconds shown as a minute short.
+  expect([stepText(step), stepText({ ...step, from: 20, to: 30, estimateMinutes: 120, leftMinutes: 30 })]).toEqual([
+    { label: "1h 30m under estimate", name: "Rebuild the invoice export finished 1h 30m under its 4h estimate" },
+    { label: "10m under estimate", name: "Rebuild the invoice export finished 10m under the 30m left of its 2h estimate" },
+  ]);
+});
+
+describe("step labels", () => {
+  const plot = { innerWidth: 600, innerHeight: 200, blocked: [] };
+  // A step at x 300 from y 150 up to 90 (60 pixels), the line before it rising to its foot and flat after its top.
+  const estimated = [
+    { x: 0, y: 200 },
+    { x: 300, y: 150 },
+    { x: 300, y: 90 },
+    { x: 600, y: 90 },
+  ];
+  const step = { x: 300, top: 90, bottom: 150, minutes: 90, width: 120 };
+
+  test("a step's label sits left of it, beside its rise", () => {
+    expect(placeStepLabels({ ...plot, steps: [step], lines: [estimated] })).toEqual([
+      { left: 174, top: 113, right: 294, bottom: 127 },
+    ]);
+  });
+
+  test("a step too small keeps only its marker", () => {
+    // Bugs caught: a label for 10 minutes, or for a step 5 pixels high whose words would sit on the lines.
+    expect(
+      placeStepLabels({
+        ...plot,
+        steps: [
+          { ...step, minutes: 10 },
+          { ...step, top: 145, minutes: 60 },
+        ],
+        lines: [],
+      }),
+    ).toEqual([null, null]);
+  });
+
+  test("where the readout or a break is in the way the label goes above the step's top, on the right or else the left", () => {
+    const beside = { left: 170, top: 100, right: 296, bottom: 140 };
+    // Bug caught: a label drawn over the readout or a break band.
+    expect(placeStepLabels({ ...plot, blocked: [beside], steps: [step], lines: [estimated] })).toEqual([
+      { left: 306, top: 70, right: 426, bottom: 84 },
+    ]);
+    expect(
+      placeStepLabels({
+        ...plot,
+        blocked: [beside, { left: 300, top: 0, right: 600, bottom: 200 }],
+        steps: [step],
+        lines: [estimated],
+      }),
+    ).toEqual([{ left: 174, top: 70, right: 294, bottom: 84 }]);
+  });
+
+  test("a line through a place rules it out", () => {
+    // The tracked line crossing left of the step. Bug caught: the label written over a line.
+    const tracked = [
+      { x: 150, y: 200 },
+      { x: 300, y: 100 },
+    ];
+    expect(placeStepLabels({ ...plot, steps: [step], lines: [estimated, tracked] })).toEqual([
+      { left: 306, top: 70, right: 426, bottom: 84 },
+    ]);
+  });
+
+  test("steps close together do not pile up: the larger gets the place, the other the next free one or none", () => {
+    const small = { x: 310, top: 110, bottom: 130, minutes: 20, width: 120 };
+    const placed = placeStepLabels({ ...plot, steps: [small, step], lines: [] });
+    // Bug caught: two labels on top of each other.
+    expect(placed[1]).toEqual({ left: 174, top: 113, right: 294, bottom: 127 });
+    expect(placed[0]).toEqual({ left: 316, top: 90, right: 436, bottom: 104 });
+  });
 });
