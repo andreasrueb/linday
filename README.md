@@ -8,10 +8,9 @@ the tool I plan my work week with.
 
 Inspired by Linear's cycles, with one difference: a cycle lasts a day.
 
-Tracked time runs in violet against estimated progress in green — stepping up
-when a task finishes early and going flat once an estimate runs out, while the
-tracked line turns orange. The strip and rows below show each task on the clock
-and how close the estimate was.
+Violet is tracked time, green is estimated progress. Green steps up when a task
+finishes early and goes flat once an estimate runs out, where the tracked line
+turns orange. Below it, the timeline and task rows show where the day went.
 
 - **Plan and track**: a list for today, a backlog, one running timer, a menu bar item
 - **Estimates**: tracked time against what you estimated, per task and per day
@@ -22,8 +21,8 @@ and how close the estimate was.
 
 ## Balance over time
 
-Set your work schedule and Linday tracks how many hours you are ahead or short
-across weeks, months, and years, with time off taken off your target.
+Set your work schedule and Linday tracks whether you are ahead or short on
+hours, with vacation and sick days subtracted from your target.
 
 ![Balance over time](docs/balance.png)
 
