@@ -32,6 +32,12 @@ const page = (initialDay: string, items: ReadonlyArray<BoardItem>) =>
       .loaded("now", NINE + 90_000),
   );
 
+/** The card faded where it was dragged from. */
+const faded: Locator.Locator = {
+  description: ".drag-source",
+  all: (root) => Locator.elements(root).filter((node) => node.attrs?.class?.split(" ").includes("drag-source") === true),
+};
+
 const boardArgs = (s: { readonly queryInfo: ReadonlyArray<{ readonly name: string; readonly args: unknown }> }) =>
   s.queryInfo.find((info) => info.name === "board")?.args;
 
@@ -93,12 +99,13 @@ test("scene: time booked in Everhour on work outside the list shows as done with
     }),
   ));
 
-test("scene: a gap opens where a dragged card would land, never right by itself, follows the drag and goes with the drop", () =>
+test("scene: a gap opens where a dragged card would land, never right by itself, follows the drag and goes with the drop, and the card shows unfaded in its new column", () =>
   run(
     Effect.gen(function* () {
       const s = yield* page(DAY, board);
       const gap = (at?: string) => Locator.attr("data-drop-gap", at);
       s.fire(Locator.text("Task a"), "dragstart", {});
+      s.expect(Locator.inside(column("Todo"), faded)).toExist();
       // The upper half of b, right below a: a would stay where it is.
       s.fire(Locator.text("Task b"), "dragenter", {}).fire(Locator.text("Task b"), "dragover", { y: 10, height: 40 });
       s.expect(gap()).toBeAbsent();
@@ -127,10 +134,13 @@ test("scene: a gap opens where a dragged card would land, never right by itself,
       s.expect(Locator.inside(column("Done"), gap("d"))).toExist();
       s.resolve(MoveOnBoard, undefined);
       s.loaded("board", [boardItem("a", 0, { status: "done" }), ...board.filter((item) => item.task.id !== "a")]);
+      // a left Todo, its element with it, so no dragend comes: a is not faded in Done.
       s.expect(gap())
         .toBeAbsent()
         .expect(Locator.inside(column("Done"), Locator.text("Task a")))
-        .toExist();
+        .toExist()
+        .expect(faded)
+        .toBeAbsent();
     }),
   ));
 

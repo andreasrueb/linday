@@ -15,6 +15,7 @@ import {
   DragState,
   dragEnded,
   dragStarted,
+  listsChanged,
   dropped,
   droppedOnGap,
   enteredList,
@@ -60,6 +61,7 @@ const PlanningPageMessage = UiSchema.TaggedEnum({
   DraggedOutOfDay: { day: Schema.String },
   StartedDraggingCard: { taskId: Schema.String, day: Schema.String },
   EndedDraggingCard: {},
+  ChangedPlanning: {},
   FailedRunCommand: { reason: Schema.String },
 });
 export type PlanningPageMessage = typeof PlanningPageMessage.Type;
@@ -81,7 +83,11 @@ const PlanningPageDef = Html.component({
   }),
   message: PlanningPageMessage,
   queries: {
-    planning: { query: GetPlanning, args: ({ props }) => ({ from: props.today }) },
+    planning: {
+      query: GetPlanning,
+      args: ({ props }) => ({ from: props.today }),
+      onChange: () => PlanningPageMessage.ChangedPlanning(),
+    },
     keys: { query: GetLinearKeys, args: () => ({}) },
     schedules: { query: GetWorkSchedules, args: () => ({}) },
     timeOff: { query: GetTimeOff, args: () => ({}) },
@@ -352,6 +358,16 @@ export const PlanningPageNoDeps = PlanningPageDef.make({
     DraggedOutOfDay: ($, { day }) => $.evolve({ drag: (drag) => leftList(drag, day) }),
     StartedDraggingCard: ($, { taskId, day }) => $.evolve({ drag: (drag) => dragStarted(drag, taskId, day) }),
     EndedDraggingCard: ($) => $.evolve({ drag: dragEnded }),
+    ChangedPlanning: ($) => {
+      const ids = idsByDay(
+        cardsByDay(
+          AsyncResult.getOrElse($.queries.planning, () => NO_ITEMS),
+          $.props.today,
+          0,
+        ),
+      );
+      return $.evolve({ drag: (drag) => listsChanged(drag, (day) => ids.get(day) ?? NO_IDS) });
+    },
     FailedRunCommand: ($, { reason }) => $.evolve({ error: refusalText(reason, MOVE_REFUSED), drag: dropped }),
   },
   head: () => [Head.title("Week")],

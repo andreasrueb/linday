@@ -23,6 +23,7 @@ import {
   DragState,
   dragEnded,
   dragStarted,
+  listsChanged,
   dropped,
   droppedOnGap,
   enteredList,
@@ -83,6 +84,7 @@ export const BacklogPageMessage = UiSchema.TaggedEnum({
   DraggedOutOfGroup: { groupId: Schema.String },
   StartedDraggingRow: { taskId: Schema.String, groupId: Schema.String },
   EndedDraggingRow: {},
+  ChangedBacklog: {},
   FailedMove: { reason: Schema.String },
 });
 export type BacklogPageMessage = typeof BacklogPageMessage.Type;
@@ -114,7 +116,11 @@ const BacklogPageDef = Html.component({
   message: BacklogPageMessage,
   events: BacklogPageEvents,
   queries: {
-    backlog: { query: GetBacklog, args: ({ props }) => ({ today: props.today }) },
+    backlog: {
+      query: GetBacklog,
+      args: ({ props }) => ({ today: props.today }),
+      onChange: () => BacklogPageMessage.ChangedBacklog(),
+    },
     keys: { query: GetLinearKeys, args: () => ({}) },
     labels: { query: GetLabels, args: () => ({}) },
     schedules: { query: GetWorkSchedules, args: () => ({}) },
@@ -422,6 +428,10 @@ export const BacklogPageNoDeps = BacklogPageDef.make({
     DraggedOutOfGroup: ($, { groupId }) => $.evolve({ drag: (drag) => leftList(drag, groupId) }),
     StartedDraggingRow: ($, { taskId, groupId }) => $.evolve({ drag: (drag) => dragStarted(drag, taskId, groupId) }),
     EndedDraggingRow: ($) => $.evolve({ drag: dragEnded }),
+    ChangedBacklog: ($) => {
+      const { groups } = listOf($.queries, $.props.view, $.model.query);
+      return $.evolve({ drag: (drag) => listsChanged(drag, idsIn(groups)) });
+    },
     FailedMove: ($, { reason }) => $.evolve({ error: refusalText(reason, MOVE_REFUSED), drag: dropped }),
   },
   head: () => [Head.title("Backlog")],

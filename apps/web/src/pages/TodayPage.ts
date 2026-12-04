@@ -25,6 +25,7 @@ import {
   DragState,
   dragEnded,
   dragStarted,
+  listsChanged,
   dropped,
   droppedOnGap,
   enteredList,
@@ -88,6 +89,7 @@ export const TodayPageMessage = UiSchema.TaggedEnum({
   DraggedOutOfColumn: { column: BoardColumnSchema },
   StartedDraggingCard: { taskId: Schema.String, column: BoardColumnSchema },
   EndedDraggingCard: {},
+  ChangedBoard: {},
   ClickedCancelStart: {},
   ClickedStartNow: {},
   FailedMoveOnBoard: { reason: Schema.String },
@@ -128,7 +130,12 @@ const TodayPageDef = Html.component({
   message: TodayPageMessage,
   queries: {
     // Another day's board shows "Loading..." until it is read, never the previous day's cards under the new date.
-    board: { query: GetBoard, args: ({ model }) => ({ day: model.day }), dropPrevious: true },
+    board: {
+      query: GetBoard,
+      args: ({ model }) => ({ day: model.day }),
+      dropPrevious: true,
+      onChange: () => TodayPageMessage.ChangedBoard(),
+    },
     keys: { query: GetLinearKeys, args: () => ({}) },
     schedules: { query: GetWorkSchedules, args: () => ({}) },
     timeOff: { query: GetTimeOff, args: () => ({}) },
@@ -518,6 +525,7 @@ export const TodayPageNoDeps = TodayPageDef.make({
     DraggedOutOfColumn: ($, { column }) => $.evolve({ drag: (drag) => leftList(drag, column) }),
     StartedDraggingCard: ($, { taskId, column }) => $.evolve({ drag: (drag) => dragStarted(drag, taskId, column) }),
     EndedDraggingCard: ($) => $.evolve({ drag: dragEnded }),
+    ChangedBoard: ($) => $.evolve({ drag: (drag) => listsChanged(drag, idsIn(shownCards($))) }),
     ClickedCancelStart: ($) => $.evolve({ pendingStart: null }),
     ClickedStartNow: ($) =>
       $.model.pendingStart === null

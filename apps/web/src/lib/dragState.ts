@@ -36,6 +36,15 @@ export const dragStarted = (state: DragState, taskId: string, list: string): Dra
 /** The drag from this component ended, dropped or not. */
 export const dragEnded = (state: DragState): DragState => (state.source === null ? state : { ...state, source: null });
 
+/**
+ * The lists changed, and `idsOf` gives what each shows now. A task dragged
+ * from here that its list no longer shows was moved away: its element went
+ * with it, so the browser's `dragend` never reaches the app, and the drag is
+ * over. Left set, the task would stay faded wherever it shows up next.
+ */
+export const listsChanged = (state: DragState, idsOf: (list: string) => ReadonlyArray<string>): DragState =>
+  state.source === null || idsOf(state.source.list).includes(state.source.taskId) ? state : { ...state, source: null };
+
 /** The drag entered `list` outside its tasks: the task would land at its end, after its `length` tasks. */
 export const enteredList = (state: DragState, list: string, length: number): DragState =>
   withSlot(state, { list, index: length });

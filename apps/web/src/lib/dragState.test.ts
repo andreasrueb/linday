@@ -9,6 +9,7 @@ import {
   enteredTask,
   gapIn,
   leftList,
+  listsChanged,
   NO_DRAG,
   overTask,
   pendingLanding,
@@ -83,6 +84,16 @@ test("the dragged card is faded until its drag ends, and a gap kept from a longe
   // The slot was below 3 cards; one left the column meanwhile.
   const belowAll = enteredList(NO_DRAG, "todo", 3);
   expect(gapIn(belowAll, "todo", ["a", "b"])).toBe(2);
+});
+
+test("a drag ends once its task left the list it was dragged from, whose dragend never comes", () => {
+  const dragging = dragStarted(NO_DRAG, "a", "todo");
+  const shown = (lists: Record<string, ReadonlyArray<string>>) => (list: string) => lists[list] ?? [];
+  // Still in Todo, wherever else the lists changed: the drag goes on.
+  expect(listsChanged(dragging, shown({ todo: ["b", "a"], done: ["d"] }))).toBe(dragging);
+  // Moved to Done: its element in Todo is gone, and with it the dragend.
+  expect(listsChanged(dragging, shown({ todo: ["b", "c"], done: ["a", "d"] }))).toEqual(NO_DRAG);
+  expect(listsChanged(NO_DRAG, shown({}))).toBe(NO_DRAG);
 });
 
 test("a drop on a gap holds it, still, until the list shows the move; the task is hidden where it was meanwhile", () => {
