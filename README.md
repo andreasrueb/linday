@@ -23,11 +23,10 @@ The violet line is the time you tracked. The orange line is the same day counted
 in estimates: whenever you finish a task, it moves to what you estimated for it.
 The gap between them is how far off your estimates were.
 
-In this day, the first task took the hour it was estimated at, so the lines run
-together. The second was estimated at 1h and took 2h 30m, which drops the orange
-line by 1h 30m. A third came in 30 minutes under and wins some of it back. By
-mid-afternoon, 5h are tracked for 4h of estimates. The dashed line is the average
-of recent days.
+In this day, the first task was estimated at 4h and done in 2h 30m, which lifts
+the orange line 1h 30m above the tracked time. The second looked like an hour and
+took 4h 15m, which drops it by 3h 15m. By the end of the afternoon, 7h 10m are
+tracked for 5h 25m of estimates. The dashed line is the average of recent days.
 
 ## Install
 
