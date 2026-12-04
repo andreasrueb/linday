@@ -12,7 +12,7 @@ import type { RunningTimer } from "./EverhourApi";
 import type { Links } from "./links";
 import { type EverhourConnection, EverhourDesktopOnly, EverhourOtherAccount, EverhourTimerNotStopped } from "./model";
 import { EVERHOUR, parseEverhourStamp, PULLED_PREFIX } from "./plan";
-import { ACCOUNT, type AccountRow, BOOKINGS, CONNECTIONS, compareRunDay, LINKS, RECORDS, RUNS, SHARES } from "./store";
+import { ACCOUNT, type AccountRow, BOOKINGS, CONNECTIONS, compareRunDay, IMPORTS, LINKS, RECORDS, RUNS, SHARES } from "./store";
 import type { Timers } from "./timers";
 import { removeAllTimeOff } from "./timeOffSync";
 
@@ -49,8 +49,9 @@ export const makeConnection = (ctx: EverhourContext, links: Links, timers: Timer
 
   /**
    * Forgets what linday holds of another Everhour account: the time pulled
-   * from it, the task choices, what was booked and is waiting to be sent,
-   * its records and day totals, and its time off. linday's own tasks and
+   * and imported from it (and its imports with it), the task choices, what
+   * was booked and is waiting to be sent, its records and day totals, and its
+   * time off. linday's own tasks and
    * time stay; nothing is sent to or taken from either account.
    */
   const startClean = Effect.fnUntraced(function* () {
@@ -67,7 +68,9 @@ export const makeConnection = (ctx: EverhourContext, links: Links, timers: Timer
     yield* run(sql`DELETE FROM everhour_records`);
     yield* run(sql`DELETE FROM everhour_days`);
     yield* run(sql`DELETE FROM everhour_account`);
-    yield* invalidate([...LINKS, ...BOOKINGS, ...SHARES, ...RUNS, ...RECORDS, ...ACCOUNT]);
+    yield* run(sql`DELETE FROM everhour_import_made`);
+    yield* run(sql`DELETE FROM everhour_imports`);
+    yield* invalidate([...LINKS, ...BOOKINGS, ...SHARES, ...RUNS, ...RECORDS, ...ACCOUNT, ...IMPORTS]);
   });
 
   const otherAccount = Effect.fnUntraced(function* (

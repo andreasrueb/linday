@@ -1,10 +1,11 @@
-import { TaskPresence, TaskStatus } from "@linday/shared";
+import { TaskPresence, TaskStatus, WorkSchedule } from "@linday/shared";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { findAll, findOne, run } from "@/data/rows";
 import type { TableName } from "@/data/schema";
 import { LINEAR } from "@/integrations/linear/plan";
-import { AttentionRow, ElsewhereRow, MatchedBy, SettingsJson, UnmatchedRow } from "./model";
+import { IMPORT_PREFIX } from "./importPlan";
+import { AttentionRow, ElsewhereRow, EverhourImport, MatchedBy, SettingsJson, UnmatchedRow } from "./model";
 import { EVERHOUR, PULLED_PREFIX } from "./plan";
 
 /*
@@ -76,6 +77,11 @@ export const AccountRow = Schema.Struct({ userId: Schema.Number, userName: Schem
 const ShareRow = Schema.Struct({ everhourTaskId: Schema.String, bookedS: Schema.Int });
 const PulledIdRow = Schema.Struct({ id: Schema.String });
 const HeldRow = Schema.Struct({ tasks: Schema.Int, days: Schema.Int, unsent: Schema.Int, totals: Schema.Int });
+const EarliestRow = Schema.Struct({ day: Schema.NullOr(Schema.String) });
+const EntryRow = Schema.Struct({ id: Schema.String, taskId: Schema.String, day: Schema.String });
+const MadeRow = Schema.Struct({ kind: Schema.Literals(["task", "link"]), taskId: Schema.String, everhourTaskId: Schema.String });
+const TitleRow = Schema.Struct({ title: Schema.String });
+const LeftRow = Schema.Struct({ entries: Schema.Int, rows: Schema.Int, running: Schema.Int });
 
 export const CONNECTIONS: ReadonlyArray<TableName> = ["integration_connections"];
 export const BOOKINGS: ReadonlyArray<TableName> = ["everhour_bookings"];
@@ -85,6 +91,7 @@ export const RECORDS: ReadonlyArray<TableName> = ["everhour_records", "everhour_
 export const SHARES: ReadonlyArray<TableName> = ["everhour_booking_shares"];
 export const ACCOUNT: ReadonlyArray<TableName> = ["everhour_account"];
 export const DAYS: ReadonlyArray<TableName> = ["everhour_days"];
+export const IMPORTS: ReadonlyArray<TableName> = ["everhour_imports", "everhour_import_made"];
 
 /**
  * Compares the day of the task's run whose Everhour timer runs again, so that
@@ -312,6 +319,66 @@ export const makeStore = (sql: SqlClient.SqlClient) => ({
     Result: PulledRow,
     execute: ({ from, to }) => sql`
       SELECT id, task_id, day, duration_ms FROM time_entries
-      WHERE id LIKE ${`${PULLED_PREFIX}%`} AND day >= ${from} AND day <= ${to}`,
+      WHERE id LIKE ${`${PULLED_PREFIX}%`} AND id NOT LIKE ${`${IMPORT_PREFIX}%`} AND day >= ${from} AND day <= ${to}`,
+  }),
+  loadEarliestEntryDay: findOne({
+    Request: Schema.Void,
+    Result: EarliestRow,
+    // An import's own entries do not end the next one: running it again fills the days it has not.
+    execute: () => sql`SELECT MIN(day) AS day FROM time_entries WHERE id NOT LIKE ${`${IMPORT_PREFIX}%`}`,
+  }),
+  loadEntryDays: findAll({
+    Request: Range,
+    Result: DayRow,
+    execute: ({ from, to }) => sql`SELECT DISTINCT day FROM time_entries WHERE day >= ${from} AND day <= ${to}`,
+  }),
+  loadSchedules: findAll({
+    Request: Schema.Void,
+    Result: WorkSchedule,
+    execute: () => sql`SELECT * FROM work_schedules`,
+  }),
+  loadTaskTitle: findOne({
+    Request: Schema.String,
+    Result: TitleRow,
+    execute: (taskId) => sql`SELECT title FROM tasks WHERE id = ${taskId}`,
+  }),
+  loadImports: findAll({
+    Request: Schema.Void,
+    Result: EverhourImport,
+    execute: () => sql`
+      SELECT i.id, i.from_day, i.to_day, i.started_at_ms, i.finished_at_ms, i.state, i.months_total, i.months_done,
+             i.days, i.entries, i.seconds,
+             (SELECT COUNT(*) FROM everhour_import_made m WHERE m.import_id = i.id AND m.kind = 'task') AS tasks_made
+      FROM everhour_imports i ORDER BY i.started_at_ms DESC, i.id`,
+  }),
+  loadImport: findOne({
+    Request: Schema.String,
+    Result: EverhourImport,
+    execute: (id) => sql`
+      SELECT i.id, i.from_day, i.to_day, i.started_at_ms, i.finished_at_ms, i.state, i.months_total, i.months_done,
+             i.days, i.entries, i.seconds,
+             (SELECT COUNT(*) FROM everhour_import_made m WHERE m.import_id = i.id AND m.kind = 'task') AS tasks_made
+      FROM everhour_imports i WHERE i.id = ${id}`,
+  }),
+  loadImportEntries: findAll({
+    Request: Schema.String,
+    Result: EntryRow,
+    // `prefix` ends with ':', and an import's id has no '%' or '_' of its own.
+    execute: (prefix) => sql`SELECT id, task_id, day FROM time_entries WHERE id LIKE ${`${prefix}%`} ORDER BY id`,
+  }),
+  loadMade: findAll({
+    Request: Schema.String,
+    Result: MadeRow,
+    execute: (importId) => sql`
+      SELECT kind, task_id, everhour_task_id FROM everhour_import_made WHERE import_id = ${importId} ORDER BY kind, task_id`,
+  }),
+  loadLeft: findOne({
+    Request: Schema.String,
+    Result: LeftRow,
+    // What a task has besides an import's time: other entries, a row that is not only for time, a running timer.
+    execute: (taskId) => sql`
+      SELECT (SELECT COUNT(*) FROM time_entries WHERE task_id = ${taskId}) AS entries,
+             (SELECT COUNT(*) FROM task_days WHERE task_id = ${taskId} AND kind != 'worked') AS rows,
+             (SELECT COUNT(*) FROM tasks WHERE id = ${taskId} AND running_since_ms IS NOT NULL) AS running`,
   }),
 });

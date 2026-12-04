@@ -86,3 +86,80 @@ export class EverhourTimerNotStopped extends Schema.TaggedError<EverhourTimerNot
 export class EverhourDesktopOnly extends Schema.TaggedError<EverhourDesktopOnly>()("EverhourDesktopOnly", {
   message: Schema.String,
 }) {}
+
+/**
+ * How a history import finds the linday task for an Everhour task's time:
+ * `link` the task it books to already, `key` the Linear task its name ends
+ * with, `follow` Linear's issue of that key taken in as a booked task (or, if
+ * Linear lacks it, a new one), `new` a booked task under Everhour's name.
+ * Skipped: `ambiguous` (several linday tasks book to it) and `unlinked` (the
+ * booked task made for it once books elsewhere now, by the user's choice).
+ */
+export const ImportMatch = Schema.Literals(["link", "key", "follow", "new", "ambiguous", "unlinked"]);
+export type ImportMatch = typeof ImportMatch.Type;
+
+/** One Everhour task's time in an import's range. `taskTitle`: the linday task it lands on, when there is one already. */
+export const ImportTaskRow = Schema.Struct({
+  everhourTaskId: Schema.String,
+  everhourTaskName: Schema.String,
+  match: ImportMatch,
+  seconds: Schema.Int,
+  taskTitle: Schema.NullOr(Schema.String),
+});
+export type ImportTaskRow = typeof ImportTaskRow.Type;
+
+/** What importing `from` to `to` would write, read from Everhour without writing anything. */
+export const ImportPreview = Schema.Struct({
+  from: Schema.String,
+  to: Schema.String,
+  /** The days it fills, the time and entries it adds there, and the booked tasks it makes (at most). */
+  days: Schema.Int,
+  seconds: Schema.Int,
+  entries: Schema.Int,
+  newTasks: Schema.Int,
+  /**
+   * Days with Everhour time of which nothing comes in, left as they are:
+   * linday has time on them (`tracked`), or all of it is on tasks the import
+   * skips or on none (`skippedTasks`).
+   */
+  skippedDays: Schema.Array(
+    Schema.Struct({ day: Schema.String, seconds: Schema.Int, reason: Schema.Literals(["tracked", "skippedTasks"]) }),
+  ),
+  /** Time in Everhour without a task, which has nowhere to go. */
+  withoutTaskSeconds: Schema.Int,
+  tasks: Schema.Array(ImportTaskRow),
+});
+export type ImportPreview = typeof ImportPreview.Type;
+
+/** One import as Settings lists it. `tasksMade`: the booked tasks it made, which Undo removes if they have nothing else. */
+export const EverhourImport = Schema.Struct({
+  id: Schema.String,
+  fromDay: Schema.String,
+  toDay: Schema.String,
+  startedAtMs: Schema.Int,
+  finishedAtMs: Schema.NullOr(Schema.Int),
+  state: Schema.Literals(["running", "done", "cancelled"]),
+  monthsTotal: Schema.Int,
+  monthsDone: Schema.Int,
+  days: Schema.Int,
+  entries: Schema.Int,
+  seconds: Schema.Int,
+  tasksMade: Schema.Int,
+});
+export type EverhourImport = typeof EverhourImport.Type;
+
+/** The imports, newest first, and the last day an import may fill now. */
+export const EverhourImports = Schema.Struct({ lastDay: Schema.String, imports: Schema.Array(EverhourImport) });
+export type EverhourImports = typeof EverhourImports.Type;
+
+/** An import that started: its id and its months, earliest first. */
+export const ImportStarted = Schema.Struct({
+  id: Schema.String,
+  months: Schema.Array(Schema.Struct({ from: Schema.String, to: Schema.String })),
+});
+export type ImportStarted = typeof ImportStarted.Type;
+
+/** An import cannot go on: nothing to import in the range, it is gone, or linday refused a month's entries. */
+export class EverhourImportRefused extends Schema.TaggedError<EverhourImportRefused>()("EverhourImportRefused", {
+  message: Schema.String,
+}) {}

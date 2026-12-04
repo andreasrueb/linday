@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import { run } from "@/data/rows";
 import { toTheEnd } from "@/data/transaction";
 import type { SecretUnavailable } from "@/data/secrets";
@@ -13,14 +14,20 @@ import { makeConnection } from "./connection";
 import { makeContext, type Session } from "./context";
 import { makeCorrections } from "./corrections";
 import type { EverhourError } from "./EverhourApi";
+import { makeHistoryImport } from "./historyImport";
 import { makeLinks } from "./links";
 import type {
   EverhourAttention,
   EverhourConnection,
   EverhourDesktopOnly,
+  EverhourImport,
+  EverhourImportRefused,
+  EverhourImports,
   EverhourOtherAccount,
   EverhourTaskLink,
   EverhourTimerNotStopped,
+  ImportPreview,
+  ImportStarted,
 } from "./model";
 import { EVERHOUR, type EverhourTaskRef } from "./plan";
 import { makePull } from "./pull";
@@ -44,6 +51,9 @@ import { makeViews } from "./views";
  *   record holds beyond linday's share shows as one duration entry per task
  *   and day, named `everhour:<task>:<day>`.
  * - Time off (`timeOffSync.ts`): read about once an hour.
+ *
+ * On request, the history import (`historyImport.ts`) turns Everhour's days
+ * before linday had time into entries, a month at a time.
  *
  * Which task books to which is in `links.ts`, connecting in `connection.ts`,
  * the pure rules in `plan.ts` and `pullPlan.ts`, the queries in `store.ts`.
@@ -108,6 +118,18 @@ export class EverhourSync extends Context.Service<
      * back. Months already read stay when a later one fails.
      */
     readHistory(from: string, to: string): Effect.Effect<{ readonly days: number }, EverhourError | SecretUnavailable>;
+    /** The history imports, newest first, and the last day an import may fill now. */
+    readonly imports: Effect.Effect<EverhourImports>;
+    /** What importing the days from `from` would write, read from Everhour; writes nothing. */
+    previewImport(from: string): Effect.Effect<ImportPreview, EverhourError | SecretUnavailable | EverhourImportRefused>;
+    /** Starts an import of the days from `from`; `importMonth` then writes it a month at a time. */
+    beginImport(from: string): Effect.Effect<ImportStarted, EverhourError | SecretUnavailable | EverhourImportRefused>;
+    /** Writes the next month of a running import, whole or not at all, and returns the import as it is then. */
+    importMonth(importId: string): Effect.Effect<EverhourImport, EverhourError | SecretUnavailable | EverhourImportRefused>;
+    /** Stops an import after the month it is on; what it wrote stays. */
+    cancelImport(importId: string): Effect.Effect<void>;
+    /** Takes an import back: its entries, and what it made that has nothing else. Nothing goes to Everhour. */
+    undoImport(importId: string): Effect.Effect<void, EverhourImportRefused>;
   }
 >()("linday/integrations/EverhourSync") {
   static readonly layer = Layer.effect(
@@ -124,6 +146,7 @@ export class EverhourSync extends Context.Service<
       const timeOff = makeTimeOffSync(ctx);
       const connections = makeConnection(ctx, links, timers);
       const views = makeViews(ctx);
+      const history = makeHistoryImport(ctx, links, yield* SecureRandom.SecureRandom);
 
       const recordOutcome = Effect.fnUntraced(function* (outcome: {
         readonly syncedAtMs: number | null;
@@ -191,7 +214,7 @@ export class EverhourSync extends Context.Service<
 
       // What talks to Everhour and then writes runs to its end, even when the
       // caller is interrupted, so what Everhour was told is written down here
-      // (`connect` and `readHistory` too). Not `start`'s own loop, which ends
+      // (`connect`, `readHistory` and `importMonth` too). Not `start`'s own loop, which ends
       // with the app.
       return EverhourSync.of({
         connection: connections.connection,
@@ -210,6 +233,12 @@ export class EverhourSync extends Context.Service<
         status: views.status,
         resolve: corrections.resolve,
         readHistory: pulls.readHistory,
+        imports: history.imports,
+        previewImport: history.previewImport,
+        beginImport: history.beginImport,
+        importMonth: history.importMonth,
+        cancelImport: history.cancelImport,
+        undoImport: history.undoImport,
       });
     }),
   );

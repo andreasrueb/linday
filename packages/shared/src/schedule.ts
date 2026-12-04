@@ -215,6 +215,10 @@ export interface WorkdayPlan {
   readonly pause: { readonly startMinutes: number; readonly endMinutes: number } | null;
 }
 
+/** When `day` starts on the clock by the schedule (9:00 while none is set), also on a day without hours. */
+export const usualStartMinutesOn = (versions: ReadonlyArray<WorkSchedule>, day: string): number =>
+  scheduleOn(versions, day).startMinutes ?? DEFAULT_START_MINUTES;
+
 /**
  * Where `day`'s hours lie on the clock by the schedule: from the usual start
  * (9:00 while none is set) for the day's hours, with the usual break between

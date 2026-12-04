@@ -21,5 +21,7 @@ export const TABLES = [
   "everhour_days",
   "everhour_account",
   "everhour_booking_shares",
+  "everhour_imports",
+  "everhour_import_made",
 ] as const;
 export type TableName = (typeof TABLES)[number];

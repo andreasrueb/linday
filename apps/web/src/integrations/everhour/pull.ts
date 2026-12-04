@@ -20,7 +20,7 @@ import { DAYS, RECORDS } from "./store";
  */
 
 /** How many days back Everhour's totals are read, today included. */
-const PULL_DAYS = 14;
+export const PULL_DAYS = 14;
 
 export const makePull = (ctx: EverhourContext, links: Links) => {
   const { sql, api, commands, zone, oneAtATime, transactional, invalidate, store, credentials } = ctx;

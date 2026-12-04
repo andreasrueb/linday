@@ -98,7 +98,8 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   timer follows linday's and the other way round), `corrections.ts` (linday's changes sent in
   whole minutes, lost answers, refused days), `pull.ts` (totals read back, history), `links.ts`
   (which task books to which), `timeOffSync.ts`, `connection.ts`, `views.ts` (status, attention),
-  `descriptor.ts`. The pure rules are in `plan.ts` and `pullPlan.ts`, the API in `EverhourApi.ts`.
+  `descriptor.ts`, `historyImport.ts`. The pure rules are in `plan.ts`, `pullPlan.ts` and `importPlan.ts`, the API in
+  `EverhourApi.ts`.
   Their tests sit beside them over the fake Everhour in `testing.ts`. `integrations/linear/` has
   the same shape in fewer files (`LinearSync.ts`, `plan.ts`, `descriptor.ts`).
 - `apps/web/src/io`: the screens' queries and commands over those services (see "Effect UI").
@@ -114,6 +115,15 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   (`everhour:<id>`), which hands its link over once Linear has the issue. A booked task gets only the day's Everhour
   time linday holds nowhere else (`outsideShares`), so time a task booked before it moved to another
   Everhour task never shows twice.
+
+- The Everhour history import (`historyImport.ts`, Settings > Everhour > History): Everhour's days before linday had
+  any time of its own (and before the pull's 14 days) become entries on the clock, laid out by `importPlan.ts` from the
+  schedule's usual start, task after task, around the usual break; what would cross midnight stays on the day as a
+  duration. A preview writes nothing; the import writes a month at a time (`importMonth`, one transaction, `toTheEnd`),
+  matching tasks as the pull does. Its entries are Everhour's (`everhour:import:<import>:...`, source `integration`), so
+  nothing is sent back and the pull leaves them alone. `everhour_imports` and `everhour_import_made` (0012) let Undo take
+  an import back with `ClearWorkedDay` and the booked tasks and task choices it made that have nothing else; a restored
+  backup or starting clean forgets the imports.
 
 - Linear's issue states (`linear/plan.ts`): a task is done when its issue is completed, canceled or a
   duplicate, or reaches its team's hand-off state or a later started one; such issues are not taken

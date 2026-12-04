@@ -11,6 +11,7 @@ import * as Command from "@effect/ui/Command";
 import { Button } from "../ui/Button";
 import { ApiKeyForm } from "./ApiKeyForm";
 import { ConnectionHeader, DisconnectButton } from "./ConnectionHeader";
+import { EverhourHistory } from "./EverhourHistory";
 
 // ---------------------------------------------------------------------------
 // Connected: sync and disconnect.
@@ -77,6 +78,7 @@ export const EverhourConnectedNoDeps = Html.component({
                 .children("Disconnect anyway"),
             ),
           ),
+      EverhourHistory(h, {}),
       DisconnectButton(h, EverhourConnectedMessage.ClickedDisconnect()),
     );
   },

@@ -91,6 +91,13 @@ export const Reschedule = Schema.TaggedStruct("Reschedule", {
   placement: Schema.optionalKey(Placement),
 });
 export const Reorder = Schema.TaggedStruct("Reorder", { taskId: Schema.String, day: Day, placement: Placement });
+/**
+ * Takes a task off a day it is on only for time that is gone there: its
+ * `worked` row without time, a running timer or a status change on that day
+ * (integrations only: what an integration put on a day and took back). Any
+ * other row, and a done task's done day, stay.
+ */
+export const ClearWorkedDay = Schema.TaggedStruct("ClearWorkedDay", { taskId: Schema.String, day: Day });
 
 /** Tracked time with both ends. */
 export const IntervalTime = Schema.TaggedStruct("Interval", { startedAtMs: Millis, endedAtMs: Millis });
@@ -183,6 +190,7 @@ export const Command = Schema.Union([
   Unplan,
   Reschedule,
   Reorder,
+  ClearWorkedDay,
   AddTimeEntry,
   EditTimeEntry,
   DeleteTimeEntry,

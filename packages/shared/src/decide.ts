@@ -632,6 +632,15 @@ const run = (command: Command, draft: Draft): void => {
       draft.updateRow(row, { ...row, position: draft.placeOnDay(command.taskId, command.day, command.placement) });
       return;
     }
+    case "ClearWorkedDay": {
+      if (env.origin._tag !== "Integration") reject({ _tag: "IntegrationOnly" });
+      const task = draft.task(command.taskId);
+      const row = draft.row(task.id, command.day);
+      if (row === undefined || row.kind !== "worked" || task.doneDay === command.day) return;
+      if (draft.hasActivity(task.id, command.day)) return;
+      draft.deleteRow(row);
+      return;
+    }
     case "AddTimeEntry": {
       addTimeEntry(draft, command);
       return;

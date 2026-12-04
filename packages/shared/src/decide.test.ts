@@ -1013,3 +1013,39 @@ describe("booked tasks", () => {
     ]).toEqual([{ _tag: "IntegrationOnly" }, [{ _tag: "SetTaskPresence", taskId: "a", from: "booked", to: "listed" }], []]);
   });
 });
+
+describe("a day an integration's time left", () => {
+  const everhourOrigin = { _tag: "Integration", integrationId: "everhour" } as const;
+  const OLD = "2026-06-01";
+  const clear = (taskId: string, day = OLD) => ({ _tag: "ClearWorkedDay", taskId, day }) as const;
+
+  test("a worked row without time there goes; rows with time, a plan, a status change or the done day stay", () => {
+    const ctx = context([
+      snapshot(task("gone", { status: "started" }), { days: [row("gone", OLD, { kind: "worked" })] }),
+      snapshot(task("timed", { status: "started" }), {
+        days: [row("timed", OLD, { kind: "worked" })],
+        entries: [interval("e1", "timed", `${OLD}T09:00`, `${OLD}T10:00`)],
+      }),
+      snapshot(task("planned", { status: "started" }), { days: [row("planned", OLD)] }),
+      snapshot(task("moved", { status: "started" }), { days: [row("moved", OLD, { kind: "worked" })], transitionDays: [OLD] }),
+      snapshot(task("finished", { status: "done", doneAtMs: at(`${OLD}T18:00`), doneDay: OLD }), {
+        days: [row("finished", OLD, { kind: "worked" })],
+      }),
+      snapshot(task("elsewhere", { status: "started" })),
+    ]);
+    const e = env(NOW, everhourOrigin);
+    expect(["gone", "timed", "planned", "moved", "finished", "elsewhere"].map((id) => changes(clear(id), ctx, e))).toEqual([
+      [{ _tag: "DeleteDay", row: row("gone", OLD, { kind: "worked" }) }],
+      [],
+      [],
+      [],
+      [],
+      [],
+    ]);
+  });
+
+  test("the user cannot clear a day: their rows are a record", () => {
+    const ctx = context([snapshot(task("a", { status: "started" }), { days: [row("a", OLD, { kind: "worked" })] })]);
+    expect(rejection(clear("a"), ctx, env(NOW))).toEqual({ _tag: "IntegrationOnly" });
+  });
+});

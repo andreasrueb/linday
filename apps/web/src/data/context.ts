@@ -193,6 +193,7 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
       case "Plan":
       case "Unplan":
       case "Reorder":
+      case "ClearWorkedDay":
         taskIds.add(command.taskId);
         days.add(command.day);
         break;

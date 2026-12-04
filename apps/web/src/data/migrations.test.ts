@@ -62,7 +62,7 @@ test("the schedule table is added to data written before it, and that data is le
       };
     }),
   );
-  expect(result.applied).toEqual([4, 5, 6, 7, 8, 9, 10, 11]);
+  expect(result.applied).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12]);
   // Left alone: the only difference is the presence every task gets, listed.
   const [before, after] = result.unchanged as [(typeof result.unchanged)[0], (typeof result.unchanged)[0]];
   expect(after).toEqual({ ...before, tasks: before.tasks.map((task) => ({ ...task, presence: "listed" })) });
@@ -103,7 +103,7 @@ test("0005 gives a schedule saved before it no start and break time, and keeps i
     }),
   );
   expect(result).toEqual({
-    applied: [5, 6, 7, 8, 9, 10, 11],
+    applied: [5, 6, 7, 8, 9, 10, 11, 12],
     rows: [
       { ...saved, startMinutes: null, breakStartMinutes: null, fullTimeMinutes: null },
       { ...saved, effectiveFrom: "2027-01-04", startMinutes: 480, breakStartMinutes: 720, fullTimeMinutes: null },
@@ -147,7 +147,7 @@ test("0006 gives a schedule saved before it no full-time week, and keeps its hou
     }),
   );
   expect(result).toEqual({
-    applied: [6, 7, 8, 9, 10, 11],
+    applied: [6, 7, 8, 9, 10, 11, 12],
     rows: [
       { ...saved, fullTimeMinutes: null },
       { ...saved, effectiveFrom: "2027-01-04", fullTimeMinutes: 2520 },
@@ -220,7 +220,7 @@ test("0007 adds time off to data written before it, keeps the schedule, and refu
     }),
   );
   expect(result).toEqual({
-    applied: [7, 8, 9, 10, 11],
+    applied: [7, 8, 9, 10, 11, 12],
     schedules: [schedule],
     empty: [],
     refused: ["refused", "refused", "refused", "refused", "accepted"],
@@ -274,7 +274,7 @@ test("0008 fills Everhour's day totals from the records pulled before it, 0 on a
     }),
   );
   expect(result).toEqual({
-    applied: [8, 9, 10, 11],
+    applied: [8, 9, 10, 11, 12],
     days: [
       { day: "2026-11-02", seconds: 5400 },
       { day: "2026-11-03", seconds: 0 },
@@ -334,7 +334,7 @@ test("0009 sends the days Everhour refused before it again at the next sync, and
     }),
   );
   expect(result).toEqual({
-    applied: [9, 10, 11],
+    applied: [9, 10, 11, 12],
     bookings: [
       { taskId: "dirty", bookedS: 600, state: "dirty", note: null, version: 2, refusals: 0, retryAtMs: null },
       {
@@ -388,7 +388,7 @@ test("0010 lists every task, except the ones Everhour made for its timers, which
     }),
   );
   expect(result).toEqual({
-    applied: [10, 11],
+    applied: [10, 11, 12],
     tasks: [
       { id: "everhour:ev:ops7", presence: "booked" },
       { id: "mine", presence: "listed" },
@@ -411,5 +411,5 @@ test("an Everhour connection saved without the user's or team's name still upgra
       };
     }),
   );
-  expect(result).toEqual({ applied: [11], account: [{ userId: 7, userName: "", teamName: "" }] });
+  expect(result).toEqual({ applied: [11, 12], account: [{ userId: 7, userName: "", teamName: "" }] });
 });

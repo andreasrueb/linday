@@ -60,10 +60,14 @@ const recordChanges = Effect.fn("Everhour.recordChanges")(function* (events: Rea
 /**
  * After an import: the bookings, their shares and the timer runs pointed at
  * the replaced tasks. The imported time counts as booked again, as at
- * connect: what was tracked before is taken to be in Everhour already.
+ * connect: what was tracked before is taken to be in Everhour already. The
+ * history imports are forgotten: the backup's entries and tasks are not what
+ * they made, so none can be taken back as one any more (the entries stay).
  */
 const redoBookings = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  yield* run(sql`DELETE FROM everhour_import_made`);
+  yield* run(sql`DELETE FROM everhour_imports`);
   yield* run(sql`DELETE FROM everhour_bookings`);
   yield* run(sql`DELETE FROM everhour_booking_shares`);
   yield* run(sql`DELETE FROM everhour_timer_runs`);
@@ -85,6 +89,8 @@ export const everhourDescriptor: IntegrationDescriptor = {
     "everhour_records",
     "everhour_days",
     "everhour_account",
+    "everhour_import_made",
+    "everhour_imports",
   ],
   onImport: redoBookings,
 };
