@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "bun test src",
     "test:e2e": "playwright test",
+    "screenshots": "playwright test --config e2e/screenshots.config.ts",
     "check": "tsc --noEmit && tsc --noEmit -p e2e && effect-language-service diagnostics --project tsconfig.json"
   },
   "dependencies": {
