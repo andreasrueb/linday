@@ -8,15 +8,14 @@ import { expect, test } from "./fixtures";
 
 const picture = (name: string) => fileURLToPath(new URL(`../../../docs/${name}.png`, import.meta.url));
 
-/** A moment in the picture's time zone (`timezoneId` in the config). */
-const at = (day: string, time: string) => new Date(`${day}T${time}:00+01:00`);
+/** A moment in the picture's time zone (`timezoneId` in the config): "08:45", or "08:44:50" to the second. */
+const at = (day: string, time: string) => new Date(`${day}T${time.length === 5 ? `${time}:00` : time}+01:00`);
 const MONDAY = "2026-11-23";
 const TUESDAY = "2026-11-24";
 
 interface NewTask {
   readonly title: string;
   readonly estimate: string;
-  readonly labels?: ReadonlyArray<string>;
 }
 
 const driver = (page: Page) => {
@@ -47,7 +46,7 @@ const driver = (page: Page) => {
       await page.goto("/today");
       await expect(page.getByRole("main").getByText("done by")).toBeVisible();
     },
-    /** New tasks, planned for today or left in the backlog, then their estimates and labels. */
+    /** New tasks, planned for today or left in the backlog, then their estimates. */
     create: async (tasks: ReadonlyArray<NewTask>, where: "today" | "backlog") => {
       // Right after a load the shortcut may not listen yet.
       await expect(async () => {
@@ -61,7 +60,7 @@ const driver = (page: Page) => {
       }
       await page.keyboard.press("Escape");
       await expect(palette).toBeHidden();
-      for (const { title, estimate, labels = [] } of tasks) {
+      for (const { title, estimate } of tasks) {
         await actionsOf(title);
         await input.fill("Set estimate");
         await page.keyboard.press("Enter");
@@ -69,38 +68,7 @@ const driver = (page: Page) => {
         await expect(selected).toContainText(estimate);
         await page.keyboard.press("Enter");
         await expect(palette).toBeHidden();
-        if (labels.length === 0) continue;
-        await actionsOf(title);
-        await input.fill("Set label");
-        await page.keyboard.press("Enter");
-        for (const label of labels) {
-          await input.fill(label);
-          await expect(selected).toContainText(label);
-          await page.keyboard.press("Enter");
-          await expect(selected.getByRole("img", { name: "current" })).toBeVisible();
-        }
-        // Back a page at a time until it closes.
-        await expect(async () => {
-          await page.keyboard.press("Escape");
-          await expect(palette).toBeHidden({ timeout: 500 });
-        }).toPass();
       }
-    },
-    /** A label is made on a task's page; the palette then offers it for every task. */
-    makeLabel: async (title: string, label: string, color: number) => {
-      const main = page.getByRole("main");
-      await main.getByText(title).click();
-      await expect(page).toHaveURL(/\/todo\//);
-      await main.getByRole("button", { name: /Add label|\d labels?/ }).click();
-      const name = page.getByPlaceholder("New label...");
-      await name.fill(label);
-      await name.locator("xpath=../following-sibling::div").getByRole("button").nth(color).click();
-      await name.press("Enter");
-      await expect(main.getByRole("button", { name: /\d labels?/ })).toBeVisible();
-      await page.keyboard.press("Escape");
-      await expect(name).toBeHidden();
-      await main.getByRole("button", { name: "Back", exact: true }).click();
-      await expect(page).toHaveURL(/\/today$/);
     },
     /** Starts the timer on a task; the one running before stops. */
     start: async (title: string) => {
@@ -136,18 +104,151 @@ const settle = async (page: Page) => {
   await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
 };
 
-test("Today and Review", async ({ page }) => {
+/** The task whose finish opens the gap in the day's chart, named in the picture. */
+const OVERRUN = { title: "Export invoices as CSV", estimate: "1h", estimateMinutes: 60 };
+
+/**
+ * Names the lines of the open day's chart. The app draws none of this: the labels are added to the
+ * chart's own SVG for the picture, placed and worded from the lines as drawn (their points, and
+ * the minutes axis for the scale), so they follow the data and the layout.
+ */
+const labelChart = (page: Page, overrun: { readonly title: string; readonly estimateMinutes: number }) =>
+  page
+    .getByRole("main")
+    .locator('svg[role="img"]')
+    .first()
+    .evaluate((svg, task) => {
+      const NS = "http://www.w3.org/2000/svg";
+      const TRACKED = "#5E6AD2";
+      const EARNED = "#F59E0B";
+      const plot = svg.querySelector(":scope > g");
+      if (plot === null) throw new Error("the chart has no plot");
+      const paths = [...plot.querySelectorAll(":scope > path")];
+      const pointsOf = (path: Element | undefined) =>
+        [...(path?.getAttribute("d") ?? "").matchAll(/[ML](-?[\d.]+),(-?[\d.]+)/g)].map((m) => ({
+          x: Number(m[1]),
+          y: Number(m[2]),
+        }));
+      const drawn = (stroke: string, dashed: boolean) =>
+        pointsOf(
+          paths.find((path) => path.getAttribute("stroke") === stroke && path.hasAttribute("stroke-dasharray") === dashed),
+        );
+      const tracked = drawn(TRACKED, false);
+      const earned = drawn(EARNED, false);
+      const average = drawn(TRACKED, true);
+      const trackedEnd = tracked.at(-1);
+      const earnedEnd = earned.at(-1);
+      if (trackedEnd === undefined || earnedEnd === undefined) throw new Error("the chart has no lines to name");
+
+      // The minutes axis: its labels sit 3 below their tick, "0h" at the bottom and the highest at the top.
+      const ticks = [...plot.querySelectorAll('text[text-anchor="end"]')]
+        .map((text) => ({ minutes: Number.parseInt(text.textContent ?? "", 10) * 60, y: Number(text.getAttribute("y")) - 3 }))
+        .sort((a, b) => a.minutes - b.minutes);
+      const zero = ticks[0];
+      const top = ticks.at(-1);
+      if (zero === undefined || top === undefined || top.minutes === zero.minutes)
+        throw new Error("the chart has no minutes axis");
+      const minutesPerPixel = (top.minutes - zero.minutes) / (zero.y - top.y);
+      const minutesAt = (y: number) => Math.round((zero.y - y) * minutesPerPixel);
+      const duration = (minutes: number) => {
+        const hours = Math.floor(minutes / 60);
+        const rest = minutes % 60;
+        return hours === 0 ? `${rest}m` : rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
+      };
+
+      const layer = document.createElementNS(NS, "g");
+      layer.setAttribute("font-family", "Inter, system-ui, sans-serif");
+      layer.setAttribute("font-size", "11");
+      layer.setAttribute("font-weight", "500");
+      const text = (at: { x: number; y: number }, fill: string, anchor: "start" | "end", ...lines: ReadonlyArray<string>) => {
+        const element = document.createElementNS(NS, "text");
+        element.setAttribute("x", String(at.x));
+        element.setAttribute("y", String(at.y));
+        element.setAttribute("fill", fill);
+        element.setAttribute("text-anchor", anchor);
+        // A white edge keeps it readable where it crosses a line.
+        element.setAttribute("stroke", "#FFFFFF");
+        element.setAttribute("stroke-width", "3");
+        element.setAttribute("stroke-linejoin", "round");
+        element.setAttribute("paint-order", "stroke");
+        lines.forEach((line, i) => {
+          const span = document.createElementNS(NS, "tspan");
+          span.setAttribute("x", String(at.x));
+          span.setAttribute("dy", i === 0 ? "0" : "13");
+          span.textContent = line;
+          element.append(span);
+        });
+        layer.append(element);
+      };
+      const stroke = (d: string, color: string) => {
+        const path = document.createElementNS(NS, "path");
+        path.setAttribute("d", d);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", color);
+        path.setAttribute("stroke-width", "1");
+        layer.append(path);
+      };
+
+      // Where the two lines end, right of the time now: their names and values, and the gap between them.
+      const NEUTRAL = "#3F3F46";
+      const right = Math.max(trackedEnd.x, earnedEnd.x) + 9;
+      const upper = Math.min(trackedEnd.y, earnedEnd.y);
+      const lower = Math.max(trackedEnd.y, earnedEnd.y);
+      const gap = minutesAt(trackedEnd.y) - minutesAt(earnedEnd.y);
+      const trackedAbove = trackedEnd.y <= earnedEnd.y;
+      const name = (above: boolean, y: number, label: string, color: string) =>
+        text({ x: right + 8, y: above ? Math.min(y, upper - 2) - 8 : Math.max(y, lower + 2) + 16 }, color, "start", label);
+      name(trackedAbove, trackedEnd.y, `Tracked ${duration(minutesAt(trackedEnd.y))}`, TRACKED);
+      name(!trackedAbove, earnedEnd.y, `Estimates earned ${duration(minutesAt(earnedEnd.y))}`, EARNED);
+      if (Math.abs(gap) >= 5) {
+        stroke(`M${right - 3},${upper}H${right}V${lower}H${right - 3}`, NEUTRAL);
+        text(
+          { x: right + 8, y: (upper + lower) / 2 + 4 },
+          NEUTRAL,
+          "start",
+          `${duration(Math.abs(gap))} ${gap > 0 ? "over" : "under"} the estimates`,
+        );
+      }
+
+      // The finish that cost the most: where the estimates line drops furthest, straight down.
+      let drop: { readonly x: number; readonly from: number; readonly to: number } | undefined;
+      earned.forEach((point, i) => {
+        const before = earned[i - 1];
+        if (before === undefined || Math.abs(before.x - point.x) > 0.01 || point.y <= before.y) return;
+        if (drop === undefined || point.y - before.y > drop.to - drop.from) drop = { x: point.x, from: before.y, to: point.y };
+      });
+      if (drop !== undefined) {
+        const over = minutesAt(drop.from) - minutesAt(drop.to);
+        text(
+          { x: drop.x - 4, y: drop.from - 24 },
+          NEUTRAL,
+          "end",
+          `${task.title} finished:`,
+          `estimated ${duration(task.estimateMinutes)}, took ${duration(task.estimateMinutes + over)}`,
+        );
+      }
+
+      // The dashed line of the recent days, named where it levels off.
+      const last = average.at(-1);
+      const level = average.find((point) => last !== undefined && point.y - last.y < 0.5);
+      if (level !== undefined) text({ x: level.x + 10, y: level.y + 16 }, TRACKED, "start", "Average of recent days");
+
+      plot.append(layer);
+    }, overrun);
+
+test("Review", async ({ page }) => {
   const d = driver(page);
   const main = page.getByRole("main");
   await page.clock.install({ time: at(MONDAY, "08:30") });
 
-  // The balance starts on Monday, so Tuesday's picture has one day in it.
+  // The balance starts on Monday, so Tuesday has a day behind it.
   await page.goto("/cycles");
   await main.getByText("Start fresh today").click();
   await main.getByRole("button", { name: "Start balance" }).click();
   await expect(main.getByLabel("Balance", { exact: true })).toBeVisible();
 
-  // Monday: three tasks, all finished, ten minutes over the day's eight hours.
+  // Monday: three tasks, all finished, ten minutes over the day's eight hours. Tuesday's chart
+  // shows it as the average of the recent days.
   await d.today();
   await d.create(
     [
@@ -157,9 +258,6 @@ test("Today and Review", async ({ page }) => {
     ],
     "today",
   );
-  await d.makeLabel("Set up error tracking", "backend", 0);
-  await d.makeLabel("Fix the flaky checkout test", "billing", 2);
-  await d.makeLabel("Move settings to the new layout", "frontend", 4);
   await d.start("Set up error tracking");
   await d.until(MONDAY, "10:45");
   await d.finish();
@@ -172,55 +270,54 @@ test("Today and Review", async ({ page }) => {
   await d.finish();
 
   // Tuesday, with a backlog behind it.
-  await d.until(TUESDAY, "08:25");
+  await d.until(TUESDAY, "08:40");
   await d.today();
   await d.create(
     [
-      { title: "Fix the login redirect", estimate: "1h", labels: ["frontend"] },
-      { title: "Review the onboarding copy", estimate: "30m" },
-      { title: "Export invoices as CSV", estimate: "3h", labels: ["billing", "backend"] },
-      { title: "Add a dark mode toggle", estimate: "2h", labels: ["frontend"] },
+      { title: "Fix the login redirect", estimate: "1h" },
+      OVERRUN,
       { title: "Update dependencies", estimate: "1h" },
+      { title: "Add a dark mode toggle", estimate: "2h" },
+      { title: "Review the onboarding copy", estimate: "30m" },
       { title: "Write release notes", estimate: "30m" },
     ],
     "today",
   );
   await d.create(
     [
-      { title: "Add keyboard shortcuts to the editor", estimate: "4h", labels: ["frontend"] },
-      { title: "Speed up the search index", estimate: "1d", labels: ["backend"] },
+      { title: "Add keyboard shortcuts to the editor", estimate: "4h" },
+      { title: "Speed up the search index", estimate: "1d" },
       { title: "Clean up unused feature flags", estimate: "2h" },
-      { title: "Send payment reminders by email", estimate: "4h", labels: ["billing"] },
+      { title: "Send payment reminders by email", estimate: "4h" },
     ],
     "backlog",
   );
 
-  await d.until(TUESDAY, "08:30");
+  // The day's story: the first task takes its hour, the second two and a half hours where one was
+  // estimated, the third half of its hour, and the fourth still runs at 14:30. The clock runs on
+  // while the script types, so a timer starts a moment after the time it is sent at: the seconds
+  // given here keep every figure shown (5h tracked, a 45m break, 1h on the running timer) from
+  // falling a second short of its minute.
+  await d.until(TUESDAY, "08:44:50");
   await d.start("Fix the login redirect");
-  await d.until(TUESDAY, "09:50");
+  await d.until(TUESDAY, "09:45");
   await d.finish();
-  await d.start("Review the onboarding copy");
-  await d.until(TUESDAY, "10:15");
+  await d.start(OVERRUN.title);
+  await d.until(TUESDAY, "12:14:50");
   await d.finish();
-  await d.until(TUESDAY, "10:20");
-  await d.start("Export invoices as CSV");
-  await d.until(TUESDAY, "12:40");
-  await d.pause();
-  await d.until(TUESDAY, "13:20");
+  await d.until(TUESDAY, "12:59:55");
+  await d.start("Update dependencies");
+  await d.until(TUESDAY, "13:29:55");
+  await d.finish();
   await d.start("Add a dark mode toggle");
   await page.clock.pauseAt(at(TUESDAY, "14:30"));
-
-  await d.today();
-  await expect(main.getByText("Add a dark mode toggle")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Running timer: Add a dark mode toggle" })).toBeVisible();
-  await settle(page);
-  // Only the part with content: the rest of the window is empty below the cards.
-  await page.screenshot({ path: picture("today"), clip: { x: 0, y: 0, width: 1280, height: 450 } });
 
   await page.goto("/cycles");
   await page.getByRole("button", { name: "Days", exact: true }).click();
   await expect(main.getByText("Current", { exact: true })).toBeVisible();
+  await expect(main.locator('svg[role="img"]').first()).toBeVisible();
   await settle(page);
+  await labelChart(page, OVERRUN);
   await page.screenshot({ path: picture("review"), clip: { x: 0, y: 0, width: 1280, height: 460 } });
 });
 
