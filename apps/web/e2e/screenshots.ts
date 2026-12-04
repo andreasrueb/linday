@@ -4,7 +4,7 @@ import { expect, test } from "./fixtures";
 
 // The README's pictures, taken by `bun run screenshots` (see `screenshots.config.ts`). All of it is
 // invented: a developer's Monday and Tuesday, entered through the UI into an empty database, with
-// the browser's clock moved along so the timers hold real time. The pictures show Tuesday at 14:30.
+// the browser's clock moved along so the timers hold real time. Review shows Tuesday at 16:55, Balance the same day at 14:30.
 
 const picture = (name: string) => fileURLToPath(new URL(`../../../docs/${name}.png`, import.meta.url));
 
@@ -104,20 +104,25 @@ const settle = async (page: Page) => {
   await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
 };
 
-/** The task whose finish opens the gap in the day's chart, named in the picture. */
-const OVERRUN = { title: "Export invoices as CSV", estimate: "1h", estimateMinutes: 60 };
+/** The two finishes the day's chart is about, named in the picture: one well under its estimate, one far over. */
+const UNDER = { title: "Rebuild the invoice export", estimate: "4h", estimateMinutes: 240 };
+const OVER = { title: "Fix the flaky upload test", estimate: "1h", estimateMinutes: 60 };
+interface Finish {
+  readonly title: string;
+  readonly estimateMinutes: number;
+}
 
 /**
  * Names the lines of the open day's chart. The app draws none of this: the labels are added to the
  * chart's own SVG for the picture, placed and worded from the lines as drawn (their points, and
  * the minutes axis for the scale), so they follow the data and the layout.
  */
-const labelChart = (page: Page, overrun: { readonly title: string; readonly estimateMinutes: number }) =>
+const labelChart = (page: Page, finishes: { readonly under: Finish; readonly over: Finish }) =>
   page
     .getByRole("main")
     .locator('svg[role="img"]')
     .first()
-    .evaluate((svg, task) => {
+    .evaluate((svg, { under, over }) => {
       const NS = "http://www.w3.org/2000/svg";
       const TRACKED = "#5E6AD2";
       const EARNED = "#F59E0B";
@@ -190,51 +195,75 @@ const labelChart = (page: Page, overrun: { readonly title: string; readonly esti
       };
 
       // Where the two lines end, right of the time now: their names and values, and the gap between them.
+      // Each sits level with its dot; dots close together push their names apart to make room.
       const NEUTRAL = "#3F3F46";
+      const LINE = 15;
       const right = Math.max(trackedEnd.x, earnedEnd.x) + 9;
       const upper = Math.min(trackedEnd.y, earnedEnd.y);
       const lower = Math.max(trackedEnd.y, earnedEnd.y);
+      const middle = (upper + lower) / 2;
       const gap = minutesAt(trackedEnd.y) - minutesAt(earnedEnd.y);
+      const hasGap = Math.abs(gap) >= 5;
+      const room = hasGap ? LINE : LINE / 2;
       const trackedAbove = trackedEnd.y <= earnedEnd.y;
-      const name = (above: boolean, y: number, label: string, color: string) =>
-        text({ x: right + 8, y: above ? Math.min(y, upper - 2) - 8 : Math.max(y, lower + 2) + 16 }, color, "start", label);
-      name(trackedAbove, trackedEnd.y, `Tracked ${duration(minutesAt(trackedEnd.y))}`, TRACKED);
-      name(!trackedAbove, earnedEnd.y, `Estimates earned ${duration(minutesAt(earnedEnd.y))}`, EARNED);
-      if (Math.abs(gap) >= 5) {
+      const name = (above: boolean, label: string, color: string) =>
+        text(
+          { x: right + 8, y: (above ? Math.min(upper, middle - room) : Math.max(lower, middle + room)) + 4 },
+          color,
+          "start",
+          label,
+        );
+      name(trackedAbove, `Tracked ${duration(minutesAt(trackedEnd.y))}`, TRACKED);
+      name(!trackedAbove, `Estimates earned ${duration(minutesAt(earnedEnd.y))}`, EARNED);
+      if (hasGap) {
         stroke(`M${right - 3},${upper}H${right}V${lower}H${right - 3}`, NEUTRAL);
         text(
-          { x: right + 8, y: (upper + lower) / 2 + 4 },
+          { x: right + 8, y: middle + 4 },
           NEUTRAL,
           "start",
           `${duration(Math.abs(gap))} ${gap > 0 ? "over" : "under"} the estimates`,
         );
       }
 
-      // The finish that cost the most: where the estimates line drops furthest, straight down.
-      let drop: { readonly x: number; readonly from: number; readonly to: number } | undefined;
+      // The two finishes that moved the estimates line most, where it goes straight up or down: the
+      // furthest step up (a task done under its estimate) and the furthest drop (one that ran over).
+      // Each is named above the step's upper end, to its left, where no line runs.
+      interface Step {
+        readonly x: number;
+        readonly from: number;
+        readonly to: number;
+      }
+      let up: Step | undefined;
+      let down: Step | undefined;
       earned.forEach((point, i) => {
         const before = earned[i - 1];
-        if (before === undefined || Math.abs(before.x - point.x) > 0.01 || point.y <= before.y) return;
-        if (drop === undefined || point.y - before.y > drop.to - drop.from) drop = { x: point.x, from: before.y, to: point.y };
+        if (before === undefined || Math.abs(before.x - point.x) > 0.01) return;
+        const step = { x: point.x, from: before.y, to: point.y };
+        if (point.y < before.y && (up === undefined || before.y - point.y > up.from - up.to)) up = step;
+        if (point.y > before.y && (down === undefined || point.y - before.y > down.to - down.from)) down = step;
       });
-      if (drop !== undefined) {
-        const over = minutesAt(drop.from) - minutesAt(drop.to);
+      const finished = (step: Step | undefined, task: { readonly title: string; readonly estimateMinutes: number }) => {
+        if (step === undefined) return;
+        // The line moved by the estimate less the time taken.
+        const took = task.estimateMinutes - (minutesAt(step.to) - minutesAt(step.from));
         text(
-          { x: drop.x - 4, y: drop.from - 24 },
+          { x: step.x - 5, y: Math.min(step.from, step.to) - 21 },
           NEUTRAL,
           "end",
-          `${task.title} finished:`,
-          `estimated ${duration(task.estimateMinutes)}, took ${duration(task.estimateMinutes + over)}`,
+          `${task.title}:`,
+          `estimated ${duration(task.estimateMinutes)}, took ${duration(took)}`,
         );
-      }
+      };
+      finished(up, under);
+      finished(down, over);
 
-      // The dashed line of the recent days, named where it levels off.
+      // The dashed line of the recent days, named above where it levels off.
       const last = average.at(-1);
       const level = average.find((point) => last !== undefined && point.y - last.y < 0.5);
-      if (level !== undefined) text({ x: level.x + 10, y: level.y + 16 }, TRACKED, "start", "Average of recent days");
+      if (level !== undefined) text({ x: level.x + 10, y: level.y - 8 }, TRACKED, "start", "Average of recent days");
 
       plot.append(layer);
-    }, overrun);
+    }, finishes);
 
 test("Review", async ({ page }) => {
   const d = driver(page);
@@ -273,14 +302,7 @@ test("Review", async ({ page }) => {
   await d.until(TUESDAY, "08:40");
   await d.today();
   await d.create(
-    [
-      { title: "Fix the login redirect", estimate: "1h" },
-      OVERRUN,
-      { title: "Update dependencies", estimate: "1h" },
-      { title: "Add a dark mode toggle", estimate: "2h" },
-      { title: "Review the onboarding copy", estimate: "30m" },
-      { title: "Write release notes", estimate: "30m" },
-    ],
+    [UNDER, OVER, { title: "Update dependencies", estimate: "1h" }, { title: "Write release notes", estimate: "30m" }],
     "today",
   );
   await d.create(
@@ -293,31 +315,31 @@ test("Review", async ({ page }) => {
     "backlog",
   );
 
-  // The day's story: the first task takes its hour, the second two and a half hours where one was
-  // estimated, the third half of its hour, and the fourth still runs at 14:30. The clock runs on
-  // while the script types, so a timer starts a moment after the time it is sent at: the seconds
-  // given here keep every figure shown (5h tracked, a 45m break, 1h on the running timer) from
-  // falling a second short of its minute.
-  await d.until(TUESDAY, "08:44:50");
-  await d.start("Fix the login redirect");
-  await d.until(TUESDAY, "09:45");
+  // The day's story: a task estimated at four hours is done in two and a half, then one estimated
+  // at an hour takes four and a quarter, with lunch in the middle of it, and a third runs at 16:55.
+  // The clock runs on while the script types, so a timer starts a moment after the time it is sent
+  // at: the seconds given here keep every figure shown (7h 10m tracked, a 45m break, 25m on the
+  // running timer) from falling a second short of its minute.
+  await d.until(TUESDAY, "08:59:50");
+  await d.start(UNDER.title);
+  await d.until(TUESDAY, "11:30");
   await d.finish();
-  await d.start(OVERRUN.title);
-  await d.until(TUESDAY, "12:14:50");
+  await d.start(OVER.title);
+  await d.until(TUESDAY, "12:29:50");
+  await d.pause();
+  await d.until(TUESDAY, "13:14:55");
+  await d.start(OVER.title);
+  await d.until(TUESDAY, "16:29:55");
   await d.finish();
-  await d.until(TUESDAY, "12:59:55");
   await d.start("Update dependencies");
-  await d.until(TUESDAY, "13:29:55");
-  await d.finish();
-  await d.start("Add a dark mode toggle");
-  await page.clock.pauseAt(at(TUESDAY, "14:30"));
+  await page.clock.pauseAt(at(TUESDAY, "16:55"));
 
   await page.goto("/cycles");
   await page.getByRole("button", { name: "Days", exact: true }).click();
   await expect(main.getByText("Current", { exact: true })).toBeVisible();
   await expect(main.locator('svg[role="img"]').first()).toBeVisible();
   await settle(page);
-  await labelChart(page, OVERRUN);
+  await labelChart(page, { under: UNDER, over: OVER });
   await page.screenshot({ path: picture("review"), clip: { x: 0, y: 0, width: 1280, height: 460 } });
 });
 
