@@ -38,6 +38,13 @@
   --color-over: #5E6AD2;
   --color-short: #C8641C;
 
+  /*
+   * A day against its estimates (Review > Days). Time over an estimate takes the balance's short;
+   * estimated progress the green that marks work done, since finishing is what earns it.
+   */
+  --color-over-estimate: var(--color-short);
+  --color-estimated: var(--color-green-600);
+
   /* Sidebar */
   --color-sidebar: #F5F5F5;
   --color-sidebar-foreground: #1B1B1B;
