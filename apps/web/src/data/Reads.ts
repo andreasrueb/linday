@@ -121,6 +121,8 @@ export const ChartEntry = Schema.Struct({
   estimateMinutes: Schema.NullOr(Minutes),
   /** The day the task was done, if it is done now. */
   doneDay: Schema.NullOr(Day),
+  /** The time tracked on the task before the entry's day, which counts against its estimate first. */
+  trackedBeforeMs: Schema.Int,
 });
 export type ChartEntry = typeof ChartEntry.Type;
 
@@ -136,8 +138,16 @@ export type WorkedDay = typeof WorkedDay.Type;
 export const Stats = Schema.Struct({ days: Schema.Array(DayStat), running: Schema.NullOr(RunningTimer) });
 export type Stats = typeof Stats.Type;
 
+/** The running timer as a day's chart counts it: with its task's estimate and the time tracked on it before that day. */
+export const ChartRunning = Schema.Struct({
+  ...RunningTimer.fields,
+  estimateMinutes: Schema.NullOr(Minutes),
+  trackedBeforeMs: Schema.Int,
+});
+export type ChartRunning = typeof ChartRunning.Type;
+
 /** A day's entries with their task, and the running timer, for its chart. */
-export const DayChart = Schema.Struct({ entries: Schema.Array(ChartEntry), running: Schema.NullOr(RunningTimer) });
+export const DayChart = Schema.Struct({ entries: Schema.Array(ChartEntry), running: Schema.NullOr(ChartRunning) });
 export type DayChart = typeof DayChart.Type;
 
 /**
@@ -400,18 +410,31 @@ export class Reads extends Context.Service<
         execute: () => sql`
           SELECT id AS task_id, title, running_since_ms FROM tasks WHERE running_since_ms IS NOT NULL`,
       });
+      /** An entry's `trackedBeforeMs`: its task's time on the days before the entry's. */
+      const trackedBefore = sql.literal(
+        "(SELECT COALESCE(SUM(p.duration_ms), 0) FROM time_entries p WHERE p.task_id = e.task_id AND p.day < e.day) AS tracked_before_ms",
+      );
       const chartEntries = findAll({
         Request: Day,
         Result: ChartEntry,
         execute: (day) => sql`
-          SELECT e.*, t.title, t.estimate_minutes, t.done_day FROM time_entries e JOIN tasks t ON t.id = e.task_id
+          SELECT e.*, t.title, t.estimate_minutes, t.done_day, ${trackedBefore} FROM time_entries e JOIN tasks t ON t.id = e.task_id
           WHERE e.day = ${day} ORDER BY e.started_at_ms, e.id`,
+      });
+      const chartRunning = findOne({
+        Request: Day,
+        Result: ChartRunning,
+        execute: (day) => sql`
+          SELECT t.id AS task_id, t.title, t.running_since_ms, t.estimate_minutes,
+                 (SELECT COALESCE(SUM(p.duration_ms), 0) FROM time_entries p WHERE p.task_id = t.id AND p.day < ${day})
+                   AS tracked_before_ms
+          FROM tasks t WHERE t.running_since_ms IS NOT NULL`,
       });
       const recentChartEntries = findAll({
         Request: Schema.Struct({ day: Day, limit: Schema.Int }),
         Result: ChartEntry,
         execute: ({ day, limit }) => sql`
-          SELECT e.*, t.title, t.estimate_minutes, t.done_day FROM time_entries e JOIN tasks t ON t.id = e.task_id
+          SELECT e.*, t.title, t.estimate_minutes, t.done_day, ${trackedBefore} FROM time_entries e JOIN tasks t ON t.id = e.task_id
           WHERE e.day IN (SELECT DISTINCT day FROM time_entries WHERE day < ${day} ORDER BY day DESC LIMIT ${limit})
           ORDER BY e.day, e.started_at_ms, e.id`,
       });
@@ -541,7 +564,7 @@ export class Reads extends Context.Service<
         }, snapshot),
         dayChart: Effect.fn("Reads.dayChart")(function* (day: string) {
           const entries = yield* chartEntries(day);
-          return { entries, running: Option.getOrNull(yield* runningTimer()) };
+          return { entries, running: Option.getOrNull(yield* chartRunning(day)) };
         }, snapshot),
         recentEntries: Effect.fn("Reads.recentEntries")(function* (day: string, limit = 7) {
           return yield* recentChartEntries({ day, limit });

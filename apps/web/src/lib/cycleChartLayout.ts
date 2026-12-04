@@ -1,6 +1,6 @@
 import { isInterval, startOfDay, type WorkdayPlan } from "@linday/shared";
 import type * as DateTime from "effect/DateTime";
-import type { ChartEntry, RunningTimer } from "@/data/Reads";
+import type { ChartEntry, ChartRunning } from "@/data/Reads";
 import { formatHours, formatTimeOfDay } from "@/lib/schedule";
 import { linearTicks } from "./chartScale";
 import type { PlotEntry, Point } from "./cycleChartMath";
@@ -14,9 +14,11 @@ import type { PlotEntry, Point } from "./cycleChartMath";
 export const CHART_HEIGHT = 208;
 export const MARGIN = { top: 16, right: 12, bottom: 32, left: 36 } as const;
 
-/** The hours the chart spans at least: 6am to 11pm. */
-export const DAY_START = 6;
-const DAY_END = 23;
+/** The hours kept right of the lines' end for their readout. */
+const READOUT_ROOM = 1.5;
+
+/** The hours of a day without hours, before the margin: 9 to 5. */
+const PLAIN_DAY = { startHour: 9, endHour: 17 } as const;
 
 interface ChartBounds {
   readonly minHour: number;
@@ -26,32 +28,78 @@ interface ChartBounds {
 }
 
 /**
- * The hours and minutes the chart spans: 6am to 11pm, widened by an earlier
- * usual start and by work (or, today, the time) past the end; at least 10
- * hours high and two hours above the day's hours, for overtime.
+ * The hours and minutes the chart spans. Across: the working day (9 to 5 on
+ * a day without hours) with an hour either side, in whole hours, widened to
+ * any tracked time and, today, the time now, with an hour and a half right
+ * of where the lines end for their readout; never past midnight either way.
+ * Up: at least 10 hours and two hours above the day's hours, for overtime,
+ * and every line.
  */
 export const chartBounds = (input: {
-  readonly todayCurve: ReadonlyArray<Point>;
-  readonly earnedCurve: ReadonlyArray<Point>;
+  readonly tracked: ReadonlyArray<Point>;
+  readonly estimated: ReadonlyArray<Point>;
   readonly avgCurve: ReadonlyArray<Point>;
   readonly isToday: boolean;
   readonly nowHour: number;
-  /** The hour the day usually starts at, `DAY_START` on a day without hours. */
-  readonly planStartHour: number;
-  readonly targetMinutes: number;
+  readonly plan: WorkdayPlan | null;
 }): ChartBounds => {
-  const { todayCurve, earnedCurve, avgCurve } = input;
-  const minHour = Math.min(DAY_START, input.planStartHour);
-  let maxHour = DAY_END;
-  for (const p of todayCurve) maxHour = Math.max(maxHour, Math.ceil(p.x));
-  for (const p of earnedCurve) maxHour = Math.max(maxHour, Math.ceil(p.x));
-  if (input.isToday) maxHour = Math.max(maxHour, Math.ceil(input.nowHour));
+  const { tracked, estimated, avgCurve, plan } = input;
+  const startHour = plan === null ? PLAIN_DAY.startHour : plan.startMinutes / 60;
+  const endHour = plan === null ? PLAIN_DAY.endHour : plan.endMinutes / 60;
+  let minHour = Math.floor(startHour) - 1;
+  let maxHour = Math.ceil(endHour) + 1;
+  for (const p of tracked) minHour = Math.min(minHour, Math.floor(p.x));
+  const end = Math.max(tracked.at(-1)?.x ?? Number.NEGATIVE_INFINITY, input.isToday ? input.nowHour : Number.NEGATIVE_INFINITY);
+  if (end > Number.NEGATIVE_INFINITY) maxHour = Math.max(maxHour, Math.ceil(end + READOUT_ROOM));
 
-  let maxMinutes = Math.max(10 * 60, input.targetMinutes + 120);
-  for (const p of todayCurve) maxMinutes = Math.max(maxMinutes, p.y);
-  for (const p of earnedCurve) maxMinutes = Math.max(maxMinutes, p.y);
-  for (const p of avgCurve) maxMinutes = Math.max(maxMinutes, p.y);
-  return { minHour, maxHour, maxMinutes: Math.ceil(maxMinutes / 60) * 60 };
+  const targetMinutes = plan?.targetMinutes ?? 0;
+  let maxMinutes = Math.max(10 * 60, targetMinutes + 120);
+  for (const p of [...tracked, ...estimated, ...avgCurve]) maxMinutes = Math.max(maxMinutes, p.y);
+  return { minHour: Math.max(0, minHour), maxHour: Math.min(24, maxHour), maxMinutes: Math.ceil(maxMinutes / 60) * 60 };
+};
+
+/** The space of one line of the readout at the lines' ends. */
+export const READOUT_LINE = 14;
+
+/**
+ * Where the readout at the lines' ends goes: its lines' baselines (tracked,
+ * the difference between, estimated), level with their line's end where
+ * there is room, else pushed apart around the middle; and its side, right
+ * of the ends unless `width` pixels do not fit before the plot's edge.
+ */
+export const readoutPlacement = (input: {
+  readonly endX: number;
+  readonly trackedY: number;
+  readonly estimatedY: number;
+  readonly innerWidth: number;
+  readonly innerHeight: number;
+  readonly width: number;
+}): {
+  readonly x: number;
+  readonly anchor: "start" | "end";
+  readonly trackedY: number;
+  readonly differenceY: number;
+  readonly estimatedY: number;
+} => {
+  const GAP = 8;
+  const right = input.endX + GAP + input.width <= input.innerWidth;
+  const trackedAbove = input.trackedY <= input.estimatedY;
+  const top = Math.min(input.trackedY, input.estimatedY);
+  const bottom = Math.max(input.trackedY, input.estimatedY);
+  const middle = (top + bottom) / 2;
+  // Three lines: the upper end's name, the difference, the lower end's name.
+  const upper = Math.max(READOUT_LINE / 2, Math.min(top, middle - READOUT_LINE));
+  const lower = Math.min(input.innerHeight - 2, Math.max(bottom, upper + 2 * READOUT_LINE));
+  const difference = (upper + lower) / 2;
+  // Baselines sit a third of a line below the point they name.
+  const base = (y: number) => y + 4;
+  return {
+    x: right ? input.endX + GAP : input.endX - GAP,
+    anchor: right ? "start" : "end",
+    trackedY: base(trackedAbove ? upper : lower),
+    differenceY: base(difference),
+    estimatedY: base(trackedAbove ? lower : upper),
+  };
 };
 
 /** The ticks of the minutes axis: every two hours from 0. */
@@ -83,6 +131,10 @@ export const describePlan = (plan: WorkdayPlan | null): string => {
   return `Tracked time against ${formatHours(plan.targetMinutes)}, ${formatTimeOfDay(plan.startMinutes)} to ${formatTimeOfDay(plan.endMinutes % 1440)}${pause}`;
 };
 
+/** A task's time on the entries' day without a time of day: it used its estimate before the time on the clock. */
+const unplacedMinutes = (entries: ReadonlyArray<ChartEntry>, taskId: string, day: string): number =>
+  entries.reduce((sum, e) => (e.taskId === taskId && e.day === day && !isInterval(e) ? sum + e.durationMs / 60_000 : sum), 0);
+
 /** Interval entries as the chart plots them; duration-only time has no place on a clock axis. */
 export const toPlotEntries = (entries: ReadonlyArray<ChartEntry>): Array<PlotEntry> =>
   entries.flatMap((entry) =>
@@ -92,6 +144,7 @@ export const toPlotEntries = (entries: ReadonlyArray<ChartEntry>): Array<PlotEnt
             taskId: entry.taskId,
             done: entry.doneDay === entry.day,
             estimateMinutes: entry.estimateMinutes,
+            estimateUsedMinutes: entry.trackedBeforeMs / 60_000 + unplacedMinutes(entries, entry.taskId, entry.day),
             startedAtMs: entry.startedAtMs,
             endedAtMs: entry.endedAtMs,
           },
@@ -100,17 +153,24 @@ export const toPlotEntries = (entries: ReadonlyArray<ChartEntry>): Array<PlotEnt
   );
 
 /**
- * The running segment's part on `day`, as an open entry. None when it started
- * on an earlier day: it stopped at that day's midnight.
+ * The running segment's part on `day`, as an open entry, with its task's
+ * estimate. None when it started on an earlier day: it stopped at that day's
+ * midnight.
  */
-export const runningEntry = (running: RunningTimer | null, day: string, zone: DateTime.TimeZone): Array<PlotEntry> =>
+export const runningEntry = (
+  running: ChartRunning | null,
+  day: string,
+  zone: DateTime.TimeZone,
+  entries: ReadonlyArray<ChartEntry>,
+): Array<PlotEntry> =>
   running === null || running.runningSinceMs < startOfDay(day, zone)
     ? []
     : [
         {
           taskId: running.taskId,
           done: false,
-          estimateMinutes: null,
+          estimateMinutes: running.estimateMinutes,
+          estimateUsedMinutes: running.trackedBeforeMs / 60_000 + unplacedMinutes(entries, running.taskId, day),
           startedAtMs: running.runningSinceMs,
           endedAtMs: null,
         },

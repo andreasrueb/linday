@@ -309,26 +309,66 @@ test("statistics count plans, worked time and completions per day, with the runn
   expect(statements).toHaveLength(2);
 });
 
-test("a day's chart has its entries with task titles and the running timer; earlier days come separately", async () => {
+test("a day's chart has its entries with task titles and the time before the day, and the running timer with its estimate", async () => {
   const result = await runTest(
     Effect.gen(function* () {
       yield* seed;
+      // The running task gets an estimate and 45 minutes on the day before.
+      yield* run([{ _tag: "UpdateTask", taskId: "b", estimateMinutes: 90 }]);
+      yield* run(
+        [
+          {
+            _tag: "AddTimeEntry",
+            id: "everhour:2",
+            taskId: "b",
+            time: { _tag: "Duration", day: "2026-11-02", durationMs: minutes(45) },
+          },
+        ],
+        everhour,
+      );
       const reads = yield* Reads;
-      return { chart: yield* reads.dayChart("2026-11-03"), recent: yield* reads.recentEntries("2026-11-03") };
+      const { result: chart, statements } = yield* countStatements(reads.dayChart("2026-11-03"));
+      return {
+        chart,
+        statements,
+        earlier: yield* reads.dayChart("2026-11-02"),
+        recent: yield* reads.recentEntries("2026-11-03"),
+      };
     }),
   );
   expect({
-    entries: result.chart.entries.map((e) => [e.title, e.startedAtMs, e.durationMs]),
-    running: result.chart.running?.taskId,
-    recent: result.recent.map((e) => [e.title, e.day, e.durationMs]),
+    entries: result.chart.entries.map((e) => [e.title, e.startedAtMs, e.durationMs, e.trackedBeforeMs]),
+    running: result.chart.running,
+    // Seen from the day before, nothing came earlier. Bug caught: the task's whole time counted as before.
+    earlier: [result.earlier.entries.map((e) => [e.title, e.trackedBeforeMs]), result.earlier.running?.trackedBeforeMs],
+    recent: result.recent.map((e) => [e.title, e.day, e.durationMs, e.trackedBeforeMs]),
   }).toEqual({
     entries: [
-      ["Review", null, minutes(30)],
-      ["Write", ms("2026-11-03T09:00"), minutes(30)],
+      // Bug caught: the time before the day missing, or the day's own time counted in it.
+      ["Review", null, minutes(30), minutes(45)],
+      ["Write", ms("2026-11-03T09:00"), minutes(30), minutes(60)],
     ],
-    running: "b",
-    recent: [["Write", "2026-11-02", minutes(60)]],
+    running: {
+      taskId: "b",
+      title: "Review",
+      runningSinceMs: ms("2026-11-03T11:00"),
+      estimateMinutes: 90,
+      trackedBeforeMs: minutes(45),
+    },
+    earlier: [
+      [
+        ["Review", 0],
+        ["Write", 0],
+      ],
+      0,
+    ],
+    recent: [
+      ["Review", "2026-11-02", minutes(45), 0],
+      ["Write", "2026-11-02", minutes(60), 0],
+    ],
   });
+  // Still one statement for the entries and one for the timer.
+  expect(result.statements).toHaveLength(2);
 });
 
 test("the palette lists every task with the first day from today on that shows it", async () => {
