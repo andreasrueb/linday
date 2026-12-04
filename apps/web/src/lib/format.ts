@@ -94,10 +94,12 @@ export function formatMinutes(seconds: number): string {
   return seconds < 60 ? "0m" : formatDuration(seconds - (seconds % 60));
 }
 
-/** An estimate, e.g. "45m", "2h" or "1d" for a working day of `workdayMinutes`. */
+/**
+ * An estimate, or what is left of one, e.g. "45m", "2h", "1h 16m", or "1d" for
+ * a working day of `workdayMinutes`.
+ */
 export function formatEstimate(minutes: number | null, workdayMinutes: number): string {
   if (minutes === null) return "—";
-  if (minutes < 60) return `${minutes}m`;
   if (minutes === workdayMinutes) return "1d";
-  return `${minutes / 60}h`;
+  return formatMinutes(minutes * 60);
 }
