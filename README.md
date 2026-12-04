@@ -8,17 +8,10 @@ the tool I plan my work week with.
 
 Inspired by Linear's cycles, with one difference: a cycle lasts a day.
 
-The violet line is the time you tracked. The green line is your estimated
-progress: it rises with the work until a task's estimate is used up, then stays
-flat. Finishing a task early lifts it to the full estimate with a dashed green
-step. While a task runs over, the tracked line turns orange, and the shaded gap
-is how far off the day is.
-
-In this day, a 4h task was done in 2h 30m, which puts the day 1h 30m ahead. The
-next one looked like an hour and took 4h 15m: the green line goes flat at half
-past twelve and the tracked time crosses it mid-afternoon. The strip under the
-chart places each task and break on the clock, and the rows below name each task
-with its estimate and what it took.
+Tracked time runs in violet against estimated progress in green — stepping up
+when a task finishes early and going flat once an estimate runs out, while the
+tracked line turns orange. The strip and rows below show each task on the clock
+and how close the estimate was.
 
 - **Plan and track**: a list for today, a backlog, one running timer, a menu bar item
 - **Estimates**: tracked time against what you estimated, per task and per day
