@@ -19,14 +19,15 @@ Inspired by Linear's cycles, with one difference: a cycle lasts a day.
 
 ![A day's chart: tracked time against estimates](docs/review.png)
 
-The violet line is the time you tracked. The orange line is the same day counted
-in estimates: whenever you finish a task, it moves to what you estimated for it.
-The gap between them is how far off your estimates were.
+The violet line is the time you tracked. The green line is your estimated
+progress: it rises with the work until a task's estimate is used up, then stays
+flat. Finishing a task early lifts it to the full estimate. While a task runs over,
+the tracked line turns orange, and the shaded gap is how far off the day is.
 
-In this day, the first task was estimated at 4h and done in 2h 30m, which lifts
-the orange line 1h 30m above the tracked time. The second looked like an hour and
-took 4h 15m, which drops it by 3h 15m. By the end of the afternoon, 7h 10m are
-tracked for 5h 25m of estimates. The dashed line is the average of recent days.
+In this day, a 4h task was done in 2h 30m, which puts the day 1h 30m ahead. The
+next one looked like an hour and took 4h 15m: the green line goes flat at half
+past twelve and the tracked time crosses it mid-afternoon. The rows below name
+each task with its estimate and what it took.
 
 ## Install
 
