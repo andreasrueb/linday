@@ -15,6 +15,7 @@
     "test": "bun run --cwd packages/shared test && bun run --cwd apps/web test && bun run --cwd apps/desktop test",
     "test:e2e": "bun run --cwd apps/web test:e2e",
     "test:e2e:desktop": "bun run --cwd apps/desktop test:e2e",
+    "demo": "bun run --cwd apps/web demo",
     "screenshots": "bun run --cwd apps/web screenshots",
     "check": "bun run --cwd apps/web check && bun run --cwd packages/shared check && bun run --cwd apps/desktop check",
     "lint": "biome lint .",
