@@ -27,7 +27,6 @@ test("Review", async ({ page }) => {
   await page.clock.pauseAt(at(TUESDAY, "16:55"));
 
   await page.goto("/cycles");
-  await page.getByRole("button", { name: "Days", exact: true }).click();
   await expect(main.getByText("Current", { exact: true })).toBeVisible();
   const chart = main.locator('svg[role="img"]').first();
   await expect(chart).toBeVisible();
@@ -57,6 +56,7 @@ test("Balance", async ({ page }) => {
   await addVacation(page);
 
   await page.goto("/cycles");
+  await main.getByRole("button", { name: "Balance", exact: true }).click();
   await expect(main.getByRole("region", { name: "Balance over time" })).toBeVisible();
   await settle(page);
   await page.screenshot({ path: picture("balance"), clip: { x: 0, y: 0, width: 1280, height: 680 } });

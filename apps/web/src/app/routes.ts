@@ -19,6 +19,8 @@ export const AppRoute = Route.union({
   Backlog: Route.make("/backlog"),
   /** The "Review" tab: the balance, or the timeline of days; at its first name's path, so links keep working. */
   Review: Route.make("/cycles"),
+  /** Review with the balance shown: where the balance on Today and Week links to. Redirects to Review. */
+  Balance: Route.make("/cycles/balance"),
   Task: Route.make("/todo/:id", { params: { id: Schema.String } }),
   Settings: Route.make("/settings"),
   NotFound: Route.make("/*"),

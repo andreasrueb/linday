@@ -87,7 +87,7 @@ const balanceChipView = BalanceChipDef.view((h, { open }) => {
                 h.dd.class("text-right tabular-nums").children(formatBalance(balance + Math.max(0, todayMinutes))),
               ),
             h.a
-              .attr("href", AppRoute.print(AppRoute.Review()))
+              .attr("href", AppRoute.print(AppRoute.Balance()))
               .class("mt-2 inline-block text-primary hover:underline")
               .children("Open in Review"),
           ],

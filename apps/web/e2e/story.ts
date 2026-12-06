@@ -111,6 +111,7 @@ export const settle = async (page: Page) => {
 export const startBalance = async (page: Page) => {
   const main = page.getByRole("main");
   await page.goto("/cycles");
+  await main.getByRole("button", { name: "Balance", exact: true }).click();
   await main.getByText("Start fresh today").click();
   await main.getByRole("button", { name: "Start balance" }).click();
   await expect(main.getByLabel("Balance", { exact: true })).toBeVisible();

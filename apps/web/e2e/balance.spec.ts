@@ -8,6 +8,7 @@ test("a balance started and corrected in the UI is still there after a reload", 
   await page.clock.install({ time: new Date(2026, 10, 2, 9, 0) });
   await page.goto("/cycles");
   const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Balance", exact: true }).click();
   await main.getByText("Start fresh today").click();
   await main.getByRole("button", { name: "Start balance" }).click();
   await expect(main.getByLabel("Balance", { exact: true })).toHaveText("0heven");
@@ -24,6 +25,9 @@ test("a balance started and corrected in the UI is still there after a reload", 
   // Saved, not only shown: after a reload the correction is listed and the balance counts it.
   await page.reload();
   await expect(corrections).toContainText("Agreed with HR+2h");
-  await page.getByRole("link", { name: "Review", exact: true }).click();
+  // The balance above the week leads to it in Review, which opens on the days otherwise.
+  await page.getByRole("link", { name: "Week", exact: true }).click();
+  await main.getByRole("link", { name: /^Balance/ }).click();
   await expect(main.getByLabel("Balance", { exact: true })).toHaveText("+2hover");
+  await expect(page).toHaveURL(/\/cycles$/);
 });

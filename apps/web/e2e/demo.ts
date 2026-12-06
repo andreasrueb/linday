@@ -78,13 +78,14 @@ test("demo", async ({ baseURL }) => {
     await shown.goto("/cycles");
     if (CHECK) {
       const main = shown.getByRole("main");
-      await expect(main.getByRole("region", { name: "Balance over time" })).toBeVisible();
-      await shown.getByRole("button", { name: "Days", exact: true }).click();
+      // Review opens on the days.
       const tasks = main.getByRole("list", { name: "Tasks" }).first();
       for (const title of [UNDER.title, OVER.title, RUNNING.title]) {
         await expect(tasks.getByRole("listitem", { name: title })).toBeVisible();
       }
       await expect(main.getByText("Yesterday", { exact: true })).toBeVisible();
+      await main.getByRole("button", { name: "Balance", exact: true }).click();
+      await expect(main.getByRole("region", { name: "Balance over time" })).toBeVisible();
       await context.close();
       expect(errors, "uncaught exceptions and console errors").toEqual([]);
       process.stdout.write("\nlinday demo check passed: the invented data fills and shows after a restart.\n");

@@ -139,6 +139,7 @@ const page = (
         props: { today, mode: reviewMode },
         onEmit: { RequestedMode: ({ mode }) => AppMessage.RequestedReviewMode({ mode }) },
       }),
+    Balance: () => h.text(""),
     Task: ({ params }) => TaskPage(h, { key, props: { id: params.id, today } }),
     Settings: () => SettingsPage(h, { key, props: { today } }),
     NotFound: () =>
@@ -208,6 +209,9 @@ const startDay = StartDay.make().pipe(
 /** `/` shows today's board. */
 const toToday = Router.replace(AppRoute, AppRoute.Today()).pipe(Command.asNoop);
 
+/** The balance's own address shows Review, with the balance chosen. */
+const toReview = Router.replace(AppRoute, AppRoute.Review()).pipe(Command.asNoop);
+
 export const AppNoDeps = AppDef.make({
   init: ($) => {
     const started = $.set({
@@ -215,14 +219,23 @@ export const AppNoDeps = AppDef.make({
       today: null,
       backlogOpen: false,
       backlogView: DEFAULT_VIEW,
-      reviewMode: "balance",
+      reviewMode: $.props.route._tag === "Balance" ? "balance" : "days",
       failure: null,
       dayFailure: null,
     }).run(startDay);
-    return $.props.route._tag === "Index" ? started.run(toToday) : started;
+    return $.props.route._tag === "Index"
+      ? started.run(toToday)
+      : $.props.route._tag === "Balance"
+        ? started.run(toReview)
+        : started;
   },
   update: {
-    ChangedRoute: ($, { route }) => (route._tag === "Index" ? $.evolve({ route }).run(toToday) : $.evolve({ route })),
+    ChangedRoute: ($, { route }) =>
+      route._tag === "Index"
+        ? $.evolve({ route }).run(toToday)
+        : route._tag === "Balance"
+          ? $.evolve({ route, reviewMode: "balance" }).run(toReview)
+          : $.evolve({ route }),
     SucceededStartDay: ($, { today }) => $.evolve({ today, dayFailure: null }),
     // Timers fire late in a background window and during sleep: a new date seen on focus starts the day.
     CompletedReadToday: ($, { today }) => (today === $.model.today ? $.model : $.run(startDay)),

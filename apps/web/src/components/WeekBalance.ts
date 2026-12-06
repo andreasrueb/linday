@@ -30,7 +30,7 @@ export const WeekBalance = <M>(h: Html.H<M>, balance: Balance | null, today: str
             week.length > 1 && ` to ${formatWeekday(last.day)}`,
           ),
     h.a
-      .attr("href", AppRoute.print(AppRoute.Review()))
+      .attr("href", AppRoute.print(AppRoute.Balance()))
       .class("ml-auto tabular-nums hover:text-foreground")
       .children("Balance ", h.b.class("font-semibold text-foreground").children(formatBalance(balance.minutes))),
   );

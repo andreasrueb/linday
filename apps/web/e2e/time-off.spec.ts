@@ -10,6 +10,7 @@ test("a public holiday entered for a past weekday raises the balance by that day
   await page.clock.install({ time: new Date(2026, 10, 4, 9, 0) });
   await page.goto("/cycles");
   const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Balance", exact: true }).click();
   // Counted from Monday: Monday and Tuesday have no time, so 16 hours short.
   await main.getByRole("textbox", { name: "First day" }).fill("2026-11-02");
   await main.getByRole("button", { name: "Start balance" }).click();
@@ -29,5 +30,6 @@ test("a public holiday entered for a past weekday raises the balance by that day
   await page.reload();
   await expect(entries).toContainText("Mon, Nov 2, 2026Public holidayFull day");
   await page.getByRole("link", { name: "Review", exact: true }).click();
+  await main.getByRole("button", { name: "Balance", exact: true }).click();
   await expect(balance).toHaveText("−8hshort");
 });

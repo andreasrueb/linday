@@ -141,7 +141,9 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   plus dated `BalanceCorrection`s (payouts, caps); today joins at midnight. With Everhour connected,
   its day total (`everhour_days`, written by the pull and by `readHistory` for older months) counts
   over linday's own time. `lib/balance.ts` groups the days and finds the days before linday knows
-  the time; screens: Review (Balance | Days), the chip on Today, the line above Week, Settings.
+  the time; screens: Review (Days | Balance, opening on the days; the balance's links go to
+  `AppRoute.Balance`, which shows Review with the balance), the chip on Today, the line above Week,
+  Settings.
 
 - Time off on screen: `lib/timeOff.ts` says a day's time off in words (`dayOffOn`), shown with
   `TimeOffChip` / `TimeOffBadge` (grey on purpose: neither done nor a problem) and the

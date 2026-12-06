@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
 import * as Story from "effect/ui/testing/Story";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -118,5 +119,25 @@ test("story: a day that cannot be started at launch shows the error screen", () 
         failure: { kind: "unknown", reason: "SqlError: disk I/O error" },
         dayFailure: null,
       });
+    }),
+  ));
+
+test("story: the balance's own address opens Review with the balance, and Review opens on the days otherwise", () =>
+  run(
+    Effect.gen(function* () {
+      // Opened at the address the balance on Today and Week links to.
+      const direct = yield* Story.make(AppNoDeps, { route: AppRoute.Balance() });
+      direct.expectExact(StartDay, Router.Replace).resolve(StartDay, MONDAY).loaded("linear", Option.none());
+      expect(direct.pending.map((pending) => pending.command.args)).toEqual([{ route: AppRoute.Review() }]);
+      direct.resolve(Router.Replace, "navigated");
+      expect(direct.model.reviewMode).toBe("balance");
+
+      // Followed from inside the app: the same, whatever Review showed last.
+      const s = yield* started;
+      expect(s.model.reviewMode).toBe("days");
+      s.send(AppMessage.ChangedRoute({ route: AppRoute.Balance() })).expectExact(Router.Replace);
+      expect(s.pending.map((pending) => pending.command.args)).toEqual([{ route: AppRoute.Review() }]);
+      s.resolve(Router.Replace, "navigated").send(AppMessage.ChangedRoute({ route: AppRoute.Review() }));
+      expect([s.model.reviewMode, s.model.route]).toEqual(["balance", AppRoute.Review()]);
     }),
   ));

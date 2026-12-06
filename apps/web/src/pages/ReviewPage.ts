@@ -238,7 +238,7 @@ const ReviewPageDef = Html.component({
   events: ReviewPageEvents,
 });
 
-/** Review: the overtime balance, or the timeline of days with today's opened. */
+/** Review: the timeline of days with today's opened (shown first), or the overtime balance. */
 export const ReviewPage = ReviewPageDef.make({
   init: () => ({}),
   update: { ClickedMode: ($, { mode }) => $.emit(ReviewPageEvents.RequestedMode({ mode })) },
@@ -252,8 +252,8 @@ export const ReviewPage = ReviewPageDef.make({
           label: "Review",
           value: mode,
           options: [
-            ["balance", "Balance"],
             ["days", "Days"],
+            ["balance", "Balance"],
           ],
           onChange: (mode) => ReviewPageMessage.ClickedMode({ mode }),
         }),
