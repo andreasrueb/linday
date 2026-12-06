@@ -161,6 +161,13 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
 - `apps/web/src/components/BacklogFilterBar.ts`: the backlog's search field ("/") and the one
   button holding its sort, grouping and filters, mounted by the backlog list and the drawer, which
   show the same view (the root's `backlogView`). What a view shows is pure and lives in
+- Markdown: a Linear issue's description is Markdown and only read, so the task page draws it with
+  `Markdown` (`ui/Markdown.ts`): Effect's own parser and views (`effect/ui/html/MarkdownParser`,
+  lenient, so HTML and what it does not know stay text) over `parseDescription` (`lib/markdown.ts`),
+  which leaves no picture in the document (a link under its description instead: the window loads
+  no remote image) and no link but `http` and `https` ones (`safeHref`). The user's own description
+  stays plain text in a field that grows with it.
+
   `lib/backlogView.ts`. A drop is judged against the tasks shown (`board/drop.ts`), never against
   the whole backlog.
 

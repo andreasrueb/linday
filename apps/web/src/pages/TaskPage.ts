@@ -24,6 +24,7 @@ import { GetTask, ignoreRefusal, reportRefusal, RunCommand, RunCommands, runIgno
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from "../ui/Breadcrumb";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { Markdown } from "../ui/Markdown";
 import { ArrowLeft, ExternalLink } from "../ui/icons";
 import { Separator } from "../ui/Separator";
 import { Placeholder } from "../ui/Placeholder";
@@ -177,17 +178,19 @@ const taskPageView = TaskPageDef.view((h, model) => {
           ),
         task.labels.length > 0 &&
           h.div.class("mt-3 flex flex-wrap gap-1").children(task.labels.map((label) => LabelBadge(h, label).key(label.id))),
-        h.textarea
-          .attrs({
-            placeholder: fromLinear ? "No description in Linear" : "Add a description...",
-            readonly: fromLinear ? "" : undefined,
-          })
-          .class(
-            "mt-4 min-h-[200px] w-full resize-none border-none bg-transparent text-[13px] leading-relaxed outline-none placeholder:text-muted-foreground/40",
-          )
-          .value(model.description)
-          .on("input", ({ value }) => TaskPageMessage.UpdatedDescription({ description: value }))
-          .on("blur", TaskPageMessage.BlurredDescription()),
+        // Linear's description is Markdown and only read; the user's own is plain text to edit.
+        fromLinear
+          ? model.description.trim() === ""
+            ? h.p.class("mt-4 text-[13px] text-muted-foreground/40").children("No description in Linear")
+            : h.section.attr("aria-label", "Description").class("mt-4").children(Markdown(h, model.description))
+          : h.textarea
+              .attrs({ placeholder: "Add a description..." })
+              .class(
+                "mt-4 min-h-[200px] w-full resize-none border-none bg-transparent text-[13px] leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground/40",
+              )
+              .value(model.description)
+              .on("input", ({ value }) => TaskPageMessage.UpdatedDescription({ description: value }))
+              .on("blur", TaskPageMessage.BlurredDescription()),
         FieldError(h, model.descriptionError),
       ),
       h.div.class("w-64 shrink-0 overflow-y-auto border-l bg-muted/20").children(
