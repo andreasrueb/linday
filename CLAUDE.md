@@ -132,7 +132,13 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   JSON; a pick whose state is gone counts as automatic). While Linear is connected the user creates
   no task: `decide` refuses `CreateTask` from the user (`TasksFromIntegration`, `Ownership.newTasks`
   from a connected descriptor with `ownsNewTasks`); integrations still create theirs, and tasks that
-  exist stay the user's. `LinearApi` tells a wrong key (401), a key without access (403) and a rate
+  exist stay the user's. An issue's estimate becomes the task's time estimate only where the user
+  says what a point is worth in a team (`pointMinutes` in the settings JSON, "One point is" in the
+  card, `lib/linearPoints.ts`): on a listed task that is not done it fills an empty estimate and
+  follows the issue from then on, and an estimate the user changed or took away stays theirs. The
+  link's snapshot keeps the minutes the sync set last (`estimateMinutes`), which is how the two are
+  told apart.
+  `LinearApi` tells a wrong key (401), a key without access (403) and a rate
   limit (429, `Retry-After` or 5 minutes, during which `LinearSync` asks nothing) apart; a failed
   fetch changes nothing.
 
@@ -155,6 +161,13 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
   `timeOff.ts`: Everhour answers with the whole team's, only the user's own rows are read; a read
   that fails changes nothing).
 
+- Markdown: a Linear issue's description is Markdown and only read, so the task page draws it with
+  `Markdown` (`ui/Markdown.ts`): Effect's own parser and views (`effect/ui/html/MarkdownParser`,
+  lenient, so HTML and what it does not know stay text) over `parseDescription` (`lib/markdown.ts`),
+  which leaves no picture in the document (a link under its description instead: the window loads
+  no remote image) and no link but `http` and `https` ones (`safeHref`). The user's own description
+  stays plain text in a field that grows with it.
+
 - `apps/web/src/components/CommandPalette.ts`: the command palette (⌘K, or C for a new task),
   mounted once by `App`. What it computes from typed text (ranking, durations, days) is pure and
   lives in `lib/palette.ts` and `lib/paletteState.ts`, its rows are data (`model/paletteRows.ts`);
@@ -163,13 +176,6 @@ or third-party one: `DateTime` for dates and time zones (no date-fns, no day mat
 - `apps/web/src/components/BacklogFilterBar.ts`: the backlog's search field ("/") and the one
   button holding its sort, grouping and filters, mounted by the backlog list and the drawer, which
   show the same view (the root's `backlogView`). What a view shows is pure and lives in
-- Markdown: a Linear issue's description is Markdown and only read, so the task page draws it with
-  `Markdown` (`ui/Markdown.ts`): Effect's own parser and views (`effect/ui/html/MarkdownParser`,
-  lenient, so HTML and what it does not know stay text) over `parseDescription` (`lib/markdown.ts`),
-  which leaves no picture in the document (a link under its description instead: the window loads
-  no remote image) and no link but `http` and `https` ones (`safeHref`). The user's own description
-  stays plain text in a field that grows with it.
-
   `lib/backlogView.ts`. A drop is judged against the tasks shown (`board/drop.ts`), never against
   the whole backlog.
 

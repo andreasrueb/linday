@@ -7,7 +7,7 @@ import { SecretUnavailable } from "@/data/secrets";
 import { LinearSync } from "@/data/services";
 import { LinearError } from "@/integrations/linear/LinearApi";
 import { LinearConnection, LinearTeamStates, TaskLink } from "@/integrations/linear/LinearSync";
-import { HandOffChoice } from "@/integrations/linear/plan";
+import { HandOffChoice, PointMinutes } from "@/integrations/linear/plan";
 import { liveRead } from "./live";
 
 /** Why Linear could not be reached with the key: a Linear error, or the Keychain refused the key. */
@@ -113,6 +113,19 @@ export class SetLinearHandOff extends Command.Service<SetLinearHandOff>()("data/
       (linear) =>
         ({ teamId, choice }: { readonly teamId: string; readonly choice: HandOffChoice | null }) =>
           linear.setHandOff(teamId, choice),
+    ),
+  );
+}
+
+/** What one point of an issue's estimate is worth in a team, in minutes; `null` for no rule. */
+export class SetLinearPointMinutes extends Command.Service<SetLinearPointMinutes>()("data/SetLinearPointMinutes", {
+  args: { teamId: Schema.String, minutes: Schema.NullOr(PointMinutes.value) },
+}) {
+  static readonly layer = this.toLayer(
+    LinearSync.useSync(
+      (linear) =>
+        ({ teamId, minutes }: { readonly teamId: string; readonly minutes: number | null }) =>
+          linear.setPointMinutes(teamId, minutes),
     ),
   );
 }

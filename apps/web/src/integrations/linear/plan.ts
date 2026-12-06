@@ -26,6 +26,11 @@ import type { LinearIssue, LinearStartedState } from "./LinearApi";
  *   picked, archived or deleted) takes its listed task along if no time was
  *   tracked on it. A task with time stays, still linked and booked, so it
  *   keeps following the issue and Everhour still finds it by its key.
+ * - An issue's estimate becomes the task's time estimate where the user says
+ *   what a point is worth in a team (`PointMinutes`), on tasks in the list
+ *   that are not done. It fills a task without an estimate and follows the
+ *   issue from then on; an estimate the user changed or took away is theirs
+ *   and stays.
  * - An issue out of scope that Everhour has time on is followed by its key
  *   (`planFollow`): its task is booked from the start.
  */
@@ -45,6 +50,11 @@ export const RemoteSnapshot = Schema.Struct({
   phase: Phase,
   estimate: Schema.NullOr(Schema.Number),
   labels: Schema.Array(Schema.String),
+  /**
+   * The task's time estimate as the sync last set it from `estimate`; missing or `null` when it
+   * never did, or when the user changed it since. Tells Linear's estimate from the user's own.
+   */
+  estimateMinutes: Schema.optionalKey(Schema.NullOr(Schema.Int)),
 });
 export type RemoteSnapshot = typeof RemoteSnapshot.Type;
 
@@ -68,6 +78,7 @@ export interface LocalTask {
   /** Time was tracked on it, or its timer runs. */
   readonly tracked: boolean;
   readonly presence: TaskPresence;
+  readonly estimateMinutes: number | null;
 }
 
 /** Write the link with what linday saw of the issue, or remove it with its task. */
@@ -92,6 +103,7 @@ interface SyncInput {
   readonly linkedIssues: ReadonlyArray<LinearIssue>;
   readonly startedStates: ReadonlyArray<LinearStartedState>;
   readonly handOff: HandOffChoices;
+  readonly pointMinutes: PointMinutes;
   readonly links: ReadonlyArray<Link>;
   /** Local tasks by id, for every link and every candidate's task id. */
   readonly tasks: ReadonlyMap<string, LocalTask>;
@@ -135,6 +147,17 @@ export const handOffStateIds = (states: ReadonlyArray<LinearStartedState>, choic
   return ids;
 };
 
+/** What one point of an issue's estimate is worth in minutes, per team id; a team not in it has no rule. */
+export const PointMinutes = Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThan(0)));
+export type PointMinutes = typeof PointMinutes.Type;
+
+/** The issue's estimate in minutes under its team's rule; `null` without a rule or an estimate. */
+export const estimateMinutesOf = (issue: Pick<LinearIssue, "estimate" | "teamId">, pointMinutes: PointMinutes): number | null => {
+  const perPoint = pointMinutes[issue.teamId];
+  if (perPoint === undefined || issue.estimate === null || issue.estimate <= 0) return null;
+  return Math.max(1, Math.round(issue.estimate * perPoint));
+};
+
 /** Mine: assigned to me, or unassigned in a picked team; never when archived. Any state. */
 export const isMine = (issue: LinearIssue, viewerId: string, unassignedTeamIds: ReadonlySet<string>): boolean =>
   !issue.archived && (issue.assigneeId === viewerId || (issue.assigneeId === null && unassignedTeamIds.has(issue.teamId)));
@@ -146,7 +169,7 @@ const phaseOf = (issue: LinearIssue, handOff: ReadonlySet<string>): Phase =>
 
 const titleOf = (issue: LinearIssue) => issue.title.trim() || issue.identifier;
 
-const snapshotOf = (issue: LinearIssue, phase: Phase): RemoteSnapshot => ({
+const snapshotOf = (issue: LinearIssue, phase: Phase, estimateMinutes: number | null = null): RemoteSnapshot => ({
   identifier: issue.identifier,
   url: issue.url,
   title: titleOf(issue),
@@ -155,6 +178,7 @@ const snapshotOf = (issue: LinearIssue, phase: Phase): RemoteSnapshot => ({
   phase,
   estimate: issue.estimate,
   labels: issue.labels,
+  ...(estimateMinutes === null ? {} : { estimateMinutes }),
 });
 
 const sameSnapshot = (a: RemoteSnapshot, b: RemoteSnapshot) =>
@@ -165,15 +189,43 @@ const sameSnapshot = (a: RemoteSnapshot, b: RemoteSnapshot) =>
   a.stateName === b.stateName &&
   a.phase === b.phase &&
   a.estimate === b.estimate &&
+  (a.estimateMinutes ?? null) === (b.estimateMinutes ?? null) &&
   a.labels.length === b.labels.length &&
   a.labels.every((label, i) => label === b.labels[i]);
 
-/** An `UpdateTask` bringing the task's title and description in line with the issue, if they differ. */
-const contentUpdate = (taskId: string, task: LocalTask, issue: LinearIssue): Command[] => {
+/**
+ * The task's estimate after this sync (`minutes`) and the minutes to keep on the link (`from`): what
+ * the sync set last, which stays there once it set one. `wanted` is the issue's estimate in minutes,
+ * `null` when there is none to apply; `before` is what the link holds.
+ *
+ * - The task still has what the sync set: it follows the issue.
+ * - The sync never set one and the task has none: it is filled.
+ * - The task already has what the issue asks for (a backup brought it back without its link): it is
+ *   Linear's again, and nothing is written.
+ * - Anything else is the user's and stays: an estimate they changed, and one they took away.
+ */
+const estimateAfter = (
+  task: Pick<LocalTask, "estimateMinutes">,
+  wanted: number | null,
+  before: number | null,
+): { readonly minutes: number | null; readonly from: number | null } => {
+  if (wanted === null) return { minutes: task.estimateMinutes, from: before };
+  const stillOurs = task.estimateMinutes !== null && task.estimateMinutes === before;
+  const neverSet = task.estimateMinutes === null && before === null;
+  if (stillOurs || neverSet || task.estimateMinutes === wanted) return { minutes: wanted, from: wanted };
+  return { minutes: task.estimateMinutes, from: before };
+};
+
+/**
+ * An `UpdateTask` bringing the task's title and description in line with the issue, and its estimate
+ * to `estimateMinutes` when given, if they differ.
+ */
+const contentUpdate = (taskId: string, task: LocalTask, issue: LinearIssue, estimateMinutes?: number | null): Command[] => {
   const title = titleOf(issue);
   const update = {
     ...(title === task.title ? {} : { title }),
     ...(issue.description === task.description ? {} : { description: issue.description }),
+    ...(estimateMinutes === undefined || estimateMinutes === task.estimateMinutes ? {} : { estimateMinutes }),
   };
   return Object.keys(update).length === 0 ? [] : [{ _tag: "UpdateTask", taskId, ...update }];
 };
@@ -203,11 +255,20 @@ export const planSync = (input: SyncInput): SyncStep[] => {
     if (link === undefined) {
       // Only issues in scope are taken in. The task may exist already, from a backup import.
       if (!candidateIds.has(issue.id)) continue;
-      const commands: Command[] =
-        task === undefined
-          ? [{ _tag: "CreateTask", id: taskId, title: titleOf(issue), description: issue.description }]
-          : contentUpdate(taskId, task, issue);
-      step(commands, put(snapshotOf(issue, phase)));
+      const wanted = estimateMinutesOf(issue, input.pointMinutes);
+      if (task === undefined) {
+        const create: Command = {
+          _tag: "CreateTask",
+          id: taskId,
+          title: titleOf(issue),
+          description: issue.description,
+          ...(wanted === null ? {} : { estimateMinutes: wanted }),
+        };
+        step([create], put(snapshotOf(issue, phase, wanted)));
+        continue;
+      }
+      const estimate = estimateAfter(task, task.status === "done" ? null : wanted, null);
+      step(contentUpdate(taskId, task, issue, estimate.minutes), put(snapshotOf(issue, phase, estimate.from)));
       continue;
     }
 
@@ -221,7 +282,17 @@ export const planSync = (input: SyncInput): SyncStep[] => {
       continue;
     }
 
-    const commands = contentUpdate(taskId, task, issue);
+    // Linear's estimate counts on a task in the list whose issue is open and that is not done after this
+    // sync (one this sync reopens counts, one it finishes does not); elsewhere the estimate stays as it is.
+    const reopens = phase !== link.remote.phase && task.status === "done";
+    const estimate = estimateAfter(
+      task,
+      inScope.has(issue.id) && phase === "open" && (task.status !== "done" || reopens)
+        ? estimateMinutesOf(issue, input.pointMinutes)
+        : null,
+      link.remote.estimateMinutes ?? null,
+    );
+    const commands = contentUpdate(taskId, task, issue, estimate.minutes);
     // In scope: listed. Open but out of scope (someone else's, a backlog status): booked. A finished
     // issue keeps what it was, so its days do not turn into booked time afterwards.
     const presence: TaskPresence | null = inScope.has(issue.id)
@@ -240,7 +311,7 @@ export const planSync = (input: SyncInput): SyncStep[] => {
         commands.push({ _tag: "Reopen", taskId });
       }
     }
-    const remote = snapshotOf(issue, seenPhase);
+    const remote = snapshotOf(issue, seenPhase, estimate.from);
     // A link detached by an earlier version is linked again.
     step(commands, link.state === "linked" && sameSnapshot(remote, link.remote) ? null : put(remote));
   }

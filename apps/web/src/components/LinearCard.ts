@@ -13,11 +13,13 @@ import {
   GetLinearTeams,
   ReloadLinearTeams,
   SetLinearHandOff,
+  SetLinearPointMinutes,
   SetLinearTeams,
   SyncLinear,
 } from "../io/linear";
 import { LinearConnection, type LinearTeamStates } from "@/integrations/linear/LinearSync";
 import { handOffChoiceOf, handOffOptions, handOffSummary, handOffValue } from "@/lib/handOff";
+import { parsePoint, pointSummary, pointText } from "@/lib/linearPoints";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { ApiKeyForm, linearMessage } from "./ApiKeyForm";
@@ -25,7 +27,7 @@ import { ConnectionHeader, DisconnectButton } from "./ConnectionHeader";
 
 // ---------------------------------------------------------------------------
 // Connected: sync, the teams whose unassigned issues are mine, where work
-// ends in each team, disconnect.
+// ends in each team, what a point is worth in each, disconnect.
 // ---------------------------------------------------------------------------
 
 const LinearConnectedMessage = UiSchema.TaggedEnum({
@@ -37,6 +39,9 @@ const LinearConnectedMessage = UiSchema.TaggedEnum({
   SavedTeams: {},
   ChoseHandOff: { teamId: Schema.String, value: Schema.String },
   SavedHandOff: { teamId: Schema.String },
+  TypedPoint: { teamId: Schema.String, value: Schema.String },
+  ChangedPoint: { teamId: Schema.String, value: Schema.String },
+  SavedPoint: { teamId: Schema.String, value: Schema.String },
 });
 export type LinearConnectedMessage = typeof LinearConnectedMessage.Type;
 
@@ -49,14 +54,18 @@ const LinearConnectedDef = Html.component({
     pending: Schema.NullOr(Schema.Array(Schema.String)),
     /** Hand-off values just chosen, by team; shown at once, until the saved choice replaces them. */
     pendingHandOff: Schema.Record(Schema.String, Schema.String),
+    /** What a point is worth as typed, by team; shown until the saved rule replaces it, or while it is refused. */
+    typedPoints: Schema.Record(Schema.String, Schema.String),
+    /** The text refused when its field was left, by team: said so until it is typed over. */
+    refusedPoints: Schema.Record(Schema.String, Schema.String),
   }),
   message: LinearConnectedMessage,
   queries: { teams: { query: GetLinearTeams, args: () => ({}) } },
-  restore: (model) => ({ ...model, pending: null, pendingHandOff: {} }),
+  restore: (model) => ({ ...model, pending: null, pendingHandOff: {}, typedPoints: {}, refusedPoints: {} }),
 });
 
 const LinearConnectedNoDeps = LinearConnectedDef.make({
-  init: () => ({ filter: "", pending: null, pendingHandOff: {} }),
+  init: () => ({ filter: "", pending: null, pendingHandOff: {}, typedPoints: {}, refusedPoints: {} }),
   update: {
     // A sync is a try with Linear too: teams that failed to load are asked for again.
     ClickedSync: ($) =>
@@ -84,8 +93,26 @@ const LinearConnectedNoDeps = LinearConnectedDef.make({
       const { [teamId]: _saved, ...others } = $.model.pendingHandOff;
       return $.evolve({ pendingHandOff: others }).run(SyncLinear.make());
     },
+    TypedPoint: ($, { teamId, value }) => $.evolve({ typedPoints: { ...$.model.typedPoints, [teamId]: value } }),
+    // The field was left or Enter pressed: a rule that reads is saved, one that does not stays as typed.
+    ChangedPoint: ($, { teamId, value }) => {
+      const typedPoints = { ...$.model.typedPoints, [teamId]: value };
+      const parsed = parsePoint(value);
+      if (parsed === "invalid") return $.evolve({ typedPoints, refusedPoints: { ...$.model.refusedPoints, [teamId]: value } });
+      return $.evolve({ typedPoints }).run(
+        SetLinearPointMinutes.make({ teamId, minutes: parsed.minutes }).pipe(
+          Command.map(() => LinearConnectedMessage.SavedPoint({ teamId, value })),
+        ),
+      );
+    },
+    // Synced right away, so tasks without an estimate get theirs now. What was typed since the save stays.
+    SavedPoint: ($, { teamId, value }) => {
+      if ($.model.typedPoints[teamId] !== value) return $.run(SyncLinear.make());
+      const { [teamId]: _saved, ...others } = $.model.typedPoints;
+      return $.evolve({ typedPoints: others }).run(SyncLinear.make());
+    },
   },
-  view: (h, { filter, pending, pendingHandOff }) => {
+  view: (h, { filter, pending, pendingHandOff, typedPoints, refusedPoints }) => {
     const { connection } = h.props;
     const chosen = new Set(pending ?? connection.unassignedTeamIds);
     return h.div.class("mt-3 flex flex-col gap-4").children(
@@ -154,10 +181,71 @@ const LinearConnectedNoDeps = LinearConnectedDef.make({
           ),
           values: (team) => pendingHandOff[team.id] ?? handOffValue(team, connection.handOff?.[team.id]),
         }),
+      AsyncResult.isSuccess(h.queries.teams) &&
+        PointsFieldset(h, {
+          teams: h.queries.teams.value.filter(
+            (team) => filter.trim() === "" || `${team.key} ${team.name}`.toLowerCase().includes(filter.trim().toLowerCase()),
+          ),
+          saved: connection.pointMinutes ?? {},
+          typed: typedPoints,
+          refused: refusedPoints,
+        }),
       DisconnectButton(h, LinearConnectedMessage.ClickedDisconnect()),
     );
   },
 });
+
+/** Per team, what one point of an issue's estimate is worth, which makes it the task's time estimate. */
+const PointsFieldset = (
+  h: Html.H<LinearConnectedMessage>,
+  options: {
+    readonly teams: ReadonlyArray<LinearTeamStates>;
+    readonly saved: Readonly<Record<string, number>>;
+    readonly typed: Readonly<Record<string, string>>;
+    readonly refused: Readonly<Record<string, string>>;
+  },
+) =>
+  h.fieldset.class("flex flex-col gap-2").children(
+    h.legend.class("text-[12px] font-medium text-foreground").children("One point is"),
+    h.p
+      .class("text-[11px] text-muted-foreground")
+      .children(
+        "Say what a point of an issue's estimate is worth, such as 2h or 30m, and its task gets that as its time estimate. An estimate you change or remove yourself stays as you left it. Empty: estimates in Linear are not used.",
+      ),
+    h.div.class("max-h-56 overflow-y-auto rounded border").children(
+      options.teams.map((team) => {
+        const typed = options.typed[team.id];
+        const parsed = typed === undefined ? null : parsePoint(typed);
+        const minutes = parsed === null || parsed === "invalid" ? options.saved[team.id] : (parsed.minutes ?? undefined);
+        // Refused only once the field was left with it, never while it is being typed.
+        const refused = typed !== undefined && options.refused[team.id] === typed;
+        return h.div
+          .key(team.id)
+          .class("flex flex-col gap-1 border-b border-border/50 px-2 py-1.5 text-[12px] last:border-b-0")
+          .children(
+            h.div.class("flex items-center gap-2").children(
+              h.span.class("w-12 shrink-0 font-mono text-[11px] text-muted-foreground").children(team.key),
+              h.span.class("min-w-0 flex-1 truncate").children(team.name),
+              Input(h, { className: "h-7 w-24 text-[12px]" })
+                .attrs({
+                  "aria-label": `One point in ${team.key}`,
+                  placeholder: "Not used",
+                  "aria-invalid": refused ? "true" : undefined,
+                })
+                .value(typed ?? pointText(options.saved[team.id]))
+                .on("input", ({ value }) => LinearConnectedMessage.TypedPoint({ teamId: team.id, value }))
+                .on("change", ({ value }) => LinearConnectedMessage.ChangedPoint({ teamId: team.id, value })),
+            ),
+            refused
+              ? h.p
+                  .attr("role", "alert")
+                  .class("text-[11px] text-destructive")
+                  .children("Enter hours or minutes, such as 2h, 1h 30m or 45m.")
+              : h.p.class("text-[11px] text-muted-foreground").children(pointSummary(minutes)),
+          );
+      }),
+    ),
+  );
 
 /** Per team, the state from which on an issue's task is done, and what that means in words. */
 const HandOffFieldset = (
@@ -204,6 +292,7 @@ const LinearConnected = LinearConnectedNoDeps.pipe(
     ReloadLinearTeams.layer,
     SetLinearTeams.layer,
     SetLinearHandOff.layer,
+    SetLinearPointMinutes.layer,
     SyncLinear.layer,
     DisconnectLinear.layer,
   ]),
@@ -237,7 +326,7 @@ const LinearCardNoDeps = LinearCardDef.make({
         h.p
           .class("mt-1 text-[12px] text-muted-foreground")
           .children(
-            "Your Linear issues show up as tasks. Title and description come from Linear. Linday only reads from Linear and never changes anything there.",
+            "Your Linear issues show up as tasks. Title and description come from Linear, and the estimate if you say what a point is worth. Linday only reads from Linear and never changes anything there.",
           ),
         connection === null
           ? ApiKeyForm(h, {

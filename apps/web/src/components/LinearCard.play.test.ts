@@ -150,3 +150,39 @@ test("play: each team shows where work ends; a choice is saved, and one pointing
     }),
   );
 });
+
+test("play: what a point is worth is saved per team as typed, an unreadable one is refused, and an empty field ends the rule", () => {
+  const linear = { down: true, asked: 0 };
+  return withCard(linear, (play) =>
+    Effect.gen(function* () {
+      yield* play.click(HtmlLocator.role("button", { name: "Retry" }));
+      const sync = yield* LinearSync;
+      const rules = Effect.map(sync.connection, (connection) => Option.map(connection, (c) => c.pointMinutes));
+      const eng = HtmlLocator.label("One point in ENG");
+      yield* play.expect(eng).toHaveValue("");
+      yield* play.expect(Locator.text("Estimates in Linear are not used.")).toHaveCount(2);
+
+      yield* play.change(eng, "1.5");
+      yield* play.expect(Locator.text("An issue estimated at 3 points gets 4h 30m.")).toHaveCount(1);
+      yield* play.expect(eng).toHaveValue("1h 30m");
+      expect(yield* rules).toEqual(Option.some({ eng: 90 }));
+
+      // Half typed is not refused: only a field left with something unreadable is.
+      yield* play.type(eng, "1.");
+      yield* play.expect(HtmlLocator.role("alert")).toHaveCount(0);
+
+      // Not a duration: said so, the field keeps what was typed and the saved rule stays.
+      yield* play.change(eng, "two");
+      yield* play.expect(HtmlLocator.role("alert")).toHaveText("Enter hours or minutes, such as 2h, 1h 30m or 45m.");
+      yield* play.expect(eng).toHaveValue("two");
+      expect(yield* rules).toEqual(Option.some({ eng: 90 }));
+      // Typed over, it is no longer said.
+      yield* play.type(eng, "tw");
+      yield* play.expect(HtmlLocator.role("alert")).toHaveCount(0);
+
+      yield* play.change(eng, "");
+      yield* play.expect(Locator.text("Estimates in Linear are not used.")).toHaveCount(2);
+      expect(yield* rules).toEqual(Option.some({}));
+    }),
+  );
+});

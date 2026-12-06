@@ -10,6 +10,7 @@ import {
   type Phase,
   planFollow,
   planSync,
+  type PointMinutes,
   type RemoteSnapshot,
   taskIdOf,
 } from "./plan";
@@ -80,6 +81,7 @@ const local = (n: number, status: TaskStatus, overrides: Partial<LocalTask> = {}
     running: false,
     tracked: status !== "ready",
     presence: "listed",
+    estimateMinutes: null,
     ...overrides,
   },
 ];
@@ -96,6 +98,7 @@ const plan = (input: {
   unassignedTeamIds?: string[];
   startedStates?: LinearStartedState[];
   handOff?: HandOffChoices;
+  pointMinutes?: PointMinutes;
 }) =>
   planSync({
     viewerId: ME,
@@ -105,6 +108,7 @@ const plan = (input: {
     linkedIssues: input.linkedIssues ?? [],
     startedStates: input.startedStates ?? startedStates,
     handOff: input.handOff ?? {},
+    pointMinutes: input.pointMinutes ?? {},
     links: input.links ?? [],
     tasks: new Map(input.tasks ?? []),
   });
@@ -389,5 +393,152 @@ describe("where work ends in a team", () => {
       );
     expect(follow(OPS.dev)).toEqual(["CreateTask"]);
     expect(follow(OPS.dev, { ops: { stateId: OPS.dev.id } })).toEqual(["CreateTask", "Finish"]);
+  });
+});
+
+describe("an issue's estimate as the task's time estimate", () => {
+  // One point is two hours in ENG; WEB has no rule.
+  const pointMinutes: PointMinutes = { eng: 120 };
+  const linked = (n: number, remote: Partial<RemoteSnapshot>): Link => ({
+    ...link(n, "open"),
+    remote: snapshot(n, "open", remote),
+  });
+  const estimates = (steps: ReturnType<typeof plan>) =>
+    steps.map((step) => ({
+      commands: step.commands,
+      set: step.link?._tag === "Put" ? (step.link.remote.estimateMinutes ?? null) : undefined,
+    }));
+
+  test("a new issue's task starts with its points in minutes; without a rule or an estimate it has none", () => {
+    const steps = plan({
+      candidates: [issue(1, { estimate: 3 }), issue(2, { estimate: 3, teamId: "web" }), issue(3), issue(4, { estimate: 0.5 })],
+      pointMinutes,
+    });
+    expect(estimates(steps)).toEqual([
+      {
+        commands: [{ _tag: "CreateTask", id: "linear:issue-1", title: "Issue 1", description: null, estimateMinutes: 360 }],
+        set: 360,
+      },
+      { commands: [{ _tag: "CreateTask", id: "linear:issue-2", title: "Issue 2", description: null }], set: null },
+      { commands: [{ _tag: "CreateTask", id: "linear:issue-3", title: "Issue 3", description: null }], set: null },
+      {
+        commands: [{ _tag: "CreateTask", id: "linear:issue-4", title: "Issue 4", description: null, estimateMinutes: 60 }],
+        set: 60,
+      },
+    ]);
+  });
+
+  test("it fills a task without an estimate and follows the issue, but leaves an estimate the user changed", () => {
+    const steps = plan({
+      linkedIssues: [
+        issue(1, { estimate: 2 }), // no estimate yet: filled
+        issue(2, { estimate: 5 }), // was 3 points, set by the sync: follows to 5
+        issue(3, { estimate: 5 }), // was 3 points, the user made it 90 minutes: stays
+        issue(4, { estimate: 3 }), // set by the sync and unchanged: nothing to write
+        issue(5, { estimate: null }), // estimate removed in Linear: the task keeps it, still Linear's
+        issue(6, { estimate: 5 }), // was 3 points, the user took the estimate away: stays away
+      ],
+      links: [
+        linked(1, {}),
+        linked(2, { estimate: 3, estimateMinutes: 360 }),
+        linked(3, { estimate: 3, estimateMinutes: 360 }),
+        linked(4, { estimate: 3, estimateMinutes: 360 }),
+        linked(5, { estimate: 3, estimateMinutes: 360 }),
+        linked(6, { estimate: 3, estimateMinutes: 360 }),
+      ],
+      tasks: [
+        local(1, "started"),
+        local(2, "started", { estimateMinutes: 360 }),
+        local(3, "started", { estimateMinutes: 90 }),
+        local(4, "started", { estimateMinutes: 360 }),
+        local(5, "started", { estimateMinutes: 360 }),
+        local(6, "started"),
+      ],
+      pointMinutes,
+    });
+    expect(steps.map((step) => [step.identifier, ...estimates([step])])).toEqual([
+      ["ENG-1", { commands: [{ _tag: "UpdateTask", taskId: "linear:issue-1", estimateMinutes: 240 }], set: 240 }],
+      ["ENG-2", { commands: [{ _tag: "UpdateTask", taskId: "linear:issue-2", estimateMinutes: 600 }], set: 600 }],
+      // The link remembers what the sync set, so the user's own is still told apart next time.
+      ["ENG-3", { commands: [], set: 360 }],
+      ["ENG-5", { commands: [], set: 360 }],
+      ["ENG-6", { commands: [], set: 360 }],
+    ]);
+  });
+
+  test("a sync right after one that set estimates writes nothing", () => {
+    const first = plan({
+      linkedIssues: [issue(1, { estimate: 2 })],
+      links: [linked(1, {})],
+      tasks: [local(1, "started")],
+      pointMinutes,
+    });
+    const put = first[0]?.link;
+    expect(put?._tag).toBe("Put");
+    const again = plan({
+      linkedIssues: [issue(1, { estimate: 2 })],
+      links: [{ ...link(1, "open"), remote: put?._tag === "Put" ? put.remote : snapshot(1, "open") }],
+      tasks: [local(1, "started", { estimateMinutes: 240 })],
+      pointMinutes,
+    });
+    expect(again).toEqual([]);
+  });
+
+  test("a task a backup brought back without its link is Linear's again when it holds the issue's estimate", () => {
+    // No link yet: 360 is what three points are worth, 90 is not.
+    const relinked = plan({
+      candidates: [issue(1, { estimate: 3 }), issue(2, { estimate: 3 })],
+      tasks: [local(1, "started", { estimateMinutes: 360 }), local(2, "started", { estimateMinutes: 90 })],
+      pointMinutes,
+    });
+    expect(estimates(relinked)).toEqual([
+      { commands: [], set: 360 },
+      { commands: [], set: null },
+    ]);
+  });
+
+  test("an issue moved back gets its estimate with the reopening; one handed off is finished without one", () => {
+    const steps = plan({
+      linkedIssues: [issue(1, { estimate: 5 }), issue(2, { estimate: 3, state: S.testing })],
+      links: [
+        { ...link(1, "handedOff"), remote: snapshot(1, "handedOff", { estimate: 3, estimateMinutes: 360 }) },
+        linked(2, { estimate: 3 }),
+      ],
+      tasks: [local(1, "done", { estimateMinutes: 360 }), local(2, "started")],
+      pointMinutes,
+    });
+    expect(estimates(steps)).toEqual([
+      {
+        commands: [
+          { _tag: "UpdateTask", taskId: "linear:issue-1", estimateMinutes: 600 },
+          { _tag: "Reopen", taskId: "linear:issue-1" },
+        ],
+        set: 600,
+      },
+      { commands: [{ _tag: "Finish", taskId: "linear:issue-2" }], set: null },
+    ]);
+  });
+
+  test("a changed rule reaches the estimates the sync set, and a rule taken away leaves them", () => {
+    const input = {
+      linkedIssues: [issue(1, { estimate: 3 })],
+      links: [linked(1, { estimate: 3, estimateMinutes: 360 })],
+      tasks: [local(1, "started", { estimateMinutes: 360 })],
+    };
+    expect(estimates(plan({ ...input, pointMinutes: { eng: 60 } }))).toEqual([
+      { commands: [{ _tag: "UpdateTask", taskId: "linear:issue-1", estimateMinutes: 180 }], set: 180 },
+    ]);
+    expect(plan({ ...input, pointMinutes: {} })).toEqual([]);
+  });
+
+  test("a finished task and a booked one keep their estimate", () => {
+    const other = { assigneeId: "user-other" };
+    const steps = plan({
+      linkedIssues: [issue(1, { estimate: 3 }), issue(2, { estimate: 3, ...other })],
+      links: [linked(1, { estimate: 3 }), linked(2, { estimate: 3 })],
+      tasks: [local(1, "done"), local(2, "started", { presence: "booked" })],
+      pointMinutes,
+    });
+    expect(steps).toEqual([]);
   });
 });

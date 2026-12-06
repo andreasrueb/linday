@@ -24,6 +24,7 @@ import {
   type Link,
   LinkState,
   type LocalTask,
+  PointMinutes,
   planFollow,
   planSync,
   RemoteSnapshot,
@@ -41,6 +42,8 @@ const LinearSettings = Schema.Struct({
   unassignedTeamIds: Schema.Array(Schema.String),
   /** The hand-off chosen per team; missing in settings saved before it, and for teams left automatic. */
   handOff: Schema.optionalKey(HandOffChoices),
+  /** What a point of an issue's estimate is worth in minutes, per team; missing for teams without a rule. */
+  pointMinutes: Schema.optionalKey(PointMinutes),
 });
 type LinearSettings = typeof LinearSettings.Type;
 const SettingsJson = Schema.fromJsonString(LinearSettings);
@@ -83,6 +86,7 @@ const TaskRow = Schema.Struct({
   runningSinceMs: Schema.NullOr(Schema.Int),
   entryCount: Schema.Int,
   presence: TaskPresence,
+  estimateMinutes: Schema.NullOr(Schema.Int),
 });
 
 const Ids = Schema.Array(Schema.String);
@@ -105,6 +109,8 @@ export class LinearSync extends Context.Service<
     setUnassignedTeams(teamIds: ReadonlyArray<string>): Effect.Effect<void>;
     /** Where work ends in a team: a choice, or `null` for automatic. */
     setHandOff(teamId: string, choice: HandOffChoice | null): Effect.Effect<void>;
+    /** What one point of an estimate is worth in a team, in minutes; `null` for no rule. */
+    setPointMinutes(teamId: string, minutes: number | null): Effect.Effect<void>;
     /**
      * Pulls issues and applies them. Never fails: problems are stored as the
      * connection's last error. Does nothing when not connected or while
@@ -185,7 +191,7 @@ export class LinearSync extends Context.Service<
         Request: Ids,
         Result: TaskRow,
         execute: (ids) =>
-          sql`SELECT id, title, description, status, running_since_ms, presence,
+          sql`SELECT id, title, description, status, running_since_ms, presence, estimate_minutes,
                      (SELECT COUNT(*) FROM time_entries e WHERE e.task_id = tasks.id) AS entry_count
               FROM tasks WHERE id IN ${sql.in(ids)}`,
       });
@@ -213,6 +219,7 @@ export class LinearSync extends Context.Service<
             onSome: ({ settings }) => ({
               unassignedTeamIds: settings.unassignedTeamIds,
               ...(settings.handOff === undefined ? {} : { handOff: settings.handOff }),
+              ...(settings.pointMinutes === undefined ? {} : { pointMinutes: settings.pointMinutes }),
             }),
           }),
         });
@@ -257,6 +264,19 @@ export class LinearSync extends Context.Service<
         const handOff = choice === null ? others : { ...others, [teamId]: choice };
         const settings = yield* encodeSettings({ ...current.value.settings, handOff });
         yield* Effect.gen(function* () {
+          yield* run(sql`UPDATE integration_connections SET settings = ${settings} WHERE integration_id = ${LINEAR}`);
+          yield* invalidate(CONNECTIONS);
+        }).pipe(transactional);
+      });
+
+      // Read and written in one transaction, so two teams saved one after the other both stay.
+      const setPointMinutes = Effect.fn("LinearSync.setPointMinutes")(function* (teamId: string, minutes: number | null) {
+        yield* Effect.gen(function* () {
+          const current = yield* loadConnection();
+          if (Option.isNone(current)) return;
+          const { [teamId]: _previous, ...others } = current.value.settings.pointMinutes ?? {};
+          const pointMinutes = minutes === null ? others : { ...others, [teamId]: minutes };
+          const settings = yield* encodeSettings({ ...current.value.settings, pointMinutes });
           yield* run(sql`UPDATE integration_connections SET settings = ${settings} WHERE integration_id = ${LINEAR}`);
           yield* invalidate(CONNECTIONS);
         }).pipe(transactional);
@@ -330,6 +350,7 @@ export class LinearSync extends Context.Service<
               running: row.runningSinceMs !== null,
               tracked: row.runningSinceMs !== null || row.entryCount > 0,
               presence: row.presence,
+              estimateMinutes: row.estimateMinutes,
             },
           ]),
         );
@@ -349,6 +370,7 @@ export class LinearSync extends Context.Service<
           linkedIssues,
           startedStates,
           handOff: settings.handOff ?? {},
+          pointMinutes: settings.pointMinutes ?? {},
           links,
           tasks,
         });
@@ -437,6 +459,7 @@ export class LinearSync extends Context.Service<
                 running: row.runningSinceMs !== null,
                 tracked: row.runningSinceMs !== null || row.entryCount > 0,
                 presence: row.presence,
+                estimateMinutes: row.estimateMinutes,
               },
             ]),
           );
@@ -459,6 +482,7 @@ export class LinearSync extends Context.Service<
         teams,
         setUnassignedTeams,
         setHandOff,
+        setPointMinutes,
         sync: toTheEnd(sync),
         disconnect,
         link,

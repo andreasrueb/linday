@@ -192,7 +192,7 @@ test("a sync imports my issues into the backlog, locks their text, and a second 
       const titleEdit = yield* Effect.flip(
         commands.execute({ _tag: "UpdateTask", taskId: "linear:issue-1", title: "Renamed locally" }),
       );
-      // The estimate stays local: Linear's points are not minutes.
+      // Without a rule for points the estimate is the user's alone.
       yield* commands.execute({ _tag: "UpdateTask", taskId: "linear:issue-1", estimateMinutes: 90 });
       return { first, second, titleEdit: titleEdit.reason };
     }),
@@ -703,5 +703,75 @@ test("while Linear is connected the user's new task is refused, again on retry; 
     retried: reason,
     whileConnected: ["before", "everhour:42", "linear:issue-1"],
     after: ["before", "everhour:42", "linear:issue-1", "local-1"],
+  });
+});
+
+test("points as time: a rule fills the estimate, follows the issue, keeps what the user changed, and survives a reconnect", async () => {
+  const ws = workspace([issue(1, { estimate: 3 }), issue(2, { estimate: 1 }), issue(3)]);
+  const result = await run(
+    ws,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const commands = yield* Commands;
+      const estimates = sql<{
+        id: string;
+        minutes: number | null;
+      }>`SELECT id, estimate_minutes AS minutes FROM tasks ORDER BY id`.pipe(
+        Effect.map((rows) => rows.map((row) => [row.id, row.minutes])),
+      );
+      yield* at("2026-11-03T09:00");
+      const linear = yield* connected;
+      yield* linear.sync;
+      const withoutRule = yield* estimates;
+      // Two hours a point: tasks that have no estimate yet get one.
+      yield* linear.setPointMinutes("eng", 120);
+      yield* linear.sync;
+      const filled = yield* estimates;
+      // The user makes issue 2 their own; then both issues are estimated again in Linear.
+      yield* commands.execute({ _tag: "UpdateTask", taskId: "linear:issue-2", estimateMinutes: 45 });
+      yield* move(ws, 1, { estimate: 5 });
+      yield* move(ws, 2, { estimate: 8 });
+      yield* linear.sync;
+      const followed = yield* estimates;
+      yield* linear.connect(KEY);
+      const reconnected = Option.map(yield* linear.connection, (connection) => connection.pointMinutes);
+      // Half the worth: the estimate the sync set follows, the user's does not.
+      yield* linear.setPointMinutes("eng", 60);
+      yield* linear.sync;
+      const halved = yield* estimates;
+      yield* linear.setPointMinutes("eng", null);
+      yield* linear.sync;
+      const cleared = Option.map(yield* linear.connection, (connection) => connection.pointMinutes);
+      return { withoutRule, filled, followed, reconnected, halved, cleared, afterClearing: yield* estimates };
+    }),
+  );
+  expect(result).toEqual({
+    withoutRule: [
+      ["linear:issue-1", null],
+      ["linear:issue-2", null],
+      ["linear:issue-3", null],
+    ],
+    filled: [
+      ["linear:issue-1", 360],
+      ["linear:issue-2", 120],
+      ["linear:issue-3", null],
+    ],
+    followed: [
+      ["linear:issue-1", 600],
+      ["linear:issue-2", 45],
+      ["linear:issue-3", null],
+    ],
+    reconnected: Option.some({ eng: 120 }),
+    halved: [
+      ["linear:issue-1", 300],
+      ["linear:issue-2", 45],
+      ["linear:issue-3", null],
+    ],
+    cleared: Option.some({}),
+    afterClearing: [
+      ["linear:issue-1", 300],
+      ["linear:issue-2", 45],
+      ["linear:issue-3", null],
+    ],
   });
 });
