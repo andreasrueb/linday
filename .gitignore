@@ -35,6 +35,9 @@ coverage
 # Claude Code
 skills-lock.json
 
+# Personal agent commands
+.agents/
+
 # Playwright
 test-results
 playwright-report

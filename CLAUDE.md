@@ -45,7 +45,7 @@ direnv auto-activates the shell. If tools are missing, run `devenv shell`.
 
 Uses **Vite** for bundling (not Bun.serve or Bun's HTML imports).
 
-- **Effect UI** (`@effect/ui`, `@effect/ui-kit`) + TypeScript, no React (see "Effect UI" below)
+- **Effect UI** (`effect/ui`, built into `effect`) + TypeScript, no React (see "Effect UI" below)
 - Tailwind CSS v4 via `@tailwindcss/vite` plugin; icons from `lucide` (`ui/icons.ts`)
 - Path alias: `@/` maps to `apps/web/src/`
 - Shared package: `@linday/shared`
@@ -208,7 +208,7 @@ the runtime. Effect UI (`effect/ui`, `effect/ui/html`, `effect/ui/kit`) ships in
 
 - Layout of `apps/web/src`: `main.ts` (mounts `App` with the path router), `app/` (root component,
   `routes.ts`, `clock.ts`, root Subscriptions in `sync.ts`), `pages/` (one per route),
-  `components/`, `ui/` (styled primitives over ui-kit: `Button`, `DialogContent`, `MenuContent`,
+  `components/`, `ui/` (styled primitives over `effect/ui/kit`: `Button`, `DialogContent`, `MenuContent`,
   `PopoverContent`, `Icon`, `Placeholder`, ...), `io/` (queries and commands), `model/` (what
   several components derive from query results: the palette's rows, the continue offer, the
   balance), `board/` (pure drop routing), `lib/` (pure).
@@ -234,7 +234,7 @@ the runtime. Effect UI (`effect/ui`, `effect/ui/html`, `effect/ui/kit`) ships in
   Command issued in the same `update` that removes its component never starts, so issue a write
   from a component that stays (the palette's body closes only once its writes are done).
   `Router.push` is the exception: in the routed app the runtime starts navigation before the
-  closing component goes (`palette.spec` covers it; recheck after a snapshot upgrade).
+  closing component goes (`palette.spec` covers it; recheck after an `effect` upgrade).
   Refusals come back as `CommandRejected`; map them with `Command.match` where issued.
 - Optimistic board moves: `MoveOnBoard` patches `GetBoard` with `projectBoard`
   (`lib/boardProjection.ts`, the same `decide`) until the saved board replaces it, at the time the
@@ -259,12 +259,12 @@ the runtime. Effect UI (`effect/ui`, `effect/ui/html`, `effect/ui/kit`) ships in
   kind, write `.class(cn(a, cond && b))` (`lib/utils.ts`, tailwind-merge).
 - Types: a view helper returning several children is `View.Children<Msg, never>`, one child
   `View.Content<Msg, never>`. `View.Children<Msg>` defaults its requirement to `any`, which fails
-  far away, in `main.ts`. Keep components that wrap ui-kit menus small and pass data as props, or
+  far away, in `main.ts`. Keep components that wrap the kit's menus small and pass data as props, or
   the compiler gives up ("type instantiation is excessively deep").
-- Upgrade the snapshot deliberately: set the same new SHA in all three URLs (two in
-  `apps/web/package.json`, one in the root's `overrides`, without which Bun looks for ui-kit's peer
-  `@effect/ui` on npm), `bun install`, read what changed in `AGENTS.md`, then run every suite
-  (`check`, `test`, `test:e2e`, `test:e2e:desktop`).
+- Upgrade `effect` deliberately: set the same new version for `effect` and the `@effect/*` packages
+  of its release (`@effect/sql-sqlite-wasm`) in every workspace's `package.json`, `bun install`,
+  read what changed in `AGENTS.md`, then run every suite (`check`, `test`, `test:e2e`,
+  `test:e2e:desktop`).
 
 ## Desktop
 
@@ -383,7 +383,7 @@ Where a test goes: a rule or a screen's behaviour goes into a Story or Scene, an
 work with the real services into a Play (write few: a Story or Scene fails closer to the cause).
 A browser test is only for what needs a real browser: one journey per feature ending in a reload
 (the OPFS database), native drag and drop, real files, navigation in the production build. The
-browser suite also stays the check after an Effect UI snapshot upgrade, since it uses none of its
+browser suite also stays the check after an `effect` upgrade, since it uses none of its
 APIs.
 
 Browser tests:

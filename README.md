@@ -30,3 +30,22 @@ hours, with vacation and sick days subtracted from your target.
 
 Download the latest `.dmg` from [Releases](https://github.com/andreasrueb/linday/releases).
 Apple silicon only. The app updates itself.
+
+## Run from source
+
+You need [Bun](https://bun.sh) 1.3.11 or later and Node 22 or later
+(or [devenv](https://devenv.sh), which provides both).
+
+```sh
+bun install
+bun run demo          # the app with invented sample data, in a Chromium window
+bun run dev           # the web app in Vite
+bun run dev:desktop   # the Mac app against the Vite server
+bun run test          # unit tests
+```
+
+`bun run demo` needs Playwright's Chromium once: `cd apps/web && bunx playwright install chromium`.
+
+## License
+
+[MIT](LICENSE)
