@@ -36,17 +36,18 @@ test("story: today's day opens and is scrolled to once read; a later read keeps 
     }),
   ));
 
-test("story: today's day opens when it first appears, if no other day is open", () =>
+test("story: today's day opens when it first appears, if no other day is open, also without data of its own", () =>
   run(
     Effect.gen(function* () {
       const s = yield* Story.make(DaysTimelineNoDeps, { today: DAY });
       s.loaded("schedules", []).loaded("timeOff", []);
-      s.loaded("stats", { days: [stat(YESTERDAY)], running: null }).expectExact(HtmlCommand.ScrollIntoView);
+      // Only a later day has data, so today is not listed.
+      s.loaded("stats", { days: [stat(TOMORROW)], running: null }).expectExact(HtmlCommand.ScrollIntoView);
       s.resolve(HtmlCommand.ScrollIntoView, { found: false });
       expect(s.current.model.expanded).toBe(null);
 
-      // Planned for today while the review is open.
-      s.loaded("stats", { days: [stat(YESTERDAY), stat(DAY)], running: null }).expectNone();
+      // Time added to yesterday while the review is open: today is listed from then on, empty.
+      s.loaded("stats", { days: [stat(YESTERDAY), stat(TOMORROW)], running: null }).expectNone();
       expect(s.current.model.expanded).toBe(DAY);
     }),
   ));
