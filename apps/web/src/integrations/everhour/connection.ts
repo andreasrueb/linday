@@ -14,14 +14,14 @@ import { type EverhourConnection, EverhourDesktopOnly, EverhourOtherAccount, Eve
 import { EVERHOUR, parseEverhourStamp, PULLED_PREFIX } from "./plan";
 import { ACCOUNT, type AccountRow, BOOKINGS, CONNECTIONS, compareRunDay, IMPORTS, LINKS, RECORDS, RUNS, SHARES } from "./store";
 import type { Timers } from "./timers";
-import { removeAllTimeOff } from "./timeOffSync";
+import { removeAllTimeOff, type TimeOffSync } from "./timeOffSync";
 
 /*
  * Connecting and disconnecting an Everhour account. The key goes to the
  * Keychain; the state linday holds of one account is never resumed for
  * another.
  */
-export const makeConnection = (ctx: EverhourContext, links: Links, timers: Timers) => {
+export const makeConnection = (ctx: EverhourContext, links: Links, timers: Timers, timeOff: TimeOffSync) => {
   const {
     sql,
     api,
@@ -171,6 +171,7 @@ export const makeConnection = (ctx: EverhourContext, links: Links, timers: Timer
    * Stops Everhour's timer when linday runs it, then forgets the key. When
    * it cannot be stopped, nothing is forgotten and it fails, unless
    * `anyway`: then Everhour's timer runs on, and linday forgets its run.
+   * Everhour's time off from today on goes; past time off stays.
    */
   const disconnectWith = (anyway: boolean) =>
     oneAtATime.withPermits(1)(
@@ -197,8 +198,9 @@ export const makeConnection = (ctx: EverhourContext, links: Links, timers: Timer
           yield* run(sql`DELETE FROM integration_connections WHERE integration_id = ${EVERHOUR}`);
           yield* invalidate([...CONNECTIONS, ...RUNS]);
         }).pipe(transactional);
-        // Without the connection nothing keeps Everhour's time off current.
-        yield* commands.execute(removeAllTimeOff, origin).pipe(Effect.ignore);
+        // Without the connection nothing keeps Everhour's time off current:
+        // it goes from today on, and the days before stay as Everhour had them.
+        yield* timeOff.keepPastTimeOff().pipe(Effect.ignore);
         yield* Ref.set(timeOffAsked, null);
         yield* Ref.set(holdUntil, 0);
       }),

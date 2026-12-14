@@ -1,6 +1,7 @@
 import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import { AlertDialog } from "effect/ui/kit/AlertDialog";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -9,6 +10,7 @@ import { DisconnectEverhour, DisconnectEverhourAnyway, GetEverhourConnection, Sy
 import { EverhourConnection } from "@/integrations/everhour/model";
 import * as Command from "effect/ui/Command";
 import { Button } from "../ui/Button";
+import { DialogContent, DialogTitle } from "../ui/Dialog";
 import { ApiKeyForm } from "./ApiKeyForm";
 import { ConnectionHeader, DisconnectButton } from "./ConnectionHeader";
 import { EverhourHistory } from "./EverhourHistory";
@@ -20,23 +22,36 @@ import { EverhourHistory } from "./EverhourHistory";
 export const EverhourConnectedMessage = UiSchema.TaggedEnum({
   ClickedSync: {},
   ClickedDisconnect: {},
+  RequestedCloseConfirm: {},
+  ClickedConfirmDisconnect: {},
   ClickedDisconnectAnyway: {},
   FailedDisconnect: { message: Schema.String },
 });
 export type EverhourConnectedMessage = typeof EverhourConnectedMessage.Type;
 
+/** What disconnecting changes, as the confirmation says it (`lib/balance.ts`, `timeOffSync.ts`). */
+export const DISCONNECT_CONSEQUENCES =
+  "Your balance then counts the time tracked in Linday on every day, not Everhour's day totals. Time off from Everhour stays on past days and is removed from today on.";
+
 export const EverhourConnectedNoDeps = Html.component({
   name: "EverhourConnected",
   props: Schema.Struct({ connection: EverhourConnection }),
-  // Why the last "Disconnect" changed nothing: Everhour's timer could not be stopped.
-  model: Schema.Struct({ notDisconnected: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({
+    /** Whether "Disconnect" asks to confirm what changes. */
+    confirming: Schema.Boolean,
+    /** Why the last "Disconnect" changed nothing: Everhour's timer could not be stopped. */
+    notDisconnected: Schema.NullOr(Schema.String),
+  }),
   message: EverhourConnectedMessage,
 }).make({
-  init: () => ({ notDisconnected: null }),
+  init: () => ({ confirming: false, notDisconnected: null }),
   update: {
     ClickedSync: ($) => $.run(SyncEverhour.make()),
-    ClickedDisconnect: ($) =>
-      $.evolve({ notDisconnected: null }).run(
+    ClickedDisconnect: ($) => $.evolve({ confirming: true }),
+    RequestedCloseConfirm: ($) => $.evolve({ confirming: false }),
+    // Run from here, which stays mounted while the dialog closes, so the disconnect starts.
+    ClickedConfirmDisconnect: ($) =>
+      $.evolve({ confirming: false, notDisconnected: null }).run(
         DisconnectEverhour.make().pipe(
           Command.match({
             onSuccess: () => Component.noop,
@@ -47,7 +62,7 @@ export const EverhourConnectedNoDeps = Html.component({
     ClickedDisconnectAnyway: ($) => $.evolve({ notDisconnected: null }).run(DisconnectEverhourAnyway.make()),
     FailedDisconnect: ($, { message }) => $.evolve({ notDisconnected: message }),
   },
-  view: (h, { notDisconnected }) => {
+  view: (h, { confirming, notDisconnected }) => {
     const { connection } = h.props;
     return h.div.class("mt-3 flex flex-col gap-4").children(
       ...ConnectionHeader(h, {
@@ -80,6 +95,32 @@ export const EverhourConnectedNoDeps = Html.component({
           ),
       EverhourHistory(h, {}),
       DisconnectButton(h, EverhourConnectedMessage.ClickedDisconnect()),
+      confirming &&
+        AlertDialog(h, {
+          props: { open: true },
+          onEmit: {
+            RequestedOpen: () => undefined,
+            RequestedClose: () => EverhourConnectedMessage.RequestedCloseConfirm(),
+            Settled: () => undefined,
+          },
+          view: (dialog) =>
+            DialogContent(h, dialog, {
+              className: "max-w-md gap-3",
+              close: false,
+              children: [
+                DialogTitle(h, dialog, "text-[15px]").children("Disconnect Everhour?"),
+                dialog.description(h.p.class("text-[13px] text-muted-foreground")).children(DISCONNECT_CONSEQUENCES),
+                h.div
+                  .class("mt-2 flex justify-end gap-2")
+                  .children(
+                    dialog.initialFocus(dialog.close(Button(h, { variant: "ghost", size: "sm" }))).children("Stay connected"),
+                    Button(h, { variant: "destructive", size: "sm" })
+                      .on("click", EverhourConnectedMessage.ClickedConfirmDisconnect())
+                      .children("Disconnect"),
+                  ),
+              ],
+            }) ?? h.text(""), // Nothing while it closes: an alert dialog's view takes no `undefined`.
+        }),
     );
   },
 });

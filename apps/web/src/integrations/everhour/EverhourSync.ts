@@ -144,7 +144,7 @@ export class EverhourSync extends Context.Service<
       const corrections = makeCorrections(ctx, links, bookings);
       const pulls = makePull(ctx, links);
       const timeOff = makeTimeOffSync(ctx);
-      const connections = makeConnection(ctx, links, timers);
+      const connections = makeConnection(ctx, links, timers, timeOff);
       const views = makeViews(ctx);
       const history = makeHistoryImport(ctx, links, yield* SecureRandom.SecureRandom);
 
