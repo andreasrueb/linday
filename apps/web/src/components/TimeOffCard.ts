@@ -38,9 +38,11 @@ const ghost = (className = "") => ({
 
 /**
  * Time off the user enters, in Settings: a list, latest first, and a form.
- * With Everhour connected, Everhour is the source of time off and the form is
- * not offered, as the same day entered in both would count twice; entries made
- * here earlier stay listed, and can be deleted.
+ * While Everhour supplies time off (connected, and allowed to read it), it is
+ * the source and the form is not offered, as the same day entered in both
+ * would count twice; entries made here earlier stay listed, and can be
+ * deleted. When Everhour does not let the account read time off, it is
+ * entered here as without Everhour.
  */
 export const TimeOffCardNoDeps = TimeOffCardDef.make({
   init: () => ({ editing: null }),
@@ -52,7 +54,8 @@ export const TimeOffCardNoDeps = TimeOffCardDef.make({
   },
   view: (h, model) => {
     if (!AsyncResult.isSuccess(h.queries.timeOff)) return h.text("");
-    const { entries, everhour } = h.queries.timeOff.value;
+    // Everhour supplies time off only while it lets the account read it; otherwise it is entered here.
+    const { entries, everhourTimeOff } = h.queries.timeOff.value;
     const { today } = h.props;
     const form = (entry: TimeOff | null) =>
       TimeOffForm(h, {
@@ -69,11 +72,11 @@ export const TimeOffCardNoDeps = TimeOffCardDef.make({
         h.p
           .class("mt-1 text-[12px] text-muted-foreground")
           .children(
-            everhour
+            everhourTimeOff
               ? "Time off comes from Everhour: enter vacation, holidays and sick days there, and linday reads them."
               : "Vacation, public holidays, sick days: their hours come off the day, so the balance does not count them as missed. Days already over can be entered too.",
           ),
-        everhour &&
+        everhourTimeOff &&
           entries.length > 0 &&
           h.p
             .class("mt-2 text-[12px] text-muted-foreground")
@@ -90,7 +93,7 @@ export const TimeOffCardNoDeps = TimeOffCardDef.make({
                   .key(entry.sourceId)
                   .class("px-3 py-1.5")
                   .children(
-                    model.editing === entry.sourceId && !everhour
+                    model.editing === entry.sourceId && !everhourTimeOff
                       ? form(entry)
                       : h.div.class("flex items-center gap-3").children(
                           h.span.class("min-w-0 flex-1 tabular-nums").children(describeDays(entry)),
@@ -98,7 +101,7 @@ export const TimeOffCardNoDeps = TimeOffCardDef.make({
                           h.span
                             .class("w-24 shrink-0 text-right tabular-nums text-muted-foreground")
                             .children(describePortion(entry)),
-                          !everhour &&
+                          !everhourTimeOff &&
                             Button(h, ghost())
                               .attr("aria-label", `Edit ${entry.kind} on ${describeDays(entry)}`)
                               .on("click", TimeOffCardMessage.ClickedEdit({ id: entry.sourceId }))
@@ -111,7 +114,7 @@ export const TimeOffCardNoDeps = TimeOffCardDef.make({
                   ),
               ),
             ),
-        !everhour &&
+        !everhourTimeOff &&
           (model.editing === "new"
             ? h.div.class("mt-2 rounded-md border px-3 py-2").children(form(null))
             : Button(h, { variant: "outline", size: "sm", className: "mt-3 h-8 text-[12px]" })

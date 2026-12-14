@@ -27,6 +27,7 @@ const data = (parts: Partial<BalanceData>): BalanceData => ({
   checkedDays: [],
   worked: [],
   everhour: false,
+  everhourTimeOff: false,
   everhourRuns: [],
   ...parts,
 });

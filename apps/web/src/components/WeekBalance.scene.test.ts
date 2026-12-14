@@ -29,6 +29,7 @@ test("scene: the week line adds up the days of this week that are over, and the 
           // Monday 8h and Tuesday 9h are over; today's first hour is not counted yet.
           worked: [hours("2026-11-02", 8), hours("2026-11-03", 9), hours(WEDNESDAY, 1)],
           everhour: false,
+          everhourTimeOff: false,
           everhourRuns: [],
         })
         .expect(Locator.text("This week +1h so far · 17h of 16h"))

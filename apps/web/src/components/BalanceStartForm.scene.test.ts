@@ -14,7 +14,15 @@ const MONDAY = "2026-11-02";
 /** No start yet, and linday knows no time. */
 const form = () =>
   HtmlScene.make(BalanceStartFormNoDeps, {
-    data: { start: null, corrections: [], checkedDays: [], worked: [], everhour: false, everhourRuns: [] },
+    data: {
+      start: null,
+      corrections: [],
+      checkedDays: [],
+      worked: [],
+      everhour: false,
+      everhourTimeOff: false,
+      everhourRuns: [],
+    },
     today: MONDAY,
     versions: [],
     timeOff: [],
