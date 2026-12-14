@@ -21,6 +21,7 @@ const balance = {
     { day: TUESDAY, trackedMs: 3_600_000, everhourSeconds: null },
   ],
   everhour: false,
+  everhourTimeOff: false,
   everhourRuns: [],
 };
 

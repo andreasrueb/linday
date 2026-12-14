@@ -174,6 +174,8 @@ export const BalanceData = Schema.Struct({
   worked: Schema.Array(WorkedDay),
   /** Whether Everhour is connected, so its totals count. */
   everhour: Schema.Boolean,
+  /** Whether Everhour supplies time off (`everhourTimeOff`), so none is entered here. */
+  everhourTimeOff: Schema.Boolean,
   /** The timer runs Everhour's timer mirrors now, so today's total is not counted twice. */
   everhourRuns: Schema.Array(EverhourRun),
 });
@@ -182,8 +184,8 @@ export type BalanceData = typeof BalanceData.Type;
 /** The time off the user entered, latest first, and whether Everhour supplies time off too. */
 export const OwnTimeOff = Schema.Struct({
   entries: Schema.Array(TimeOff),
-  /** Whether Everhour is connected, so its time off counts beside these. */
-  everhour: Schema.Boolean,
+  /** Whether Everhour supplies time off (`everhourTimeOff`), so its time off counts beside these. */
+  everhourTimeOff: Schema.Boolean,
 });
 export type OwnTimeOff = typeof OwnTimeOff.Type;
 
@@ -515,11 +517,22 @@ export class Reads extends Context.Service<
           WHERE r.phase = 'running' AND r.day IS NOT NULL AND r.started_at IS NOT NULL
           ORDER BY r.id`,
       });
-      const everhourConnected = findAll({
+      const everhourConnection = findOne({
         Request: Schema.Void,
-        Result: Schema.Struct({ one: Schema.Int }),
-        execute: () => sql`SELECT 1 AS one FROM integration_connections WHERE integration_id = 'everhour'`,
+        Result: Schema.Struct({ timeOffUnavailable: Schema.Int }),
+        execute: () => sql`
+          SELECT COALESCE(json_extract(settings, '$.timeOffUnavailable'), 0) AS time_off_unavailable
+          FROM integration_connections WHERE integration_id = 'everhour'`,
       });
+      /**
+       * Whether Everhour is connected, and whether it is the source of time
+       * off: only while it lets the account read time off. Otherwise the user
+       * enters it here, as without Everhour.
+       */
+      const everhourState = Effect.map(everhourConnection(), (row) => ({
+        everhour: Option.isSome(row),
+        everhourTimeOff: Option.isSome(row) && row.value.timeOffUnavailable === 0,
+      }));
 
       /** Several statements that must see one snapshot. */
       const snapshot = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -574,7 +587,7 @@ export class Reads extends Context.Service<
         workSchedules: allSchedules(),
         timeOff: allTimeOff(),
         ownTimeOff: Effect.gen(function* () {
-          return { entries: yield* enteredTimeOff(), everhour: (yield* everhourConnected()).length > 0 };
+          return { entries: yield* enteredTimeOff(), everhourTimeOff: (yield* everhourState).everhourTimeOff };
         }).pipe(snapshot, Effect.withSpan("Reads.ownTimeOff")),
         lastWorked: Effect.map(latestWork(), (row) =>
           Option.isSome(row) && row.value.status !== "done"
@@ -582,12 +595,14 @@ export class Reads extends Context.Service<
             : null,
         ),
         balance: Effect.gen(function* () {
+          const { everhour, everhourTimeOff } = yield* everhourState;
           return {
             start: Option.getOrNull(yield* balanceStart()),
             corrections: yield* allCorrections(),
             checkedDays: (yield* checkedDays()).map((row) => row.day),
             worked: yield* workedDays(),
-            everhour: (yield* everhourConnected()).length > 0,
+            everhour,
+            everhourTimeOff,
             everhourRuns: yield* everhourRuns(),
           };
         }).pipe(snapshot, Effect.withSpan("Reads.balance")),

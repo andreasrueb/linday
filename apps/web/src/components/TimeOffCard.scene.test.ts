@@ -31,7 +31,7 @@ test("scene: without Everhour, Add time off opens a new entry's form, which clos
   run(
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimeOffCardNoDeps, { today: TODAY });
-      s.loaded("timeOff", { entries: [], everhour: false })
+      s.loaded("timeOff", { entries: [], everhourTimeOff: false })
         .expect(Locator.text("Days already over can be entered too.", { exact: false }))
         .toExist()
         .click(add)
@@ -48,7 +48,7 @@ test("scene: a saved entry is listed with its days and amount, opens in its own 
   run(
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimeOffCardNoDeps, { today: TODAY });
-      s.loaded("timeOff", { entries: [holiday], everhour: false })
+      s.loaded("timeOff", { entries: [holiday], everhourTimeOff: false })
         .expect(HtmlLocator.role("list", { name: "Entered time off" }))
         .toHaveText("Mon, Nov 2, 2026Public holidayFull dayEditDelete")
         .expect(Locator.text("count in addition", { exact: false }))
@@ -66,7 +66,7 @@ test("scene: with Everhour connected the form is not offered; an earlier entry i
   run(
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimeOffCardNoDeps, { today: TODAY });
-      s.loaded("timeOff", { entries: [holiday], everhour: true })
+      s.loaded("timeOff", { entries: [holiday], everhourTimeOff: true })
         .expect(Locator.text("Time off comes from Everhour", { exact: false }))
         .toExist()
         .expect(Locator.text("count in addition to Everhour's time off", { exact: false }))
@@ -85,7 +85,7 @@ test("scene: with Everhour connected and nothing entered here, the card only say
   run(
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimeOffCardNoDeps, { today: TODAY });
-      s.loaded("timeOff", { entries: [], everhour: true })
+      s.loaded("timeOff", { entries: [], everhourTimeOff: true })
         .expect(Locator.text("Time off comes from Everhour", { exact: false }))
         .toExist()
         .expect(Locator.text("count in addition", { exact: false }))
@@ -94,5 +94,42 @@ test("scene: with Everhour connected and nothing entered here, the card only say
         .toExist()
         .expect(add)
         .toBeAbsent();
+    }),
+  ));
+
+test("scene: with Everhour connected but not letting the account read time off, time off is entered here as without Everhour", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimeOffCardNoDeps, { today: TODAY });
+      s.loaded("timeOff", { entries: [holiday], everhourTimeOff: false })
+        .expect(Locator.text("Time off comes from Everhour", { exact: false }))
+        .toBeAbsent()
+        .expect(Locator.text("count in addition", { exact: false }))
+        .toBeAbsent()
+        .click(HtmlLocator.role("button", { name: "Edit Public holiday on Mon, Nov 2, 2026" }))
+        .childEmit(TimeOffForm, "t1", TimeOffFormEvents.Done())
+        .click(add)
+        .childEmit(TimeOffForm, "new", TimeOffFormEvents.Done());
+    }),
+  ));
+
+test("scene: once Everhour lets the account read time off again, entries made here meanwhile stay listed and can be deleted", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimeOffCardNoDeps, { today: TODAY });
+      s.loaded("timeOff", { entries: [holiday], everhourTimeOff: false })
+        .expect(add)
+        .toExist()
+        .loaded("timeOff", { entries: [holiday], everhourTimeOff: true })
+        .expect(add)
+        .toBeAbsent()
+        .expect(HtmlLocator.role("list", { name: "Entered time off" }))
+        .toHaveText("Mon, Nov 2, 2026Public holidayFull dayDelete")
+        .expect(Locator.text("count in addition to Everhour's time off", { exact: false }))
+        .toExist()
+        .click(HtmlLocator.role("button", { name: "Delete Public holiday on Mon, Nov 2, 2026" }))
+        .expectExact(RunCommand);
+      expect(s.pending[0]?.command.args).toEqual({ command: { _tag: "DeleteTimeOff", id: "t1" } });
+      s.resolve(RunCommand, undefined);
     }),
   ));

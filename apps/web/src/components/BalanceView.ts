@@ -409,9 +409,16 @@ const UnknownDaysWarning = (
 
 /**
  * The first working days without time and time off, each to open or to
- * confirm; with Everhour connected, time off missing there is the likely cause.
+ * confirm; while Everhour supplies time off, time off missing there is the
+ * likely cause.
  */
-const DaysWithoutTimeWarning = (h: Html.H<Msg>, balance: Balance, today: string, everhour: boolean, dayOff: string | null) =>
+const DaysWithoutTimeWarning = (
+  h: Html.H<Msg>,
+  balance: Balance,
+  today: string,
+  everhourTimeOff: boolean,
+  dayOff: string | null,
+) =>
   Warning(h, "rounded-lg").children(
     Icon(h, AlertTriangle, "mt-0.5 size-3.5 shrink-0 text-short"),
     h.div.class("flex flex-1 flex-col gap-1.5").children(
@@ -422,7 +429,7 @@ const DaysWithoutTimeWarning = (h: Html.H<Msg>, balance: Balance, today: string,
           "no time and no time off.",
         ),
         " ",
-        everhour ? "A holiday or sick day missing in Everhour?" : "Time not tracked, or a day off?",
+        everhourTimeOff ? "A holiday or sick day missing in Everhour?" : "Time not tracked, or a day off?",
       ),
       h.ul
         .attr("aria-label", "Days without time")
@@ -444,8 +451,8 @@ const DaysWithoutTimeWarning = (h: Html.H<Msg>, balance: Balance, today: string,
                 Button(h, { variant: "outline", size: "sm", className: "h-6 px-2 text-[11px]" })
                   .on("click", BalanceViewMessage.ClickedOpenDay({ day: day.day }))
                   .children("Open day"),
-                // With Everhour connected, time off belongs there: entered here too, it would count twice.
-                !everhour &&
+                // While Everhour supplies time off, it belongs there: entered here too, it would count twice.
+                !everhourTimeOff &&
                   Button(h, { variant: "outline", size: "sm", className: "h-6 px-2 text-[11px]" })
                     .attr("aria-label", `Enter time off on ${formatDay(day.day, today)}`)
                     .on("click", BalanceViewMessage.ClickedDayOff({ day: day.day }))
@@ -569,7 +576,7 @@ const Ready = (h: Html.H<Msg>, options: ReadyOptions) => {
           },
         }),
       ),
-    balance.withoutTime.length > 0 && DaysWithoutTimeWarning(h, balance, today, data.everhour, model.dayOff),
+    balance.withoutTime.length > 0 && DaysWithoutTimeWarning(h, balance, today, data.everhourTimeOff, model.dayOff),
     ChartSection(h, options),
     LedgerSection(h, options),
   );

@@ -40,7 +40,15 @@ const week = () =>
           note: null,
         },
       ])
-      .loaded("balance", { start: null, corrections: [], checkedDays: [], worked: [], everhour: false, everhourRuns: [] }),
+      .loaded("balance", {
+        start: null,
+        corrections: [],
+        checkedDays: [],
+        worked: [],
+        everhour: false,
+        everhourTimeOff: false,
+        everhourRuns: [],
+      }),
   );
 
 test("scene: each day shows its tasks, what is planned against its hours, and its time off", () =>

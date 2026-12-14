@@ -458,7 +458,7 @@ test("the schedule versions read back as saved", async () => {
   expect(schedules).toEqual([version("1970-01-01", 504), version("2027-01-04", 432)]);
 });
 
-test("the balance reads its start, corrections and checked days, and each day's time from linday and Everhour", async () => {
+test("the balance reads its start, corrections and checked days, each day's time from linday and Everhour, and whether Everhour supplies time off", async () => {
   const result = await runTest(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -487,9 +487,13 @@ test("the balance reads its start, corrections and checked days, and each day's 
         { day: "2026-11-02", seconds: 7200 },
       ])}`;
       const unconnected = yield* (yield* Reads).balance;
-      yield* sql`INSERT INTO integration_connections (integration_id, settings) VALUES ('everhour', '{}')`;
-      const connected = yield* (yield* Reads).balance;
-      return { unconnected, connected: connected.everhour };
+      const sources = Effect.map((yield* Reads).balance, ({ everhour, everhourTimeOff }) => ({ everhour, everhourTimeOff }));
+      // Connected: its totals count; its time off only while the account may read it.
+      yield* sql`INSERT INTO integration_connections (integration_id, settings)
+                 VALUES ('everhour', '{"timeOffUnavailable":true}')`;
+      const unreadable = yield* sources;
+      yield* sql`UPDATE integration_connections SET settings = '{}' WHERE integration_id = 'everhour'`;
+      return { unconnected, connected: [unreadable, yield* sources] };
     }),
   );
   expect(result).toEqual({
@@ -502,9 +506,13 @@ test("the balance reads its start, corrections and checked days, and each day's 
         { day: "2026-11-02", trackedMs: minutes(90), everhourSeconds: 7200 },
       ],
       everhour: false,
+      everhourTimeOff: false,
       everhourRuns: [],
     },
-    connected: true,
+    connected: [
+      { everhour: true, everhourTimeOff: false },
+      { everhour: true, everhourTimeOff: true },
+    ],
   });
 });
 
@@ -577,7 +585,7 @@ test("the balance reads the timer run Everhour's timer mirrors, with its day's b
   ]);
 });
 
-test("the user's time off reads latest first, without an integration's on the same days, and says whether Everhour is connected", async () => {
+test("the user's time off reads latest first, without an integration's on the same days, and says whether Everhour supplies time off", async () => {
   const result = await runTest(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -617,16 +625,20 @@ test("the user's time off reads latest first, without an integration's on the sa
         everhour,
       );
       const unconnected = yield* (yield* Reads).ownTimeOff;
-      yield* sql`INSERT INTO integration_connections (integration_id, settings) VALUES ('everhour', '{}')`;
+      // Connected, but Everhour does not let the account read time off: it is entered here.
+      yield* sql`INSERT INTO integration_connections (integration_id, settings)
+                 VALUES ('everhour', '{"timeOffUnavailable":true}')`;
+      const unreadable = yield* (yield* Reads).ownTimeOff;
+      yield* sql`UPDATE integration_connections SET settings = '{}' WHERE integration_id = 'everhour'`;
       const connected = yield* (yield* Reads).ownTimeOff;
       return {
         ids: unconnected.entries.map((entry) => entry.sourceId),
-        everhour: [unconnected.everhour, connected.everhour],
+        everhourTimeOff: [unconnected.everhourTimeOff, unreadable.everhourTimeOff, connected.everhourTimeOff],
         all: (yield* (yield* Reads).timeOff).length,
       };
     }),
   );
-  expect(result).toEqual({ ids: ["week", "holiday", "past"], everhour: [false, true], all: 4 });
+  expect(result).toEqual({ ids: ["week", "holiday", "past"], everhourTimeOff: [false, false, true], all: 4 });
 });
 
 test("whether any task exists: none in an empty database, and a booked task counts as one", async () => {
