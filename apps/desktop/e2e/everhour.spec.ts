@@ -181,6 +181,10 @@ test("time tracked while Everhour was disconnected is sent once the same account
   await connect();
   await expect(page.getByRole("button", { name: "Everhour: 0m today" })).toBeVisible();
   await settings.getByRole("button", { name: "Disconnect" }).click();
+  await page
+    .getByRole("alertdialog", { name: "Disconnect Everhour?" })
+    .getByRole("button", { name: "Disconnect" })
+    .click();
   await expect(page.getByLabel("Everhour API key")).toBeVisible();
 
   // Worked on today while disconnected: a day that had nothing in Everhour yet.
