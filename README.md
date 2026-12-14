@@ -17,7 +17,7 @@ turns orange. Below it, the timeline and task rows show where the day went.
 - **Balance**: overtime against your work schedule, with time off taken into account
 - **Linear** (optional): your assigned issues become the task list
 - **Everhour** (optional): time is booked there and read back, including time off
-- **Local**: data stays on your Mac, with a daily backup
+- **Local**: data stays on your Mac, with a daily backup (network traffic goes only to Linear and Everhour when connected, and to GitHub Releases for update checks in signed builds)
 
 ## Balance over time
 
@@ -33,7 +33,7 @@ Apple silicon only. The app updates itself.
 
 ## Run from source
 
-You need [Bun](https://bun.sh) 1.3.11 or later and Node 22 or later
+You need [Bun](https://bun.sh) 1.3.11 or later and Node 22.12 or later
 (or [devenv](https://devenv.sh), which provides both).
 
 ```sh

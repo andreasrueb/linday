@@ -46,6 +46,8 @@ playwright-report
 .env
 .env.*
 !.env.example
+*.p8
+*.p12
 
 # Local databases and the app's backup exports
 *.sqlite
@@ -61,6 +63,7 @@ playwright-report
 *.db-shm
 *.db-journal
 linday-backup-*.json
+linday-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json
 
 # T3 Code
 t3.json

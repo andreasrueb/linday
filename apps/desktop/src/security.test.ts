@@ -1,5 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { contentSecurityPolicy, devUrlOf, routeRendererRequest } from "./security";
+import { contentSecurityPolicy, devUrlOf, isAllowedAppUrl, routeRendererRequest } from "./security";
+
+describe("isAllowedAppUrl", () => {
+  test("allows only the app's own scheme and host, refusing file:// and malformed URLs", () => {
+    expect([
+      isAllowedAppUrl("app://linday/", "app://linday/today"),
+      isAllowedAppUrl("app://linday/", "app://linday/tasks/123?tab=notes"),
+      isAllowedAppUrl("http://localhost:8150/", "http://localhost:8150/today"),
+      isAllowedAppUrl("app://linday/", "file:///etc/passwd"),
+      isAllowedAppUrl("app://linday/", "app://other/today"),
+      isAllowedAppUrl("app://linday/", "https://linday/today"),
+      isAllowedAppUrl("http://localhost:8150/", "http://localhost:9999/today"),
+      isAllowedAppUrl("app://linday/", "not a url"),
+    ]).toEqual([true, true, true, false, false, false, false, false]);
+  });
+});
 
 describe("devUrlOf", () => {
   test("loads the Vite server only in an app started from the source", () => {

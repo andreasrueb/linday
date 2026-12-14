@@ -9,6 +9,19 @@ const APP_HOST = "linday";
 export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 
 /**
+ * Whether `candidateUrl` stays on the same scheme and host as `startUrl`.
+ * Compares `protocol` and `host` rather than `.origin`, because non-special
+ * schemes (`app://linday` and `file://`) both report `origin === "null"`,
+ * which would otherwise treat `file://` as matching `app://linday`.
+ */
+export function isAllowedAppUrl(startUrl: string, candidateUrl: string): boolean {
+  const start = URL.parse(startUrl);
+  const candidate = URL.parse(candidateUrl);
+  if (start === null || candidate === null) return false;
+  return candidate.protocol === start.protocol && candidate.host === start.host;
+}
+
+/**
  * The servers the web app talks to: Linear (`integrations/linear/LinearApi.ts`)
  * and Everhour (`integrations/everhour/EverhourApi.ts`). A new one is added here
  * too, or the window refuses to connect to it.

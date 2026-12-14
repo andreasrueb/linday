@@ -172,7 +172,7 @@ test("0007 adds time off to data written before it, keeps the schedule, and refu
   };
   const halfDay = {
     source: "everhour",
-    sourceId: "2635501",
+    sourceId: "101",
     startDay: "2026-11-27",
     endDay: "2026-11-27",
     portion: "half",

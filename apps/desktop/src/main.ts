@@ -26,7 +26,15 @@ import { Channels } from "./channels";
 import { afterRendererGone } from "./crashes";
 import { startUpdater, readBuild, type Updater } from "./updater";
 import { readyVersion, RestartRequest, updatePolicy } from "./updates";
-import { API_ORIGINS, APP_ORIGIN, APP_SCHEME, contentSecurityPolicy, devUrlOf, routeRendererRequest } from "./security";
+import {
+  API_ORIGINS,
+  APP_ORIGIN,
+  APP_SCHEME,
+  contentSecurityPolicy,
+  devUrlOf,
+  isAllowedAppUrl,
+  routeRendererRequest,
+} from "./security";
 import { type ContinueOffer, ContinueReport, RunningReport, shortTitle, trayTitle, type RunningTimer } from "./running";
 
 /**
@@ -138,13 +146,12 @@ const createWindow = () => {
     win.hide();
   });
 
-  const origin = new URL(START_URL).origin;
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) void shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event, url) => {
-    if (new URL(url).origin !== origin) event.preventDefault();
+    if (!isAllowedAppUrl(START_URL, url)) event.preventDefault();
   });
 
   // The renderer holds the database and is the menu bar's only source. When it
@@ -211,6 +218,12 @@ const buildTrayMenu = () => {
 const decodeReport = Schema.decodeUnknownOption(RunningReport);
 const decodeContinueReport = Schema.decodeUnknownOption(ContinueReport);
 
+const isAppWindowSender = (event: { readonly sender: unknown; readonly senderFrame: { readonly url: string } | null }): boolean =>
+  window !== null &&
+  event.sender === window.webContents &&
+  event.senderFrame === window.webContents.mainFrame &&
+  isAllowedAppUrl(START_URL, event.senderFrame.url);
+
 const createTray = () => {
   const icon = nativeImage.createFromPath(path.join(RESOURCES_DIR, "trayTemplate.png"));
   icon.setTemplateImage(true);
@@ -219,7 +232,7 @@ const createTray = () => {
   buildTrayMenu();
 
   ipcMain.on(Channels.running, (event, payload: unknown) => {
-    if (event.sender !== window?.webContents) return;
+    if (!isAppWindowSender(event)) return;
     const report = decodeReport(payload);
     if (Option.isNone(report)) return;
     running = report.value;
@@ -227,7 +240,7 @@ const createTray = () => {
     Effect.runSync(renderTray);
   });
   ipcMain.on(Channels.continueOffer, (event, payload: unknown) => {
-    if (event.sender !== window?.webContents) return;
+    if (!isAppWindowSender(event)) return;
     const report = decodeContinueReport(payload);
     if (Option.isNone(report)) return;
     offer = report.value;
@@ -255,7 +268,7 @@ const decodeText = Schema.decodeUnknownOption(Schema.String);
  */
 const handleSecrets = () => {
   const textOf = (event: IpcMainInvokeEvent, payload: unknown): string => {
-    if (event.sender !== window?.webContents) throw new Error("Not the app window.");
+    if (!isAppWindowSender(event)) throw new Error("Not the app window.");
     const text = decodeText(payload);
     if (Option.isNone(text) || text.value === "") throw new Error("Expected a non-empty string.");
     return text.value;
@@ -283,7 +296,7 @@ const decodeFolder = Schema.decodeUnknownOption(FolderRequest);
 const handleBackups = () => {
   const backupsDir = () => path.join(app.getPath("userData"), "backups");
   const fromWindow = (event: IpcMainInvokeEvent) => {
-    if (event.sender !== window?.webContents) throw new Error("Not the app window.");
+    if (!isAppWindowSender(event)) throw new Error("Not the app window.");
   };
   ipcMain.handle(Channels.writeBackup, (event, payload: unknown) => {
     fromWindow(event);
@@ -316,7 +329,7 @@ const decodeRestart = Schema.decodeUnknownOption(RestartRequest);
 const handleUpdates = () => {
   let updater: Updater | null = null;
   const fromWindow = (event: IpcMainInvokeEvent) => {
-    if (event.sender !== window?.webContents) throw new Error("Not the app window.");
+    if (!isAppWindowSender(event)) throw new Error("Not the app window.");
   };
   ipcMain.handle(Channels.updateStatus, (event) => {
     fromWindow(event);

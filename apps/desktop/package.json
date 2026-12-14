@@ -15,7 +15,7 @@
     "build:e2e-upgrade": "cd ../web && VITE_LINDAY_E2E_UPGRADE=1 vite build --outDir ../desktop/dist/renderer-upgrade --emptyOutDir",
     "package": "bun run build && bun scripts/check-bundle.ts && electron-builder --mac --arm64 --publish never -c.mac.identity=null -c.mac.notarize=false",
     "package:test": "bun run build:test && electron-builder --mac --arm64 --publish never -c.mac.identity=null -c.mac.notarize=false -c.directories.output=release-test",
-    "release": "bun scripts/release-check.ts && bun run build && bun scripts/check-bundle.ts && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --arm64 --publish never",
+    "release": "bun scripts/release-check.ts && bun run build && bun scripts/check-bundle.ts && electron-builder --mac --arm64 --publish never -c.forceCodeSigning=true",
     "test": "bun test src",
     "test:e2e": "bun run build:test && bun run build:e2e-upgrade && playwright test",
     "check": "tsc --noEmit && tsc --noEmit -p e2e && effect-language-service diagnostics --project tsconfig.json"
