@@ -1,9 +1,10 @@
-import { type Command, dayOf } from "@linday/shared";
+import { type Command, dayOf, TimeOff } from "@linday/shared";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import { run } from "@/data/rows";
+import * as Schema from "effect/Schema";
+import { findAll, run } from "@/data/rows";
 import { addDays } from "@/lib/time";
 import { type EverhourContext, origin, type Session } from "./context";
 import { isNoAccess } from "./EverhourApi";
@@ -25,6 +26,24 @@ const ALL_DAYS = { from: "1970-01-01", to: "9999-12-31" };
 
 /** The command that removes all of Everhour's time off, and leaves every other source's. */
 export const removeAllTimeOff: Command = { _tag: "ReplaceTimeOff", source: EVERHOUR, ...ALL_DAYS, entries: [] };
+
+/**
+ * The command that removes Everhour's time off from `today` on and keeps the
+ * days before, of the time off `saved`: an entry that runs into today ends
+ * the day before. Past time off is what Everhour recorded, and counts in the
+ * balance as it did; connecting the same account again reads back only the
+ * last `TIME_OFF_DAYS_BACK` days, so older days removed here would be lost.
+ * Today and later are no longer kept current, so they go.
+ */
+export const removeTimeOffFrom = (saved: ReadonlyArray<TimeOff>, today: string): Command => ({
+  _tag: "ReplaceTimeOff",
+  source: EVERHOUR,
+  from: today,
+  to: ALL_DAYS.to,
+  entries: saved
+    .filter((timeOff) => timeOff.source === EVERHOUR && timeOff.startDay < today && timeOff.endDay >= today)
+    .map(({ source: _, ...entry }) => ({ ...entry, endDay: addDays(today, -1) })),
+});
 
 export const makeTimeOffSync = (ctx: EverhourContext) => {
   const { sql, api, commands, zone, transactional, invalidate, store, encodeSettings, timeOffAsked } = ctx;
@@ -82,5 +101,22 @@ export const makeTimeOffSync = (ctx: EverhourContext) => {
     return read.problem;
   });
 
-  return { pullTimeOff };
+  const everhourTimeOff = findAll({
+    Request: Schema.Void,
+    Result: TimeOff,
+    execute: () => sql`SELECT * FROM time_off WHERE source = ${EVERHOUR} ORDER BY start_day, source_id`,
+  });
+
+  /**
+   * At disconnect: removes Everhour's time off from today on, which nothing
+   * keeps current any more, and keeps the days before (`removeTimeOffFrom`).
+   */
+  const keepPastTimeOff = Effect.fnUntraced(function* () {
+    const today = dayOf(yield* Clock.currentTimeMillis, zone);
+    yield* commands.execute(removeTimeOffFrom(yield* everhourTimeOff(), today), origin);
+  });
+
+  return { pullTimeOff, keepPastTimeOff };
 };
+
+export type TimeOffSync = ReturnType<typeof makeTimeOffSync>;

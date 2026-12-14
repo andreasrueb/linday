@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { at, connect, DAY, entry, everhour, exec, KEY, linearTask, off, run, savedTimeOff } from "./testing";
+import { Reads } from "@/data/Reads";
+import { at, connect, DAY, entry, everhour, exec, KEY, linearTask, OTHER, OTHER_KEY, off, run, savedTimeOff } from "./testing";
 
 test("time off is read from 90 days back to a year ahead; an entry moved or cancelled in Everhour is moved or gone in linday", async () => {
   const ev = everhour();
@@ -147,13 +148,83 @@ test("an account Everhour does not let read time off (403, 404) keeps tracking: 
   expect(ev.calls).toEqual([{ call: "add", task: "ev:241", day: DAY, seconds: 1_200 }]);
 });
 
-test("disconnecting removes Everhour's time off and leaves another source's; reconnecting reads it again at once", async () => {
+/** linday's time off with its days, as `source:id first..last`. */
+const timeOffDays = Effect.gen(function* () {
+  return (yield* (yield* Reads).timeOff).map((t) => `${t.source}:${t.sourceId} ${t.startDay}..${t.endDay}`);
+});
+
+test("disconnecting removes Everhour's time off from today on and keeps the days before; reconnecting the same account reads it back without doubles", async () => {
   const ev = everhour();
   const result = await run(
     ev,
     Effect.gen(function* () {
+      // Read in July, when its July vacation was in reach.
+      yield* at("2026-07-02T09:00");
+      ev.timeOff = [off("old", "2026-07-01")];
+      const sync = yield* connect;
+      yield* sync.sync;
+      // Today (12 November): more than 90 days later, so a read no longer reaches July.
       yield* at(`${DAY}T09:00`);
-      ev.timeOff = [off("1", "2026-11-27")];
+      ev.timeOff = [
+        off("old", "2026-07-01"),
+        off("recent", "2026-11-02"),
+        off("span", "2026-11-10", { endDay: "2026-11-13" }),
+        off("today", DAY),
+        off("ahead", "2026-12-24"),
+      ];
+      yield* exec({
+        _tag: "ReplaceTimeOff",
+        source: "calendar",
+        from: "2026-11-01",
+        to: "2026-12-31",
+        entries: [off("1", "2026-12-25")],
+      });
+      yield* sync.syncAll;
+      const connected = yield* timeOffDays;
+      yield* sync.disconnect;
+      const disconnected = yield* timeOffDays;
+      yield* at(`${DAY}T09:05`);
+      yield* sync.connect(KEY);
+      yield* sync.sync;
+      return { connected, disconnected, reconnected: yield* timeOffDays };
+    }),
+  );
+  expect(result).toEqual({
+    connected: [
+      "everhour:old 2026-07-01..2026-07-01",
+      "everhour:recent 2026-11-02..2026-11-02",
+      "everhour:span 2026-11-10..2026-11-13",
+      "everhour:today 2026-11-12..2026-11-12",
+      "everhour:ahead 2026-12-24..2026-12-24",
+      "calendar:1 2026-12-25..2026-12-25",
+    ],
+    // Past days stay as Everhour had them, also those a new read would not reach; another source's stay.
+    disconnected: [
+      "everhour:old 2026-07-01..2026-07-01",
+      "everhour:recent 2026-11-02..2026-11-02",
+      "everhour:span 2026-11-10..2026-11-11",
+      "calendar:1 2026-12-25..2026-12-25",
+    ],
+    // The same entries again, each once; the one cut at today runs on as in Everhour.
+    reconnected: [
+      "everhour:old 2026-07-01..2026-07-01",
+      "everhour:recent 2026-11-02..2026-11-02",
+      "everhour:span 2026-11-10..2026-11-13",
+      "everhour:today 2026-11-12..2026-11-12",
+      "everhour:ahead 2026-12-24..2026-12-24",
+      "calendar:1 2026-12-25..2026-12-25",
+    ],
+  });
+});
+
+test("past time off kept from a disconnected account goes when another account is connected and starts clean", async () => {
+  const ev = everhour();
+  ev.users[OTHER_KEY] = { id: OTHER, name: "Other User", teamName: "Acme" };
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      ev.timeOff = [off("1", "2026-11-02"), off("2", "2026-12-24")];
       yield* exec({
         _tag: "ReplaceTimeOff",
         source: "calendar",
@@ -163,18 +234,60 @@ test("disconnecting removes Everhour's time off and leaves another source's; rec
       });
       const sync = yield* connect;
       yield* sync.sync;
-      const connected = yield* savedTimeOff;
       yield* sync.disconnect;
-      const disconnected = yield* savedTimeOff;
-      yield* at(`${DAY}T09:05`);
-      yield* sync.connect(KEY);
-      yield* sync.sync;
-      return { connected, disconnected, reconnected: yield* savedTimeOff };
+      const disconnected = yield* timeOffDays;
+      // The other account has no time off (the fake answers every key alike, so none is offered).
+      ev.timeOff = [];
+      yield* sync.connect(OTHER_KEY, { startClean: true });
+      return { disconnected, other: yield* timeOffDays };
     }),
   );
   expect(result).toEqual({
-    connected: ["calendar:1 2026-11-20 full", "everhour:1 2026-11-27 full"],
-    disconnected: ["calendar:1 2026-11-20 full"],
-    reconnected: ["calendar:1 2026-11-20 full", "everhour:1 2026-11-27 full"],
+    disconnected: ["everhour:1 2026-11-02..2026-11-02", "calendar:1 2026-11-20..2026-11-20"],
+    other: ["calendar:1 2026-11-20..2026-11-20"],
+  });
+});
+
+test("time off entered while Everhour cannot read it is accepted, and stays listed and deletable once Everhour can read it again", async () => {
+  const ev = everhour();
+  const result = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T09:00`);
+      ev.timeOffFails = "forbidden";
+      const sync = yield* connect;
+      yield* sync.sync;
+      const own = Effect.gen(function* () {
+        const read = yield* (yield* Reads).ownTimeOff;
+        return { ids: read.entries.map((entry) => entry.sourceId), everhourTimeOff: read.everhourTimeOff };
+      });
+      const denied = yield* own;
+      // Nothing comes from Everhour, so the user enters a public holiday here.
+      yield* exec({
+        _tag: "SaveTimeOff",
+        id: "h1",
+        startDay: "2026-11-11",
+        endDay: "2026-11-11",
+        portion: "full",
+        minutes: null,
+        kind: "Public holiday",
+      });
+      const entered = yield* own;
+      // Access is given: Everhour supplies time off again, and the entry made meanwhile stays.
+      yield* at(`${DAY}T10:30`);
+      ev.timeOffFails = null;
+      ev.timeOff = [off("1", "2026-12-24")];
+      yield* sync.sync;
+      const granted = yield* own;
+      yield* exec({ _tag: "DeleteTimeOff", id: "h1" });
+      return { denied, entered, granted, deleted: yield* own, all: yield* timeOffDays };
+    }),
+  );
+  expect(result).toEqual({
+    denied: { ids: [], everhourTimeOff: false },
+    entered: { ids: ["h1"], everhourTimeOff: false },
+    granted: { ids: ["h1"], everhourTimeOff: true },
+    deleted: { ids: [], everhourTimeOff: true },
+    all: ["everhour:1 2026-12-24..2026-12-24"],
   });
 });
