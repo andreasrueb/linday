@@ -394,6 +394,166 @@ describe("time entries", () => {
   });
 });
 
+describe("timeline adjustments", () => {
+  test("ShiftBoundary moves the seam between two different tasks' entries atomically", () => {
+    const e1 = interval("e1", "a", "2026-11-03T09:00", "2026-11-03T10:30");
+    const e2 = interval("e2", "b", "2026-11-03T10:30", "2026-11-03T11:30");
+    const ctx = context([
+      snapshot(task("a", { status: "started" }), { entries: [e1] }),
+      snapshot(task("b", { status: "started" }), { entries: [e2] }),
+    ]);
+    expect(
+      changes(
+        { _tag: "ShiftBoundary", previousEntryId: "e1", next: { _tag: "Entry", entryId: "e2" }, atMs: at("2026-11-03T10:15") },
+        ctx,
+        env("2026-11-03T12:00"),
+      ),
+    ).toEqual([
+      { _tag: "UpdateEntry", before: e1, after: interval("e1", "a", "2026-11-03T09:00", "2026-11-03T10:15") },
+      { _tag: "UpdateEntry", before: e2, after: interval("e2", "b", "2026-11-03T10:15", "2026-11-03T11:30") },
+      { _tag: "InsertDay", row: row("b", TODAY, { kind: "worked", createdAtMs: at("2026-11-03T12:00") }) },
+    ]);
+  });
+
+  test("ShiftBoundary stitches two entries of the same task into one continuous entry", () => {
+    const e1 = interval("e1", "a", "2026-11-03T09:00", "2026-11-03T10:00");
+    const e2 = interval("e2", "a", "2026-11-03T10:15", "2026-11-03T11:00");
+    const ctx = context([snapshot(task("a", { status: "started" }), { entries: [e1, e2] })]);
+    expect(
+      changes(
+        { _tag: "ShiftBoundary", previousEntryId: "e1", next: { _tag: "Entry", entryId: "e2" }, atMs: at("2026-11-03T10:00") },
+        ctx,
+        env("2026-11-03T12:00"),
+      ),
+    ).toEqual([
+      { _tag: "UpdateEntry", before: e1, after: interval("e1", "a", "2026-11-03T09:00", "2026-11-03T11:00") },
+      { _tag: "DeleteEntry", entry: e2 },
+    ]);
+  });
+
+  test("ShiftBoundary pulls a running timer back together with the previous entry", () => {
+    const e1 = interval("e1", "a", "2026-11-03T09:00", "2026-11-03T10:40");
+    const ctx = context([
+      snapshot(task("a", { status: "started" }), { entries: [e1] }),
+      snapshot(task("b", { status: "started", runningSinceMs: at("2026-11-03T10:40") })),
+    ]);
+    expect(
+      changes(
+        { _tag: "ShiftBoundary", previousEntryId: "e1", next: { _tag: "Running", taskId: "b" }, atMs: at("2026-11-03T10:15") },
+        ctx,
+        env("2026-11-03T10:45"),
+      ),
+    ).toEqual([
+      { _tag: "UpdateEntry", before: e1, after: interval("e1", "a", "2026-11-03T09:00", "2026-11-03T10:15") },
+      { _tag: "CorrectTimerStart", taskId: "b", from: at("2026-11-03T10:40"), to: at("2026-11-03T10:15") },
+    ]);
+  });
+
+  test("ShiftBoundary stitches a previous entry into the same task's running timer", () => {
+    const e1 = interval("e1", "a", "2026-11-03T09:00", "2026-11-03T10:00");
+    const ctx = context([snapshot(task("a", { status: "started", runningSinceMs: at("2026-11-03T10:15") }), { entries: [e1] })]);
+    expect(
+      changes(
+        { _tag: "ShiftBoundary", previousEntryId: "e1", next: { _tag: "Running", taskId: "a" }, atMs: at("2026-11-03T10:00") },
+        ctx,
+        env("2026-11-03T10:45"),
+      ),
+    ).toEqual([
+      { _tag: "DeleteEntry", entry: e1 },
+      { _tag: "CorrectTimerStart", taskId: "a", from: at("2026-11-03T10:15"), to: at("2026-11-03T09:00") },
+    ]);
+  });
+
+  test("ShiftBoundary rejects an intervening third entry", () => {
+    const e1 = interval("e1", "a", "2026-11-03T09:00", "2026-11-03T10:00");
+    const mid = interval("mid", "c", "2026-11-03T10:00", "2026-11-03T10:15");
+    const e2 = interval("e2", "b", "2026-11-03T10:15", "2026-11-03T11:00");
+    const ctx = {
+      ...context([
+        snapshot(task("a", { status: "started" }), { entries: [e1] }),
+        snapshot(task("b", { status: "started" }), { entries: [e2] }),
+      ]),
+      overlapping: [e1, mid, e2],
+    };
+    expect(
+      rejection(
+        { _tag: "ShiftBoundary", previousEntryId: "e1", next: { _tag: "Entry", entryId: "e2" }, atMs: at("2026-11-03T10:05") },
+        ctx,
+        env("2026-11-03T12:00"),
+      ),
+    ).toEqual({ _tag: "TimeOverlap" });
+  });
+
+  test("InsertBreak opens a break between two adjacent entries", () => {
+    const e1 = interval("e1", "a", "2026-11-03T09:00", "2026-11-03T10:30");
+    const e2 = interval("e2", "b", "2026-11-03T10:30", "2026-11-03T11:30");
+    const ctx = context([
+      snapshot(task("a", { status: "started" }), { entries: [e1] }),
+      snapshot(task("b", { status: "started" }), { entries: [e2] }),
+    ]);
+    expect(
+      changes(
+        {
+          _tag: "InsertBreak",
+          previousEntryId: "e1",
+          next: { _tag: "Entry", entryId: "e2" },
+          startMs: at("2026-11-03T10:20"),
+          endMs: at("2026-11-03T10:35"),
+        },
+        ctx,
+        env("2026-11-03T12:00"),
+      ),
+    ).toEqual([
+      { _tag: "UpdateEntry", before: e1, after: interval("e1", "a", "2026-11-03T09:00", "2026-11-03T10:20") },
+      { _tag: "UpdateEntry", before: e2, after: interval("e2", "b", "2026-11-03T10:35", "2026-11-03T11:30") },
+      { _tag: "InsertDay", row: row("b", TODAY, { kind: "worked", createdAtMs: at("2026-11-03T12:00") }) },
+    ]);
+  });
+
+  test("SplitEntryWithBreak splits a completed entry or running timer around a break", () => {
+    const e1 = interval("e1", "a", "2026-11-03T09:00", "2026-11-03T13:00");
+    const ctx1 = context([
+      snapshot(task("a", { status: "started" }), { entries: [e1], days: [row("a", TODAY, { kind: "worked" })] }),
+    ]);
+    expect(
+      changes(
+        {
+          _tag: "SplitEntryWithBreak",
+          target: { _tag: "Entry", entryId: "e1" },
+          startMs: at("2026-11-03T12:00"),
+          endMs: at("2026-11-03T12:30"),
+        },
+        ctx1,
+        env("2026-11-03T14:00"),
+      ),
+    ).toEqual([
+      { _tag: "UpdateEntry", before: e1, after: interval("e1", "a", "2026-11-03T09:00", "2026-11-03T12:00") },
+      { _tag: "InsertEntry", entry: interval("new:0", "a", "2026-11-03T12:30", "2026-11-03T13:00") },
+    ]);
+
+    const ctx2 = context([
+      snapshot(task("a", { status: "started", runningSinceMs: at("2026-11-03T09:00") }), {
+        days: [row("a", TODAY, { kind: "worked" })],
+      }),
+    ]);
+    expect(
+      changes(
+        {
+          _tag: "SplitEntryWithBreak",
+          target: { _tag: "Running", taskId: "a" },
+          startMs: at("2026-11-03T12:00"),
+          endMs: at("2026-11-03T12:30"),
+        },
+        ctx2,
+        env("2026-11-03T13:00"),
+      ),
+    ).toEqual([
+      { _tag: "InsertEntry", entry: interval("new:0", "a", "2026-11-03T09:00", "2026-11-03T12:00") },
+      { _tag: "CorrectTimerStart", taskId: "a", from: at("2026-11-03T09:00"), to: at("2026-11-03T12:30") },
+    ]);
+  });
+});
+
 describe("day change", () => {
   test("a timer left running stops at midnight and the task starts the new day in Todo", () => {
     const ctx = context([

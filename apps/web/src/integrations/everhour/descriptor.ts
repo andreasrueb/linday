@@ -32,11 +32,26 @@ const recordChanges = Effect.fn("Everhour.recordChanges")(function* (events: Rea
         ON CONFLICT (task_id, day) DO UPDATE SET state = 'dirty', note = NULL, version = version + 1`);
   }
   if (connected.length === 0) return;
+  const addedTasks = new Set(events.filter((e) => e._tag === "TimeEntryAdded").map((e) => e.taskId));
   for (const event of events) {
     if (event._tag !== "TimerStartCorrected") continue;
-    yield* run(sql`
-        UPDATE everhour_timer_runs SET started_at_ms = ${event.to}
-        WHERE task_id = ${event.taskId} AND started_at_ms = ${event.from} AND phase IN ('wanted', 'running')`);
+    // Splitting a running segment around a break closes the earlier part as an entry and moves the
+    // running start forward: rotate the Everhour run so its live timer doesn't overlap the closed entry.
+    if (event.to > event.from && addedTasks.has(event.taskId)) {
+      yield* run(sql`
+          UPDATE everhour_timer_runs SET phase = 'cancelled'
+          WHERE task_id = ${event.taskId} AND started_at_ms = ${event.from} AND phase = 'wanted'`);
+      yield* run(sql`
+          UPDATE everhour_timer_runs SET phase = 'stopping'
+          WHERE task_id = ${event.taskId} AND started_at_ms = ${event.from} AND phase = 'running'`);
+      yield* run(sql`
+          INSERT INTO everhour_timer_runs (task_id, started_at_ms, phase)
+          VALUES (${event.taskId}, ${event.to}, 'wanted')`);
+    } else {
+      yield* run(sql`
+          UPDATE everhour_timer_runs SET started_at_ms = ${event.to}
+          WHERE task_id = ${event.taskId} AND started_at_ms = ${event.from} AND phase IN ('wanted', 'running')`);
+    }
     yield* compareRunDay(sql, event.taskId);
   }
   // The midnight stop is linday's own, also inside a command the sync issued.

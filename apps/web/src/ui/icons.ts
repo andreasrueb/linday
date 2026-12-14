@@ -16,6 +16,7 @@ export {
   CircleCheck,
   Clock,
   CloudOff,
+  Coffee,
   Database,
   Download,
   ExternalLink,

@@ -119,6 +119,46 @@ export const EditTimeEntry = Schema.TaggedStruct("EditTimeEntry", {
 });
 export const DeleteTimeEntry = Schema.TaggedStruct("DeleteTimeEntry", { entryId: Schema.String });
 
+/** The later side of a timeline boundary: a completed entry or the running timer. */
+export const BoundaryNext = Schema.Union([
+  Schema.TaggedStruct("Entry", { entryId: Schema.String }),
+  Schema.TaggedStruct("Running", { taskId: Schema.String }),
+]);
+export type BoundaryNext = typeof BoundaryNext.Type;
+
+/**
+ * Moves the boundary between `previousEntryId` and `next` to `atMs` in one
+ * atomic write, closing any break between them. When both sides belong to the
+ * same task, they are stitched into one continuous entry or running segment.
+ */
+export const ShiftBoundary = Schema.TaggedStruct("ShiftBoundary", {
+  previousEntryId: Schema.String,
+  next: BoundaryNext,
+  atMs: Millis,
+});
+
+/**
+ * Opens a break (`startMs` to `endMs`) between `previousEntryId` and `next`,
+ * trimming the previous entry's end to `startMs` and moving the next segment's
+ * start to `endMs`.
+ */
+export const InsertBreak = Schema.TaggedStruct("InsertBreak", {
+  previousEntryId: Schema.String,
+  next: BoundaryNext,
+  startMs: Millis,
+  endMs: Millis,
+});
+
+/**
+ * Splits a completed entry or running segment around a break (`startMs` to
+ * `endMs`), keeping the task's time before `startMs` and after `endMs`.
+ */
+export const SplitEntryWithBreak = Schema.TaggedStruct("SplitEntryWithBreak", {
+  target: BoundaryNext,
+  startMs: Millis,
+  endMs: Millis,
+});
+
 /**
  * Carries unfinished tasks to today. Like every command, it first stops a
  * timer left running at midnight.
@@ -194,6 +234,9 @@ export const Command = Schema.Union([
   AddTimeEntry,
   EditTimeEntry,
   DeleteTimeEntry,
+  ShiftBoundary,
+  InsertBreak,
+  SplitEntryWithBreak,
   DayChange,
   SetWorkSchedule,
   DeleteWorkSchedule,

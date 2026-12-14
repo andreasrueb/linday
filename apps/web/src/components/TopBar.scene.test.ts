@@ -11,6 +11,7 @@ import { DAY, NINE, TOMORROW } from "../board/testBoard";
 import { CreateTask, RunCommand } from "../io/tasks";
 import { CreateTaskDialog, CreateTaskDialogEvents } from "./CreateTaskDialog";
 import { EverhourStatus } from "./EverhourStatus";
+import { TimelineButton, TimelineButtonEvents } from "./TimelineButton";
 import { AppRoute } from "../app/routes";
 import { TopBarEvents, TopBarNoDeps } from "./TopBar";
 
@@ -127,27 +128,46 @@ test("scene: for an hour after a pause the task is offered to continue", () =>
  */
 const rightSide = (root: Locator.Node): ReadonlyArray<string> => {
   const right = Locator.elements(root).find((node) => node.attrs?.class?.includes("ml-auto") === true);
-  return (right?.children ?? []).map((node) =>
-    (node as { readonly component?: unknown }).component === EverhourStatus
+  return (right?.children ?? []).map((node) => {
+    const comp = (node as { readonly component?: unknown }).component;
+    return comp === EverhourStatus
       ? "Everhour"
-      : (node.attrs?.["aria-label"] ?? Locator.textOf(node)),
-  );
+      : comp === TimelineButton
+        ? "Timeline"
+        : (node.attrs?.["aria-label"] ?? Locator.textOf(node));
+  });
 };
 
-test("scene: New task comes first on the right of the bar, before the timer, the continue offer, Everhour, Backlog and Settings", () =>
+test("scene: New task comes first on the right of the bar, before the timer, the continue offer, Everhour, Timeline, Backlog and Settings", () =>
   run(
     Effect.gen(function* () {
       const timing = yield* bar({ taskId: "t1", title: "Write report", runningSinceMs: NINE - MINUTE }, null);
       expect(rightSide(timing.root)).toEqual([
         "New task",
-        "Everhour",
         "Running timer: Write report",
         "Pause timer",
+        "Everhour",
+        "Timeline",
         "Backlog",
         "Settings",
       ]);
       const paused = yield* bar(null, { taskId: "t1", title: "Write report", endedAtMs: NINE - MINUTE });
-      expect(rightSide(paused.root)).toEqual(["New task", "Everhour", "Continue Write report", "Backlog", "Settings"]);
+      expect(rightSide(paused.root)).toEqual([
+        "New task",
+        "Continue Write report",
+        "Everhour",
+        "Timeline",
+        "Backlog",
+        "Settings",
+      ]);
+    }),
+  ));
+
+test("scene: Timeline Details emits RequestedOpenTimeline", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* bar(null, null);
+      s.childEmit(TimelineButton, TimelineButtonEvents.RequestedOpenDetails()).emitted(TopBarEvents.RequestedOpenTimeline());
     }),
   ));
 
@@ -169,6 +189,6 @@ test("scene: with Linear connected the bar offers no New task", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TopBarNoDeps, { ...props, canCreate: false });
       s.loaded("backlogCount", 0).loaded("running", null).loaded("keys", NO_KEYS).loaded("lastWorked", null);
-      expect(rightSide(s.root)).toEqual(["Everhour", "Backlog", "Settings"]);
+      expect(rightSide(s.root)).toEqual(["Everhour", "Timeline", "Backlog", "Settings"]);
     }),
   ));

@@ -27,6 +27,7 @@ import { Icon } from "../ui/Icon";
 import { BarChart3, CalendarDays, Inbox, Pause, Play, Plus, Settings, Sun } from "../ui/icons";
 import { CreateTaskDialog } from "./CreateTaskDialog";
 import { EverhourStatus } from "./EverhourStatus";
+import { TimelineButton } from "./TimelineButton";
 
 const TAB_ICONS = { Today: Sun, Planning: CalendarDays, Review: BarChart3 } as const;
 
@@ -46,11 +47,15 @@ const TopBarMessage = UiSchema.TaggedEnum({
     description: Schema.optional(Schema.String),
     estimateMinutes: Schema.optional(Schema.Number),
   },
+  RequestedOpenTimeline: {},
 });
 export type TopBarMessage = typeof TopBarMessage.Type;
 
-/** `RequestedToggleBacklog`: the backlog button or ⌘B asks to open or close the drawer, which the root owns. */
-export const TopBarEvents = UiSchema.TaggedEnum({ RequestedToggleBacklog: {} });
+/**
+ * `RequestedToggleBacklog`: the backlog button or ⌘B asks to open or close the drawer, which the root owns.
+ * `RequestedOpenTimeline`: the Timeline popover's Details button asks to open the full timeline dialog.
+ */
+export const TopBarEvents = UiSchema.TaggedEnum({ RequestedToggleBacklog: {}, RequestedOpenTimeline: {} });
 
 const TopBarDef = Html.component({
   name: "TopBar",
@@ -124,7 +129,6 @@ const topBarView = TopBarDef.view((h, model) => {
             )
             .on("click", TopBarMessage.ClickedNewTask())
             .children(Icon(h, Plus, "size-[14px]"), "New task"),
-        EverhourStatus(h, { props: { today: h.props.today } }),
         running !== null &&
           h.a
             .attrs({
@@ -167,6 +171,11 @@ const topBarView = TopBarDef.view((h, model) => {
                 .class("shrink-0 tabular-nums text-muted-foreground")
                 .children(`paused ${formatMinutes(Math.floor(Math.max(0, (nowMs ?? 0) - offer.pausedAtMs) / 1000))}`),
             ),
+        EverhourStatus(h, { props: { today: h.props.today } }),
+        TimelineButton(h, {
+          props: { today: h.props.today },
+          onEmit: { RequestedOpenDetails: () => TopBarMessage.RequestedOpenTimeline() },
+        }),
         h.button
           .attrs({ type: "button", title: "⌘B", "aria-pressed": drawerShown ? "true" : "false" })
           .disabled(onBacklogPage)
@@ -224,6 +233,7 @@ export const TopBarNoDeps = TopBarDef.make({
     ClickedNewTask: ($) => $.evolve({ creating: true }),
     RequestedCloseCreateTask: ($) => $.evolve({ creating: false }),
     SubmittedCreateTask: ($, submitted) => $.evolve({ creating: false }).run(createSubmitted(submitted)),
+    RequestedOpenTimeline: ($) => $.emit(TopBarEvents.RequestedOpenTimeline()),
   },
   subscriptions: () => [
     HtmlSubscription.shortcuts([

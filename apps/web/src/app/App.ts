@@ -24,6 +24,7 @@ import { CommandPalette } from "../components/CommandPalette";
 import { DesktopSync } from "../components/DesktopSync";
 import { OpenFailure } from "../components/OpenFailure";
 import { RunningTimerBanner } from "../components/RunningTimerBanner";
+import { TimelineDialog } from "../components/TimelineDialog";
 import { TopBar } from "../components/TopBar";
 import { UpdateNotice } from "../components/UpdateNotice";
 import { GetLinearConnection, SyncLinear } from "../io/linear";
@@ -50,6 +51,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PassedMidnight: {},
   FocusedWindow: {},
   RequestedToggleBacklog: {},
+  RequestedOpenTimeline: {},
+  RequestedCloseTimeline: {},
   RequestedBacklogView: { view: BacklogView },
   RequestedReviewMode: { mode: ReviewMode },
   FailedOpenData: { reason: Schema.String, kind: OpenFailureKind },
@@ -92,6 +95,8 @@ const AppDef = Html.component({
     today: Schema.NullOr(Schema.String),
     /** Whether the backlog drawer is open; kept while the app runs. */
     backlogOpen: Schema.Boolean,
+    /** Whether the full Timeline detail dialog is open. */
+    timelineOpen: Schema.Boolean,
     /** How the backlog list and drawer sort and filter; kept while the app runs. */
     backlogView: BacklogView,
     /** What Review shows, Balance or Days; kept while the app runs. */
@@ -152,7 +157,7 @@ const page = (
   });
 };
 
-const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, reviewMode, failure, dayFailure }) => {
+const appView = AppDef.view((h, { route, today, backlogOpen, timelineOpen, backlogView, reviewMode, failure, dayFailure }) => {
   if (failure !== null) return OpenFailure(h, { props: { ...failure, inDesktop: desktop !== undefined } });
   // Until the Linear connection is read, nothing shows: neither a create button nor the Linear wording may flash.
   if (today === null || AsyncResult.isInitial(h.queries.linear)) return h.div.class("h-screen");
@@ -162,7 +167,10 @@ const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, review
     TopBar(h, {
       key: today,
       props: { route, today, backlogOpen, canCreate },
-      onEmit: { RequestedToggleBacklog: () => AppMessage.RequestedToggleBacklog() },
+      onEmit: {
+        RequestedToggleBacklog: () => AppMessage.RequestedToggleBacklog(),
+        RequestedOpenTimeline: () => AppMessage.RequestedOpenTimeline(),
+      },
     }),
     dayFailure !== null &&
       h.div
@@ -181,6 +189,12 @@ const appView = AppDef.view((h, { route, today, backlogOpen, backlogView, review
       props: { today, route, canCreate },
       onEmit: { RequestedToggleBacklog: () => AppMessage.RequestedToggleBacklog() },
     }),
+    timelineOpen &&
+      TimelineDialog(h, {
+        key: today,
+        props: { initialDay: today, today },
+        onEmit: { RequestedClose: () => AppMessage.RequestedCloseTimeline() },
+      }),
     h.div.class("flex min-h-0 flex-1").children(
       h.main.class("min-h-0 min-w-0 flex-1 overflow-hidden").children(page(h, route, today, backlogView, reviewMode, canCreate)),
       // The backlog list shows the same tasks, so the drawer stays closed beside it.
@@ -218,6 +232,7 @@ export const AppNoDeps = AppDef.make({
       route: $.props.route,
       today: null,
       backlogOpen: false,
+      timelineOpen: false,
       backlogView: DEFAULT_VIEW,
       reviewMode: $.props.route._tag === "Balance" ? "balance" : "days",
       failure: null,
@@ -244,6 +259,8 @@ export const AppNoDeps = AppDef.make({
     ChangedSystemZone: ($) => $.run(ReloadPage.make()),
     FocusedWindow: ($) => $.run(ReadToday.make(), SyncLinear.make()),
     RequestedToggleBacklog: ($) => $.evolve({ backlogOpen: (open) => !open }),
+    RequestedOpenTimeline: ($) => $.evolve({ timelineOpen: true }),
+    RequestedCloseTimeline: ($) => $.evolve({ timelineOpen: false }),
     RequestedBacklogView: ($, { view }) => $.evolve({ backlogView: view }),
     RequestedReviewMode: ($, { mode }) => $.evolve({ reviewMode: mode }),
     FailedOpenData: ($, { reason, kind }) => $.evolve({ failure: { reason, kind } }),

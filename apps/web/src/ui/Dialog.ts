@@ -21,9 +21,9 @@ type DialogParts = AlertDialogParts;
  */
 export const PORTAL = "h-full! w-full!";
 
-const OVERLAY = "fixed inset-0 z-50 bg-black/80";
-const VIEWPORT = "fixed inset-0 z-50 grid place-items-center p-4";
-const POPUP = "relative grid w-full max-w-lg gap-4 border bg-background p-6 shadow-lg sm:rounded-lg";
+const OVERLAY = "fixed inset-0 z-50 bg-black/80 [-webkit-app-region:no-drag]";
+const VIEWPORT = "fixed inset-0 z-50 grid place-items-center p-4 [-webkit-app-region:no-drag]";
+const POPUP = "relative grid w-full max-w-lg gap-4 border bg-background p-6 shadow-lg sm:rounded-lg [-webkit-app-region:no-drag]";
 const CLOSE =
   "absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none";
 

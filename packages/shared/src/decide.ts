@@ -389,12 +389,19 @@ class Draft {
 
   /** Rejects an interval that intersects another entry or the running segment. */
   checkNoOverlap(startMs: number, endMs: number, exceptEntryId: string | null) {
+    this.checkNoOverlapExcept(startMs, endMs, exceptEntryId === null ? new Set() : new Set([exceptEntryId]), false);
+  }
+
+  /** Rejects an interval that intersects any entry not in `exceptIds` (or the running segment unless ignored). */
+  checkNoOverlapExcept(startMs: number, endMs: number, exceptIds: ReadonlySet<string>, ignoreRunning: boolean) {
     for (const entry of [...this.ctx.overlapping, ...this.inserted]) {
-      if (entry.id === exceptEntryId || !isInterval(entry)) continue;
+      if (exceptIds.has(entry.id) || !isInterval(entry)) continue;
       if (startMs < entry.endedAtMs && entry.startedAtMs < endMs) reject({ _tag: "TimeOverlap" });
     }
-    const since = this.running()?.runningSinceMs ?? null;
-    if (since !== null && startMs < this.now && since < endMs) reject({ _tag: "TimeOverlap" });
+    if (!ignoreRunning) {
+      const since = this.running()?.runningSinceMs ?? null;
+      if (since !== null && startMs < this.now && since < endMs) reject({ _tag: "TimeOverlap" });
+    }
   }
 }
 
@@ -676,6 +683,149 @@ const run = (command: Command, draft: Draft): void => {
     case "DeleteTimeEntry": {
       const entry = ctx.entries.get(command.entryId);
       if (entry !== undefined) draft.deleteEntry(entry);
+      return;
+    }
+    case "ShiftBoundary": {
+      const prev =
+        ctx.entries.get(command.previousEntryId) ?? reject({ _tag: "EntryNotFound", entryId: command.previousEntryId });
+      if (!isInterval(prev)) return reject({ _tag: "EntryShapeMismatch", entryId: prev.id });
+      const { atMs, next } = command;
+      if (next._tag === "Entry") {
+        if (next.entryId === prev.id) return reject({ _tag: "InvalidInterval" });
+        const nextEntry = ctx.entries.get(next.entryId) ?? reject({ _tag: "EntryNotFound", entryId: next.entryId });
+        if (!isInterval(nextEntry)) return reject({ _tag: "EntryShapeMismatch", entryId: nextEntry.id });
+        if (!(prev.startedAtMs < atMs && atMs < nextEntry.endedAtMs && nextEntry.endedAtMs <= draft.now)) {
+          return reject({ _tag: "InvalidInterval" });
+        }
+        if (nextEntry.endedAtMs > nextMidnight(prev.startedAtMs, env.zone)) return reject({ _tag: "CrossesMidnight" });
+        draft.checkNoOverlapExcept(prev.startedAtMs, nextEntry.endedAtMs, new Set([prev.id, nextEntry.id]), false);
+        if (prev.taskId === nextEntry.taskId) {
+          // Same task touching: stitch into a single continuous entry.
+          draft.updateEntry(prev, {
+            ...prev,
+            endedAtMs: nextEntry.endedAtMs,
+            durationMs: nextEntry.endedAtMs - prev.startedAtMs,
+          });
+          draft.deleteEntry(nextEntry);
+          return;
+        }
+        if (prev.endedAtMs !== atMs) {
+          draft.updateEntry(prev, { ...prev, endedAtMs: atMs, durationMs: atMs - prev.startedAtMs });
+        }
+        if (nextEntry.startedAtMs !== atMs) {
+          const day = dayOf(atMs, env.zone);
+          draft.updateEntry(nextEntry, {
+            ...nextEntry,
+            day,
+            startedAtMs: atMs,
+            durationMs: nextEntry.endedAtMs - atMs,
+          });
+          draft.ensureDay(nextEntry.taskId, day, "worked");
+        }
+        return;
+      }
+      const task = draft.task(next.taskId);
+      if (!draft.isRunning(task.id) || task.runningSinceMs === null) return reject({ _tag: "NotRunning", taskId: task.id });
+      if (!(prev.startedAtMs < atMs && atMs <= draft.now)) return reject({ _tag: "InvalidInterval" });
+      if (prev.startedAtMs < startOfDay(draft.today, env.zone)) return reject({ _tag: "CrossesMidnight" });
+      draft.checkNoOverlapExcept(prev.startedAtMs, draft.now, new Set([prev.id]), true);
+      if (prev.taskId === task.id) {
+        // Same task touching running segment: stitch into the running timer.
+        draft.deleteEntry(prev);
+        draft.correctTimerStart(task.id, prev.startedAtMs);
+        return;
+      }
+      if (prev.endedAtMs !== atMs) {
+        draft.updateEntry(prev, { ...prev, endedAtMs: atMs, durationMs: atMs - prev.startedAtMs });
+      }
+      if (task.runningSinceMs !== atMs) {
+        draft.correctTimerStart(task.id, atMs);
+      }
+      return;
+    }
+    case "InsertBreak": {
+      const prev =
+        ctx.entries.get(command.previousEntryId) ?? reject({ _tag: "EntryNotFound", entryId: command.previousEntryId });
+      if (!isInterval(prev)) return reject({ _tag: "EntryShapeMismatch", entryId: prev.id });
+      const { startMs, endMs, next } = command;
+      if (!(startMs < endMs)) return reject({ _tag: "InvalidInterval" });
+      if (next._tag === "Entry") {
+        if (next.entryId === prev.id) return reject({ _tag: "InvalidInterval" });
+        const nextEntry = ctx.entries.get(next.entryId) ?? reject({ _tag: "EntryNotFound", entryId: next.entryId });
+        if (!isInterval(nextEntry)) return reject({ _tag: "EntryShapeMismatch", entryId: nextEntry.id });
+        if (!(prev.startedAtMs < startMs && endMs < nextEntry.endedAtMs && nextEntry.endedAtMs <= draft.now)) {
+          return reject({ _tag: "InvalidInterval" });
+        }
+        if (nextEntry.endedAtMs > nextMidnight(prev.startedAtMs, env.zone)) return reject({ _tag: "CrossesMidnight" });
+        const except = new Set([prev.id, nextEntry.id]);
+        draft.checkNoOverlapExcept(prev.startedAtMs, startMs, except, false);
+        draft.checkNoOverlapExcept(endMs, nextEntry.endedAtMs, except, false);
+        if (prev.endedAtMs !== startMs) {
+          draft.updateEntry(prev, { ...prev, endedAtMs: startMs, durationMs: startMs - prev.startedAtMs });
+        }
+        if (nextEntry.startedAtMs !== endMs) {
+          const day = dayOf(endMs, env.zone);
+          draft.updateEntry(nextEntry, {
+            ...nextEntry,
+            day,
+            startedAtMs: endMs,
+            durationMs: nextEntry.endedAtMs - endMs,
+          });
+          draft.ensureDay(nextEntry.taskId, day, "worked");
+        }
+        return;
+      }
+      const task = draft.task(next.taskId);
+      if (!draft.isRunning(task.id) || task.runningSinceMs === null) return reject({ _tag: "NotRunning", taskId: task.id });
+      if (!(prev.startedAtMs < startMs && endMs <= draft.now)) return reject({ _tag: "InvalidInterval" });
+      if (prev.startedAtMs < startOfDay(draft.today, env.zone)) return reject({ _tag: "CrossesMidnight" });
+      const except = new Set([prev.id]);
+      draft.checkNoOverlapExcept(prev.startedAtMs, startMs, except, true);
+      draft.checkNoOverlapExcept(endMs, draft.now, except, true);
+      if (prev.endedAtMs !== startMs) {
+        draft.updateEntry(prev, { ...prev, endedAtMs: startMs, durationMs: startMs - prev.startedAtMs });
+      }
+      if (task.runningSinceMs !== endMs) {
+        draft.correctTimerStart(task.id, endMs);
+      }
+      return;
+    }
+    case "SplitEntryWithBreak": {
+      const { target, startMs, endMs } = command;
+      if (!(startMs < endMs)) return reject({ _tag: "InvalidInterval" });
+      if (target._tag === "Entry") {
+        const entry = ctx.entries.get(target.entryId) ?? reject({ _tag: "EntryNotFound", entryId: target.entryId });
+        if (!isInterval(entry)) return reject({ _tag: "EntryShapeMismatch", entryId: entry.id });
+        if (!(entry.startedAtMs < startMs && endMs < entry.endedAtMs && entry.endedAtMs <= draft.now)) {
+          return reject({ _tag: "InvalidInterval" });
+        }
+        draft.updateEntry(entry, { ...entry, endedAtMs: startMs, durationMs: startMs - entry.startedAtMs });
+        draft.insertEntry({
+          id: draft.newId(),
+          taskId: entry.taskId,
+          day: entry.day,
+          startedAtMs: endMs,
+          endedAtMs: entry.endedAtMs,
+          durationMs: entry.endedAtMs - endMs,
+          source: entry.source,
+        });
+        return;
+      }
+      const task = draft.task(target.taskId);
+      if (!draft.isRunning(task.id) || task.runningSinceMs === null) return reject({ _tag: "NotRunning", taskId: task.id });
+      const since = task.runningSinceMs;
+      if (!(since < startMs && endMs <= draft.now)) return reject({ _tag: "InvalidInterval" });
+      if (since < startOfDay(draft.today, env.zone)) return reject({ _tag: "CrossesMidnight" });
+      draft.insertEntry({
+        id: draft.newId(),
+        taskId: task.id,
+        day: draft.today,
+        startedAtMs: since,
+        endedAtMs: startMs,
+        durationMs: startMs - since,
+        source: "timer",
+      });
+      draft.correctTimerStart(task.id, endMs);
       return;
     }
     case "DayChange": {

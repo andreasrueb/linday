@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { DayStat } from "@/data/Reads";
 import { dayParts, formatDay } from "@/lib/format";
+import { reviewDays } from "@/lib/reviewDays";
 import { dayPhase } from "@/lib/time";
 import { dayOffOn } from "@/lib/timeOff";
 import { cn } from "@/lib/utils";
@@ -27,7 +28,8 @@ export const ReviewMode = Schema.Literals(["balance", "days"]);
 export type ReviewMode = typeof ReviewMode.Type;
 
 // ---------------------------------------------------------------------------
-// Days: every day with plans, time or completions, the newest first.
+// Days: every day from the first with plans, time or completions up to today
+// (`reviewDays`), then the later days with plans, the newest first.
 // ---------------------------------------------------------------------------
 
 export const DaysTimelineMessage = UiSchema.TaggedEnum({
@@ -151,7 +153,9 @@ const CycleRow = (
           .children(
             !isCurrent &&
               !isFutureDay &&
-              h.div.class("absolute right-2 top-2 z-10").children(CycleMenu(h, { key: stat.day, props: { day: stat.day } })),
+              h.div
+                .class("absolute right-2 top-2 z-10")
+                .children(CycleMenu(h, { key: stat.day, props: { day: stat.day, today } })),
             CycleDetail(h, { key: stat.day, props: { stat, today } }),
           ),
     ),
@@ -170,7 +174,7 @@ const daysTimelineView = DaysTimelineDef.view((h, model) =>
       const versions = AsyncResult.getOrElse(h.queries.schedules, () => NO_VERSIONS);
       const timeOff = AsyncResult.getOrElse(h.queries.timeOff, () => NO_TIME_OFF);
       // Newest first. An opened day adds the running timer's time itself (`CycleDetail`).
-      const sorted = days.toSorted((a, b) => b.day.localeCompare(a.day));
+      const sorted = reviewDays(days, today).toReversed();
       return h.div.class("px-6 pt-6 pb-8").children(
         sorted.map((stat, i) => {
           const row = h.div.key(stat.day).children(
@@ -197,7 +201,9 @@ export const DaysTimelineNoDeps = DaysTimelineDef.make({
     // Today's day opens when it appears, unless another is open; the first read scrolls to it.
     ChangedStats: ($) => {
       if (!AsyncResult.isSuccess($.queries.stats)) return $.model;
-      const todays = $.queries.stats.value.days.find((stat) => dayPhase(stat.day, $.props.today) === "today")?.day ?? null;
+      const todays =
+        reviewDays($.queries.stats.value.days, $.props.today).find((stat) => dayPhase(stat.day, $.props.today) === "today")
+          ?.day ?? null;
       const opened = $.evolve({
         seenToday: todays,
         expanded: (expanded) => (todays !== $.model.seenToday && expanded === null ? todays : expanded),

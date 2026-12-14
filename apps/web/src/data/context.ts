@@ -217,6 +217,16 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
       case "DeleteTimeEntry":
         entryIds.push(command.entryId);
         break;
+      case "ShiftBoundary":
+      case "InsertBreak":
+        entryIds.push(command.previousEntryId);
+        if (command.next._tag === "Entry") entryIds.push(command.next.entryId);
+        else taskIds.add(command.next.taskId);
+        break;
+      case "SplitEntryWithBreak":
+        if (command.target._tag === "Entry") entryIds.push(command.target.entryId);
+        else taskIds.add(command.target.taskId);
+        break;
       case "DayChange":
         for (const row of yield* carryCandidates(today)) taskIds.add(row.id);
         break;
@@ -248,6 +258,21 @@ export const makeContextLoader = (sql: SqlClient.SqlClient) => {
     if (command._tag === "EditTimeEntry" && command.time._tag === "Interval") {
       days.add(dayOf(command.time.startedAtMs, zone));
       overlapRange = { startMs: command.time.startedAtMs, endMs: command.time.endedAtMs };
+    } else if (command._tag === "ShiftBoundary" || command._tag === "InsertBreak") {
+      const prev = named.find((e) => e.id === command.previousEntryId);
+      const nextEntryId = command.next._tag === "Entry" ? command.next.entryId : null;
+      const nextEntry = nextEntryId === null ? undefined : named.find((e) => e.id === nextEntryId);
+      if (command._tag === "ShiftBoundary") days.add(dayOf(command.atMs, zone));
+      else days.add(dayOf(command.endMs, zone));
+      if (prev !== undefined && prev.startedAtMs !== null) {
+        const endMs =
+          command.next._tag === "Running"
+            ? nowMs
+            : nextEntry !== undefined && nextEntry.endedAtMs !== null
+              ? nextEntry.endedAtMs
+              : (prev.endedAtMs ?? nowMs);
+        if (prev.startedAtMs < endMs) overlapRange = { startMs: prev.startedAtMs, endMs };
+      }
     }
 
     const tasks = yield* snapshots([...taskIds]);
