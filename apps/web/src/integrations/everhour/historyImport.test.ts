@@ -458,7 +458,7 @@ test("0012 adds the import tables to data written before it, which an import the
     before0012,
   );
   expect(result).toEqual({
-    applied: [12],
+    applied: [12, 13],
     pulled: ["everhour:a:2026-11-10 a +60min integration"],
     after: [
       "everhour:import:<import>:ev:241:2026-10-05:0 a 2026-10-05T09:00-09:30 integration",

@@ -56,7 +56,7 @@ const EverhourStatusMessage = UiSchema.TaggedEnum({
 });
 export type EverhourStatusMessage = typeof EverhourStatusMessage.Type;
 
-const NO_ATTENTION = { refused: [], unmatched: [], elsewhere: [] };
+const NO_ATTENTION = { differences: [], refused: [], unmatched: [], elsewhere: [] };
 
 const EverhourPillDef = Html.component({
   name: "EverhourPill",

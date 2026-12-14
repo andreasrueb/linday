@@ -143,3 +143,63 @@ test("the status lists Everhour's totals of the week from Monday, other tasks' t
     { day: "2026-11-13", seconds: 0, flagged: false },
   ]);
 });
+
+test("a smaller Everhour record is visible even after a successful sync, without sending time again", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T09:00`, `${DAY}T09:30`);
+      yield* sync.sync;
+      ev.records[0] = { ...ev.records[0]!, seconds: 1200 };
+      yield* sync.sync;
+      expect((yield* sync.attention).differences).toEqual([
+        {
+          day: DAY,
+          everhourTaskId: "ev:241",
+          everhourTaskName: "Dark mode toggle [WEB-241]",
+          bookedS: 1800,
+          localDayS: 1800,
+          everhourDayS: 1200,
+          seconds: 1200,
+        },
+      ]);
+      ev.records[0] = { ...ev.records[0]!, seconds: 1800 };
+      yield* sync.sync;
+      expect((yield* sync.attention).differences).toEqual([]);
+      expect(ev.calls).toHaveLength(1);
+    }),
+  );
+});
+
+test("rechecking a historical day separates time moved between tasks from a shorter day without posting time", async () => {
+  const ev = everhour();
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T09:00`, `${DAY}T09:30`);
+      yield* sync.sync;
+      yield* at("2026-12-12T12:00");
+      ev.records[0] = { ...ev.records[0]!, seconds: 1200 };
+      addInEverhour(ev, "ev:ops7", DAY, 600, ms(`${DAY}T11:00`));
+      yield* sync.readHistory(DAY, DAY);
+      const moved = (yield* sync.attention).differences;
+      expect(moved).toHaveLength(1);
+      expect(moved[0]?.localDayS).toBe(1800);
+      expect(moved[0]?.everhourDayS).toBe(1800);
+      ev.records[0] = { ...ev.records[0]!, seconds: 1080 };
+      yield* sync.readHistory(DAY, DAY);
+      expect((yield* sync.attention).differences[0]?.everhourDayS).toBe(1680);
+      ev.records.splice(0, 1);
+      yield* sync.readHistory(DAY, DAY);
+      expect((yield* sync.attention).differences[0]?.seconds).toBe(0);
+      expect(ev.calls).toHaveLength(1);
+    }),
+  );
+});

@@ -49,7 +49,9 @@ const ReadHistoryButtonNoDeps = ReadHistoryButtonDef.make({
           Icon(h, RefreshCw, state === "Reading" ? "animate-spin" : ""),
           state === "Reading"
             ? "Reading from Everhour..."
-            : `Read ${formatDate(h.props.from)} to ${formatDate(h.props.to)} from Everhour`,
+            : h.props.from === h.props.to
+              ? "Recheck day in Everhour"
+              : `Read ${formatDate(h.props.from)} to ${formatDate(h.props.to)} from Everhour`,
         ),
       state === "Failed" &&
         h.span

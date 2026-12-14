@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -435,4 +437,65 @@ test("upgrading a connected app with bookings sent sends, takes back and changes
     ],
     lastError: Option.some(null),
   });
+});
+
+test("fresh JSON restore keeps Everhour choices and Review history, with no key or duplicate booking", async () => {
+  const ev = everhour();
+  ev.users[OTHER_KEY] = { id: OTHER, name: "Other User", teamName: "Acme" };
+  const json = await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      yield* linearTask("a", "WEB-241");
+      const sync = yield* connect;
+      yield* entry("e1", "a", `${DAY}T09:00`, `${DAY}T09:30`);
+      yield* sync.sync;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO everhour_days VALUES ('2025-05-01', 3600)`;
+      yield* sql`INSERT INTO time_off VALUES ('everhour','leave','2025-05-02','2025-05-02','full',NULL,'skip','Leave',NULL)`;
+      return (yield* (yield* Admin).exportJson).json;
+    }),
+  );
+  expect(json.includes(KEY)).toBe(false);
+  await run(
+    ev,
+    Effect.gen(function* () {
+      yield* at(`${DAY}T12:00`);
+      const admin = yield* Admin;
+      const saved = yield* admin.parseSnapshot(json);
+      yield* admin.importSnapshot(saved, { dryRun: true });
+      expect((yield* admin.exportSnapshot).links?.everhour).toBe(undefined);
+      yield* admin.importSnapshot(saved, { dryRun: false });
+      yield* Ref.set((yield* StorageGuard).replaced, false);
+      const sync = yield* EverhourSync;
+      expect((yield* Effect.flip(sync.connect(OTHER_KEY)))._tag).toBe("EverhourOtherAccount");
+      yield* sync.connect(KEY);
+      yield* sync.sync;
+      const restored = (yield* admin.exportSnapshot).links?.everhour;
+      expect(restored?.shares).toEqual([{ taskId: "a", day: DAY, everhourTaskId: "ev:241", bookedS: 1800 }]);
+      expect(restored?.records?.[0]?.seconds).toBe(1800);
+      expect(restored?.choices[0]?.everhourTaskId).toBe("ev:241");
+      expect(restored?.days.find((d) => d.day === "2025-05-01")?.seconds).toBe(3600);
+      expect(restored?.timeOff[0]?.sourceId).toBe("leave");
+    }),
+  );
+  expect(ev.calls).toEqual([{ call: "add", task: "ev:241", day: DAY, seconds: 1800 }]);
+});
+
+test("a stalled Everhour verification releases the sync permit and allows retry", async () => {
+  const ev = everhour();
+  ev.stallMe = true;
+  await run(
+    ev,
+    Effect.gen(function* () {
+      const sync = yield* EverhourSync;
+      const attempt = yield* Effect.forkChild(Effect.flip(sync.connect(KEY)));
+      yield* TestClock.adjust("16 seconds");
+      expect((yield* Fiber.join(attempt))._tag).toBe("EverhourError");
+      expect(yield* sync.connection).toEqual(Option.none());
+      ev.stallMe = false;
+      yield* sync.connect(KEY);
+      expect(Option.isSome(yield* sync.connection)).toBe(true);
+    }),
+  );
 });

@@ -10,13 +10,14 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
+import { resumeLinear } from "@/data/linkBackup";
 import { Commands } from "@/data/Commands";
 import { findAll, findOne, run } from "@/data/rows";
 import type { TableName } from "@/data/schema";
 import { toTheEnd, writeTransaction } from "@/data/transaction";
-import { SealedSecret, type SecretUnavailable, SecretVault } from "@/data/secrets";
+import { SealedSecret, type SecretUnavailable, SecretVault, sealForConnection } from "@/data/secrets";
 import { interruptIfReplaced, StorageGuard } from "@/data/StorageGuard";
-import { LinearApi, type LinearError, type LinearKey, LinearStartedState, LinearTeam, RATE_LIMIT_BACKOFF_MS } from "./LinearApi";
+import { LinearApi, LinearError, type LinearKey, LinearStartedState, LinearTeam, RATE_LIMIT_BACKOFF_MS } from "./LinearApi";
 import {
   type HandOffChoice,
   HandOffChoices,
@@ -207,23 +208,39 @@ export class LinearSync extends Context.Service<
 
       const connect = Effect.fn("LinearSync.connect")(function* (apiKey: string) {
         const key = Redacted.make(apiKey.trim());
-        const viewer = yield* api.viewer(key);
-        const sealed = yield* vault.seal(key);
-        const previous = yield* loadConnection();
-        const settings = yield* encodeSettings({
-          viewerId: viewer.id,
-          viewerName: viewer.name,
-          organizationName: viewer.organizationName,
-          ...Option.match(previous, {
-            onNone: () => ({ unassignedTeamIds: [] }),
-            onSome: ({ settings }) => ({
-              unassignedTeamIds: settings.unassignedTeamIds,
-              ...(settings.handOff === undefined ? {} : { handOff: settings.handOff }),
-              ...(settings.pointMinutes === undefined ? {} : { pointMinutes: settings.pointMinutes }),
-            }),
-          }),
+        // Bound only the external waits. Once the transaction starts it must finish.
+        const viewer = yield* Effect.timeoutOrElse(api.viewer(key), {
+          duration: "15 seconds",
+          orElse: () =>
+            Effect.fail(
+              new LinearError({
+                reason: "unavailable",
+                message: "Linear took too long to verify the key. Check your connection and try again.",
+              }),
+            ),
         });
+        const sealed = yield* sealForConnection(vault, key);
         yield* Effect.gen(function* () {
+          const previous = yield* loadConnection();
+          if (Option.isSome(previous) && previous.value.settings.viewerId !== viewer.id) {
+            return yield* new LinearError({
+              reason: "forbidden",
+              message: "This key belongs to another Linear account. Disconnect the current account before switching.",
+            });
+          }
+          const settings = yield* encodeSettings({
+            viewerId: viewer.id,
+            viewerName: viewer.name,
+            organizationName: viewer.organizationName,
+            ...Option.match(previous, {
+              onNone: () => ({ unassignedTeamIds: [] }),
+              onSome: ({ settings }) => ({
+                unassignedTeamIds: settings.unassignedTeamIds,
+                ...(settings.handOff === undefined ? {} : { handOff: settings.handOff }),
+                ...(settings.pointMinutes === undefined ? {} : { pointMinutes: settings.pointMinutes }),
+              }),
+            }),
+          });
           yield* run(sql`
             INSERT INTO integration_connections (integration_id, settings) VALUES (${LINEAR}, ${settings})
             ON CONFLICT (integration_id) DO UPDATE SET settings = excluded.settings, last_error = NULL`);
@@ -231,6 +248,8 @@ export class LinearSync extends Context.Service<
             INSERT INTO integration_secrets (integration_id, scheme, secret)
             VALUES (${LINEAR}, ${sealed.scheme}, ${sealed.value})
             ON CONFLICT (integration_id) DO UPDATE SET scheme = excluded.scheme, secret = excluded.secret`);
+          yield* resumeLinear(sql);
+          yield* invalidate(LINKS);
           yield* invalidate(CONNECTIONS);
         }).pipe(transactional);
       }, toTheEnd);

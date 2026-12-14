@@ -44,6 +44,7 @@ type Call =
 
 /** An Everhour account the tests change between syncs; behaves as checked on 2026-11-12. */
 interface Everhour {
+  stallMe?: boolean;
   /** The accounts, by API key. */
   users: Record<string, { id: number; name: string; teamName: string }>;
   /** Records of every user; `userId` absent: the user `ME`. */
@@ -204,6 +205,7 @@ const fakeEverhour = (ev: Everhour) => {
     EverhourApi,
     EverhourApi.of({
       me: Effect.fn("fake.me")(function* (key: EverhourKey) {
+        if (ev.stallMe) return yield* Effect.never;
         return yield* reach(key);
       }),
       searchTasks: Effect.fn("fake.searchTasks")(function* (key: EverhourKey, query: string) {

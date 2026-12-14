@@ -8,7 +8,8 @@ import { run } from "@/data/rows";
 import { toTheEnd } from "@/data/transaction";
 import { baselineBookings } from "./baseline";
 import { type EverhourContext, origin, type Session } from "./context";
-import type { RunningTimer } from "./EverhourApi";
+import { sealForConnection } from "@/data/secrets";
+import { EverhourError, type RunningTimer } from "./EverhourApi";
 import type { Links } from "./links";
 import { type EverhourConnection, EverhourDesktopOnly, EverhourOtherAccount, EverhourTimerNotStopped } from "./model";
 import { EVERHOUR, parseEverhourStamp, PULLED_PREFIX } from "./plan";
@@ -94,35 +95,55 @@ export const makeConnection = (ctx: EverhourContext, links: Links, timers: Timer
   const connect = Effect.fn("EverhourSync.connect")(
     function* (apiKey: string, options?: { readonly startClean?: boolean }) {
       const key = Redacted.make(apiKey.trim());
-      const sealed = yield* vault.seal(key);
+      const sealed = yield* sealForConnection(vault, key);
       if (sealed.scheme !== "keychain") {
         return yield* new EverhourDesktopOnly({ message: "Everhour can be connected in the desktop app only." });
       }
-      const user = yield* api.me(key);
+      const user = yield* Effect.timeoutOrElse(api.me(key), {
+        duration: "15 seconds",
+        orElse: () =>
+          Effect.fail(
+            new EverhourError({
+              reason: "unavailable",
+              message: "Everhour took too long to verify the key. Check your connection and try again.",
+            }),
+          ),
+      });
       // The state linday holds belongs to another account: it is not resumed.
       // Data from before linday remembered the account counts as this one's.
       const before = yield* store.loadAccount();
-      if (Option.isSome(before) && before.value.userId !== user.id) {
-        if (options?.startClean !== true) {
-          const refusal = yield* otherAccount(before.value, user);
-          return yield* refusal;
-        }
-        yield* startClean().pipe(transactional);
+      const switching = Option.isSome(before) && before.value.userId !== user.id;
+      if (switching && options?.startClean !== true) {
+        const refusal = yield* otherAccount(before.value, user);
+        return yield* refusal;
       }
       const settings = yield* encodeSettings({ userId: user.id, userName: user.name, teamName: user.teamName });
       // A timer running in linday: when Everhour's timer already runs on its
       // task, it is taken over (it books its run itself); otherwise Everhour's
       // timer starts now, and the time before goes as a correction.
       const runningBefore = yield* store.loadRunning();
-      const timer = Option.isSome(runningBefore) ? yield* api.currentTimer(key) : Option.none<RunningTimer>();
+      const timer = Option.isSome(runningBefore)
+        ? yield* Effect.timeoutOrElse(api.currentTimer(key), {
+            duration: "15 seconds",
+            orElse: () =>
+              Effect.fail(
+                new EverhourError({
+                  reason: "unavailable",
+                  message: "Everhour took too long to check the running timer. Try again.",
+                }),
+              ),
+          })
+        : Option.none<RunningTimer>();
       const adopted = Option.isSome(timer) ? timer.value : null;
       const adoptedAtMs = adopted === null ? null : parseEverhourStamp(adopted.startedAt);
       const adopt =
+        !switching &&
         adopted !== null &&
         adoptedAtMs !== null &&
         Option.isSome(runningBefore) &&
         (yield* links.lindayTaskFor(adopted.taskId, adopted.taskName)) === runningBefore.value.id;
       yield* Effect.gen(function* () {
+        if (switching) yield* startClean();
         yield* run(sql`
         INSERT INTO integration_connections (integration_id, settings) VALUES (${EVERHOUR}, ${settings})
         ON CONFLICT (integration_id) DO UPDATE SET settings = excluded.settings, last_error = NULL`);

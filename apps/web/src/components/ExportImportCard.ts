@@ -320,7 +320,11 @@ const ExportImportCardNoDeps = ExportImportCardDef.make({
       h.h3.class("text-[13px] font-semibold text-foreground").children("Export & Import"),
       h.div.class("mt-4").children(
         h.p.class("text-[12px] font-medium text-foreground").children("Export Data"),
-        h.p.class("mt-1 text-[12px] text-muted-foreground").children("Download a complete backup of all your data as JSON."),
+        h.p
+          .class("mt-1 text-[12px] text-muted-foreground")
+          .children(
+            "Includes task links, Linear preferences, and Everhour daily totals and time off. API keys are excluded. Reconnect the same accounts after a fresh install.",
+          ),
         h.div.class("mt-3 flex items-center gap-3").children(
           Button(h, { ...OUTLINE, className: "gap-1.5 text-[12px]" })
             .on("click", ExportImportCardMessage.ClickedExport())

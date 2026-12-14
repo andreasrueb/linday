@@ -123,17 +123,21 @@ export const runningSeconds = (timer: EverhourTimer, day: string, nowMs: number)
   timer._tag === "Running" && timer.day === day ? Math.max(0, Math.floor((nowMs - timer.sinceMs) / 1000)) : 0;
 
 /**
- * How many things will not reach Everhour unless the user decides: refused
+ * What needs review: differences from the last Everhour records, refused
  * days, tasks waiting for an Everhour task, and a timer running on a task
  * without one (counted once when that task already waits).
  */
 export const needsYouCount = (
-  attention: { readonly refused: ReadonlyArray<unknown>; readonly unmatched: ReadonlyArray<{ readonly taskId: string }> },
+  attention: {
+    readonly differences: ReadonlyArray<unknown>;
+    readonly refused: ReadonlyArray<unknown>;
+    readonly unmatched: ReadonlyArray<{ readonly taskId: string }>;
+  },
   timer: EverhourTimer,
 ): number => {
   const timerWaits =
     timer._tag === "LindayOnly" && timer.why === "unmatched" && !attention.unmatched.some((task) => task.taskId === timer.taskId);
-  return attention.refused.length + attention.unmatched.length + (timerWaits ? 1 : 0);
+  return attention.differences.length + attention.refused.length + attention.unmatched.length + (timerWaits ? 1 : 0);
 };
 
 /** The state the pill in the top bar shows; one at a time, most urgent first. */

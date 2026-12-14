@@ -28,6 +28,7 @@ import { AppRoute } from "../app/routes";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { ChevronDown, ChevronRight, ExternalLink, RefreshCw, TreePalm } from "../ui/icons";
+import { ReadHistoryButton } from "./ReadHistoryButton";
 import { EverhourTaskSearch } from "./EverhourTaskSearch";
 
 /** Everhour's own timesheet, for what linday does not show. */
@@ -332,8 +333,29 @@ const needsYouBlock = (h: H, attention: Attention, keys: ReadonlyMap<string, str
   h.section.class("px-3.5 py-3").children(
     h.h4
       .class("text-[11.5px] font-semibold text-amber-800")
-      .children(`Needs you · ${attention.refused.length + attention.unmatched.length}`),
+      .children(`Needs you · ${attention.differences.length + attention.refused.length + attention.unmatched.length}`),
     h.ul.class("mt-1 flex flex-col divide-y").children(
+      attention.differences.map((row) =>
+        h.li
+          .key(`difference:${row.everhourTaskId}:${row.day}`)
+          .class("py-2")
+          .children(
+            h.div.class("font-medium").children(row.everhourTaskName),
+            h.p
+              .class("text-[11.5px] text-muted-foreground")
+              .children(
+                `${formatDay(row.day, today)} · Linday counted ${formatDuration(row.bookedS)} on this task. Everhour last reported ${formatDuration(row.seconds)}.`,
+              ),
+            h.p
+              .class("my-1 text-[11.5px]")
+              .children(
+                row.localDayS === row.everhourDayS
+                  ? `Both day totals are ${formatDuration(row.localDayS)}. Only the task allocation differs.`
+                  : `Day totals · Linday ${formatDuration(row.localDayS)}, Everhour ${formatDuration(row.everhourDayS)}.`,
+              ),
+            ReadHistoryButton(h, { key: `check:${row.day}:${row.everhourTaskId}`, props: { from: row.day, to: row.day } }),
+          ),
+      ),
       attention.refused.map((day) =>
         h.li
           .key(`${day.taskId}:${day.day}`)
@@ -446,7 +468,8 @@ const EverhourPanelNoDeps = EverhourPanelDef.make({
         connectionBlock(h, connection, problem, today, h.isRunning(SyncEverhour)),
         timerBlock(h, status.timer, status.reachable, nowMs),
         weekBlock(h, status.week, today, liveS, schedules, timeOff),
-        attention.refused.length + attention.unmatched.length > 0 && needsYouBlock(h, attention, keys, today),
+        attention.differences.length + attention.refused.length + attention.unmatched.length > 0 &&
+          needsYouBlock(h, attention, keys, today),
         status.toSendS > 0 &&
           h.p
             .class("flex items-center gap-2 px-3.5 py-2.5 text-[11.5px] text-muted-foreground")

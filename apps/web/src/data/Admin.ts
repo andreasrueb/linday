@@ -24,6 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { SnapshotInvalid } from "./errors";
 import { findBackupViolations } from "./invariants";
 import { type IntegrationDescriptor, Integrations } from "./integrations";
+import { LinkBackup, exportLinks, restoreLinks } from "./linkBackup";
 import { findAll, run } from "./rows";
 import { TABLES, type TableName } from "./schema";
 import { StorageGuard } from "./StorageGuard";
@@ -33,7 +34,7 @@ const TaskLabelRow = Schema.Struct({ taskId: Schema.String, labelId: Schema.Stri
 /** The one row of `balance_start`, with its fixed id. */
 const BalanceStartRow = Schema.Struct({ id: Schema.Literal(1), ...BalanceStart.fields });
 const CheckedDayRow = Schema.Struct({ day: Day });
-/** Time off the user entered; an integration's is not backed up. */
+/** Time off entered locally. Everhour leave travels with its account. */
 const OwnTimeOffRow = Schema.Struct({ ...TimeOff.fields, source: Schema.Literal(OWN_TIME_OFF) });
 /** A key a backup from before it lacks; it imports as empty. */
 const since = <S extends Schema.Top>(schema: S) => Schema.Array(schema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
@@ -59,6 +60,7 @@ export const Snapshot = Schema.Struct({
   balanceCorrections: since(BalanceCorrection),
   balanceCheckedDays: since(CheckedDayRow),
   timeOff: since(OwnTimeOffRow),
+  links: Schema.optionalKey(LinkBackup),
 });
 export type Snapshot = typeof Snapshot.Type;
 
@@ -81,16 +83,11 @@ const SNAPSHOT_TABLES = [
 
 /**
  * Integration tables, children first: the shared ones and each installed
- * integration's own (`tables`). They are not part of a backup (the secrets
- * must never be). A reset empties them; an import drops the links, which
- * point at the replaced tasks, and the next sync links tasks again; each
- * integration redoes what it keeps about the replaced tasks (`onImport`).
- * An integration's time off belongs to it, and it sends it again: a reset
- * empties it, and an import leaves it, as it does not point at tasks; only the
- * user's own time off (`OWN_TIME_OFF`) is in the backup. So do the other
- * tables an import does not point at.
+ * integration's own tables. Only the fields selected by exportLinks travel
+ * with a snapshot. The integrations rebuild booking state after import.
  */
 const integrationTables = (installed: ReadonlyArray<IntegrationDescriptor>): ReadonlyArray<string> => [
+  "pending_linear_restore",
   "time_off",
   "integration_task_links",
   ...installed.flatMap((descriptor) => descriptor.tables ?? []),
@@ -236,6 +233,7 @@ export class Admin extends Context.Service<
           balanceCorrections: yield* tableRows.balanceCorrections(),
           balanceCheckedDays: yield* tableRows.balanceCheckedDays(),
           timeOff: yield* tableRows.timeOff(),
+          links: yield* exportLinks(sql),
         };
       }).pipe(transactional, Effect.withSpan("Admin.exportSnapshot"));
 
@@ -287,6 +285,7 @@ export class Admin extends Context.Service<
               yield* descriptor.onImport.pipe(Effect.provideService(SqlClient.SqlClient, sql));
             }
           }
+          yield* restoreLinks(sql, snapshot.links);
           const result: ImportResult = { dryRun: options.dryRun, deletedCounts, insertedCounts };
           if (options.dryRun) return yield* new DryRun({ result });
           yield* Ref.set(replaced, true);

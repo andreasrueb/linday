@@ -61,7 +61,17 @@ export const ElsewhereRow = Schema.Struct({
   seconds: Schema.Int,
 });
 
+/** A saved Everhour record below the amount Linday counted as booked. */
+export const DifferenceRow = Schema.Struct({
+  ...ElsewhereRow.fields,
+  localDayS: Schema.Int,
+  everhourDayS: Schema.Int,
+  everhourTaskId: Schema.String,
+  bookedS: Schema.Int,
+});
+
 export const EverhourAttention = Schema.Struct({
+  differences: Schema.Array(DifferenceRow),
   refused: Schema.Array(AttentionRow),
   unmatched: Schema.Array(UnmatchedRow),
   elsewhere: Schema.Array(ElsewhereRow),

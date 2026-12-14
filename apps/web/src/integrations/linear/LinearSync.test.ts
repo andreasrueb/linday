@@ -6,8 +6,11 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { Admin } from "@/data/Admin";
+import { StorageGuard } from "@/data/StorageGuard";
 import { Commands } from "@/data/Commands";
 import { IntegrationHooks } from "@/data/integrations";
 import { type SealedSecret, SecretUnavailable, SecretVault } from "@/data/secrets";
@@ -49,6 +52,8 @@ const issue = (n: number, overrides: Partial<LinearIssue> = {}): LinearIssue => 
 
 /** A Linear workspace the tests change between syncs. */
 interface Workspace {
+  stallViewer?: boolean;
+  viewerId?: string;
   issues: LinearIssue[];
   /** API calls that fail as if Linear were down. */
   unavailable: ReadonlyArray<keyof LinearApi["Service"]>;
@@ -98,7 +103,8 @@ const fakeLinear = (ws: Workspace) => {
     LinearApi.of({
       viewer: Effect.fn("fake.viewer")(function* (key: LinearKey) {
         yield* check("viewer", key);
-        return { id: ME, name: "Test User", organizationName: "Acme" };
+        if (ws.stallViewer) return yield* Effect.never;
+        return { id: ws.viewerId ?? ME, name: "Test User", organizationName: "Acme" };
       }),
       teams: Effect.fn("fake.teams")(function* (key: LinearKey) {
         yield* check("teams", key);
@@ -258,6 +264,38 @@ test("a task deleted in linday is not imported again", async () => {
     }),
   );
   expect(result).toEqual({ tasks: [], days: [], links: [{ taskId: "linear:issue-1", state: "linked" }] });
+});
+
+test("a stalled Linear or Keychain check times out before saving and allows a retry", async () => {
+  const ws = workspace([]);
+  ws.stallViewer = true;
+  let stallSeal = true;
+  const vault = Layer.succeed(
+    SecretVault,
+    SecretVault.of({
+      seal: Effect.fn("fake.seal")(() =>
+        stallSeal ? Effect.never : Effect.succeed({ scheme: "keychain" as const, value: "sealed" }),
+      ),
+      open: Effect.fn("fake.open")(() => Effect.succeed(Redacted.make(KEY))),
+    }),
+  );
+  await run(
+    ws,
+    Effect.gen(function* () {
+      const linear = yield* LinearSync;
+      for (const expected of ["LinearError", "SecretUnavailable"]) {
+        const attempt = yield* Effect.forkChild(Effect.flip(linear.connect(KEY)));
+        yield* TestClock.adjust("31 seconds");
+        expect((yield* Fiber.join(attempt))._tag).toBe(expected);
+        expect(Option.isNone(yield* linear.connection)).toBe(true);
+        ws.stallViewer = false;
+      }
+      stallSeal = false;
+      yield* linear.connect(KEY);
+      expect(Option.isSome(yield* linear.connection)).toBe(true);
+    }),
+    vault,
+  );
 });
 
 test("a rejected key or a failed request writes nothing and shows as the last error", async () => {
@@ -774,4 +812,54 @@ test("points as time: a rule fills the estimate, follows the issue, keeps what t
       ["linear:issue-3", null],
     ],
   });
+});
+
+test("a fresh JSON restore waits for the same Linear viewer and keeps team settings without the API key", async () => {
+  const ws = workspace([issue(1)]);
+  const json = await run(
+    ws,
+    Effect.gen(function* () {
+      const sync = yield* connected;
+      yield* sync.setUnassignedTeams(["web"]);
+      yield* sync.setPointMinutes("eng", 60);
+      yield* sync.sync;
+      return (yield* (yield* Admin).exportJson).json;
+    }),
+  );
+  expect(json.includes(KEY)).toBe(false);
+  for (const same of [true, false]) {
+    await run(
+      ws,
+      Effect.gen(function* () {
+        const admin = yield* Admin;
+        const saved = yield* admin.parseSnapshot(same ? json : json.replace(ME, "other-viewer"));
+        yield* admin.importSnapshot(saved, { dryRun: false });
+        yield* Ref.set((yield* StorageGuard).replaced, false);
+        expect((yield* state).links).toEqual([]);
+        expect((yield* admin.exportSnapshot).links?.linear).toEqual(saved.links?.linear);
+        const linear = yield* connected;
+        expect((yield* state).links).toEqual(same ? [{ taskId: "linear:issue-1", state: "linked" }] : []);
+        const settings = Option.getOrThrow(yield* linear.connection);
+        expect(settings.unassignedTeamIds).toEqual(same ? ["web"] : []);
+        expect(settings.pointMinutes).toEqual(same ? { eng: 60 } : undefined);
+      }),
+    );
+  }
+});
+
+test("replacing a Linear key cannot transfer existing links to another viewer", async () => {
+  const ws = workspace([issue(1)]);
+  await run(
+    ws,
+    Effect.gen(function* () {
+      const sync = yield* connected;
+      yield* sync.sync;
+      const before = yield* sync.connection;
+      ws.viewerId = "another-viewer";
+      const result = yield* Effect.result(sync.connect(KEY));
+      expect(result._tag).toBe("Failure");
+      expect(yield* sync.connection).toEqual(before);
+      expect((yield* state).links).toEqual([{ taskId: "linear:issue-1", state: "linked" }]);
+    }),
+  );
 });

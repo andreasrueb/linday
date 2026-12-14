@@ -72,7 +72,7 @@ export const snapshotFromDatabaseFile = Effect.fn("snapshotFromDatabaseFile")(fu
       ),
     );
     // Fresh: the app's own Admin, over the opened database, must not be reused.
-    // It only exports, which no integration's tables are part of.
+    // Export reads the account-scoped backup fields without running integration hooks.
     const admin = yield* Admin.pipe(
       Effect.provide(Layer.fresh(Admin.layer.pipe(Layer.provide(Layer.mergeAll(StorageGuard.layer, Integrations.none))))),
       Effect.provide(services),

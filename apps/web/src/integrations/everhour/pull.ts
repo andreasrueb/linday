@@ -6,11 +6,11 @@ import { run } from "@/data/rows";
 import { toTheEnd } from "@/data/transaction";
 import { addDays } from "@/lib/time";
 import { type EverhourContext, origin, type Session } from "./context";
-import { EverhourError, isNoAccess } from "./EverhourApi";
+import { EverhourError, isNoAccess, type TimeRecord } from "./EverhourApi";
 import type { Links } from "./links";
 import { EVERHOUR } from "./plan";
 import { dayTotals, monthsOf, outsideShares, pulledEntries, pulledEntryCommands } from "./pullPlan";
-import { DAYS, RECORDS } from "./store";
+import { RECORDS } from "./store";
 
 /*
  * Everhour's totals read back: the records of recent days, what a record
@@ -37,6 +37,27 @@ export const makePull = (ctx: EverhourContext, links: Links) => {
     }
   });
 
+  // History and regular sync must compare against the same snapshot. Reading
+  // history only updates the cache. It never books or edits a local entry.
+  const saveRecords = Effect.fnUntraced(function* (
+    range: { readonly from: string; readonly to: string },
+    records: ReadonlyArray<TimeRecord>,
+  ) {
+    yield* Effect.gen(function* () {
+      // Retain known task IDs so a deleted record can still be compared with a booking.
+      yield* run(sql`UPDATE everhour_records SET seconds = 0 WHERE day >= ${range.from} AND day <= ${range.to}`);
+      for (const record of records) {
+        if (record.taskId === null) continue;
+        yield* run(sql`
+          INSERT INTO everhour_records (everhour_task_id, everhour_task_name, day, seconds)
+          VALUES (${record.taskId}, ${record.taskName ?? record.taskId}, ${record.day}, ${record.seconds})
+          ON CONFLICT (everhour_task_id, day) DO UPDATE SET seconds = excluded.seconds, everhour_task_name = excluded.everhour_task_name`);
+      }
+      yield* putDayTotals(range, records);
+      yield* invalidate(RECORDS);
+    }).pipe(transactional);
+  });
+
   const readHistory = Effect.fn("EverhourSync.readHistory")(
     function* (from: string, to: string) {
       const creds = yield* credentials;
@@ -51,10 +72,7 @@ export const makePull = (ctx: EverhourContext, links: Links) => {
         const timeOff = yield* api
           .timeOff(key, userId, month.from, month.to)
           .pipe(Effect.catchIf(isNoAccess, () => Effect.succeed(null)));
-        yield* Effect.gen(function* () {
-          yield* putDayTotals(month, records);
-          yield* invalidate(DAYS);
-        }).pipe(transactional);
+        yield* saveRecords(month, records);
         if (timeOff === null) continue;
         yield* commands.execute({ _tag: "ReplaceTimeOff", source: EVERHOUR, ...month, entries: timeOff }, origin).pipe(
           Effect.catchTag("CommandRejected", (error) =>
@@ -88,17 +106,7 @@ export const makePull = (ctx: EverhourContext, links: Links) => {
     const records = (yield* api.records(session.key, session.userId, range.from, range.to)).flatMap((record) =>
       record.taskId === null ? [] : [{ ...record, taskId: record.taskId }],
     );
-    yield* Effect.gen(function* () {
-      yield* run(sql`DELETE FROM everhour_records WHERE day >= ${range.from} AND day <= ${range.to}`);
-      for (const record of records) {
-        yield* run(sql`
-          INSERT INTO everhour_records (everhour_task_id, everhour_task_name, day, seconds)
-          VALUES (${record.taskId}, ${record.taskName ?? record.taskId}, ${record.day}, ${record.seconds})
-          ON CONFLICT (everhour_task_id, day) DO UPDATE SET seconds = excluded.seconds`);
-      }
-      yield* putDayTotals(range, records);
-      yield* invalidate(RECORDS);
-    }).pipe(transactional);
+    yield* saveRecords(range, records);
 
     // Everhour tasks with time: matched to a task by key first.
     const withTime = [...new Map(records.filter((record) => record.seconds > 0).map((r) => [r.taskId, r])).values()];

@@ -18,6 +18,7 @@ export const makeViews = (ctx: EverhourContext) => {
   const attention = Effect.gen(function* () {
     const today = dayOf(yield* Clock.currentTimeMillis, zone);
     return {
+      differences: yield* store.loadDifferences(),
       refused: yield* store.loadReview(),
       unmatched: yield* store.loadUnmatched(),
       elsewhere: yield* store.loadElsewhere(addDays(today, 1 - ELSEWHERE_DAYS)),

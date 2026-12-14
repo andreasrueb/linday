@@ -75,3 +75,19 @@ export class SecretVault extends Context.Service<
       }),
     );
 }
+
+/** Only bound the wait for the platform. A timeout must never interrupt a database commit. */
+export const sealForConnection = Effect.fn("SecretVault.sealForConnection")(function* (
+  vault: SecretVault["Service"],
+  key: Redacted.Redacted<string>,
+) {
+  return yield* Effect.timeoutOrElse(vault.seal(key), {
+    duration: "30 seconds",
+    orElse: () =>
+      Effect.fail(
+        new SecretUnavailable({
+          message: "Keychain access timed out. Check for a macOS password prompt and try again.",
+        }),
+      ),
+  });
+});

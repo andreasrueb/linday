@@ -57,12 +57,12 @@ test("a running Everhour timer counts for the day it books to, from Everhour's s
 test("a timer on a task without an Everhour task needs the user, once", () => {
   const unmatched: EverhourTimer = { _tag: "LindayOnly", taskId: "m", title: "Meeting", why: "unmatched" };
   const skipped: EverhourTimer = { ...unmatched, why: "skipped" };
-  const attention = { refused: [{}], unmatched: [{ taskId: "m" }] };
+  const attention = { differences: [], refused: [{}], unmatched: [{ taskId: "m" }] };
   expect({
-    nothing: needsYouCount({ refused: [], unmatched: [] }, running),
-    timerOnly: needsYouCount({ refused: [], unmatched: [] }, unmatched),
-    skipped: needsYouCount({ refused: [], unmatched: [] }, skipped),
+    nothing: needsYouCount({ differences: [], refused: [], unmatched: [] }, running),
+    timerOnly: needsYouCount({ differences: [], refused: [], unmatched: [] }, unmatched),
+    skipped: needsYouCount({ differences: [], refused: [], unmatched: [] }, skipped),
     alreadyWaiting: needsYouCount(attention, unmatched),
-    otherTask: needsYouCount({ refused: [{}], unmatched: [{ taskId: "x" }] }, unmatched),
+    otherTask: needsYouCount({ differences: [], refused: [{}], unmatched: [{ taskId: "x" }] }, unmatched),
   }).toEqual({ nothing: 0, timerOnly: 1, skipped: 0, alreadyWaiting: 2, otherTask: 3 });
 });

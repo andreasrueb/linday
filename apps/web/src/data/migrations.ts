@@ -12,6 +12,7 @@ import m0009 from "./migrations/0009_everhour_retry";
 import m0010 from "./migrations/0010_task_presence";
 import m0011 from "./migrations/0011_everhour_account";
 import m0012 from "./migrations/0012_everhour_imports";
+import m0013 from "./migrations/0013_linear_restore";
 // Resolved by vite.config.ts: no migrations, or the upgrade test's in its build only.
 import { testMigrations } from "@/data/testMigrations";
 
@@ -32,6 +33,7 @@ const shipped = Migrator.fromRecord({
   "0010_task_presence": m0010,
   "0011_everhour_account": m0011,
   "0012_everhour_imports": m0012,
+  "0013_linear_restore": m0013,
 });
 
 /**

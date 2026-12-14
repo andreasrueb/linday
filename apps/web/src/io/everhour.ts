@@ -45,7 +45,19 @@ export class GetEverhourAttention extends Query.StreamService<GetEverhourAttenti
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const everhour = yield* EverhourSync;
-      return yield* liveRead(["everhour_bookings", "everhour_task_links", "time_entries", "tasks"], () => everhour.attention);
+      return yield* liveRead(
+        [
+          "everhour_bookings",
+          "everhour_task_links",
+          "everhour_records",
+          "everhour_days",
+          "everhour_booking_shares",
+          "everhour_timer_runs",
+          "time_entries",
+          "tasks",
+        ],
+        () => everhour.attention,
+      );
     }),
   );
 }

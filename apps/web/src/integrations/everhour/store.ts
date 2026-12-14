@@ -5,7 +5,7 @@ import { findAll, findOne, run } from "@/data/rows";
 import type { TableName } from "@/data/schema";
 import { LINEAR } from "@/integrations/linear/plan";
 import { IMPORT_PREFIX } from "./importPlan";
-import { AttentionRow, ElsewhereRow, EverhourImport, MatchedBy, SettingsJson, UnmatchedRow } from "./model";
+import { AttentionRow, DifferenceRow, ElsewhereRow, EverhourImport, MatchedBy, SettingsJson, UnmatchedRow } from "./model";
 import { EVERHOUR, PULLED_PREFIX } from "./plan";
 
 /*
@@ -275,6 +275,34 @@ export const makeStore = (sql: SqlClient.SqlClient) => ({
         AND NOT EXISTS (SELECT 1 FROM everhour_task_links l WHERE l.task_id = b.task_id)
       GROUP BY b.task_id
       ORDER BY t.title`,
+  }),
+  // A completed write says nothing about a later edit in Everhour. Compare
+  // only records actually read, since older days may have totals alone.
+  // Attribute explicit shares to their original task even after a remap.
+  loadDifferences: findAll({
+    Request: Schema.Void,
+    Result: DifferenceRow,
+    execute: () => sql`
+      WITH amounts AS (
+        SELECT b.task_id, b.day, b.booked_s, l.everhour_task_id,
+          COALESCE((SELECT SUM(s.booked_s) FROM everhour_booking_shares s
+                    WHERE s.task_id=b.task_id AND s.day=b.day),0) AS allocated
+        FROM everhour_bookings b LEFT JOIN everhour_task_links l ON l.task_id=b.task_id
+        WHERE b.state='synced' AND b.booked_s>0 AND NOT EXISTS (
+          SELECT 1 FROM everhour_timer_runs t WHERE t.task_id=b.task_id AND t.day=b.day)
+      ), shares AS (
+        SELECT a.day,s.everhour_task_id,s.booked_s FROM amounts a
+        JOIN everhour_booking_shares s USING(task_id,day) WHERE a.allocated<=a.booked_s
+        UNION ALL
+        SELECT day,everhour_task_id,booked_s-allocated FROM amounts WHERE booked_s>allocated
+      )
+      SELECT r.day,r.everhour_task_id,r.everhour_task_name,r.seconds,SUM(s.booked_s) AS booked_s,
+             d.seconds AS everhour_day_s,
+             (SELECT COALESCE(SUM((e.duration_ms+59999)/60000)*60,0) FROM time_entries e WHERE e.day=r.day) AS local_day_s
+      FROM shares s JOIN everhour_records r USING(day,everhour_task_id)
+      JOIN everhour_days d ON d.day=r.day
+      GROUP BY r.day,r.everhour_task_id HAVING SUM(s.booked_s)-r.seconds>=60
+      ORDER BY r.day DESC,r.everhour_task_name`,
   }),
   loadElsewhere: findAll({
     Request: Schema.String,
