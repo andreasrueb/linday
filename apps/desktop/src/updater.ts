@@ -5,7 +5,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { type Build, CHECK_EVERY, mayCheck, restartRequest, teamIdOf, type UpdateState } from "./updates";
+import { updateSession } from "./updateSession";
+import { type Build, CHECK_EVERY, teamIdOf, type UpdateState } from "./updates";
 
 /**
  * What decides whether this app may update itself (`updatePolicy`): packaged,
@@ -38,47 +39,29 @@ export interface Updater {
  * so the window closes as it does on a normal quit.
  */
 export function startUpdater(options: { readonly onReady: (version: string) => void; readonly beforeQuit: () => void }): Updater {
-  let state: UpdateState = { _tag: "Idle" };
-  // Read here, not at import: electron-updater makes its updater on first use.
   const { autoUpdater } = electronUpdater;
-
   autoUpdater.logger = null;
-  autoUpdater.autoDownload = true;
+  autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowPrerelease = false;
+  autoUpdater.allowDowngrade = false;
 
-  autoUpdater.on("checking-for-update", () => {
-    state = { _tag: "Checking" };
+  const session = updateSession({
+    latest: async () => {
+      const result = await autoUpdater.checkForUpdates();
+      return result?.isUpdateAvailable ? result.updateInfo.version : null;
+    },
+    download: () => autoUpdater.downloadUpdate(),
+    install: () => autoUpdater.quitAndInstall(),
+    onReady: options.onReady,
   });
-  autoUpdater.on("update-not-available", () => {
-    state = { _tag: "Idle" };
-  });
-  autoUpdater.on("update-available", (info) => {
-    state = { _tag: "Downloading", version: info.version };
-  });
-  autoUpdater.on("update-downloaded", (info) => {
-    state = { _tag: "Ready", version: info.version };
-    options.onReady(info.version);
-  });
-  autoUpdater.on("error", () => {
-    // A failed check or download is tried again at the next check; a downloaded update stays.
-    if (state._tag !== "Ready") state = { _tag: "Failed" };
-  });
-  // Squirrel.Mac closes the windows before it quits to install.
+
+  // electron-updater announces its ZIP before the native updater accepts it.
+  // It also forwards native errors, including those after downloadUpdate resolves.
+  autoUpdater.on("error", session.failed);
+  nativeUpdater.on("update-downloaded", session.verified);
   nativeUpdater.on("before-quit-for-update", options.beforeQuit);
 
-  const check = Effect.sync(() => {
-    // A failure is also reported by the "error" event.
-    if (mayCheck(state)) autoUpdater.checkForUpdates().catch(() => undefined);
-  });
-  Effect.runFork(Effect.repeat(check, Schedule.spaced(CHECK_EVERY)));
-
-  return {
-    state: () => state,
-    restart: () => {
-      if (restartRequest(state) !== "install") return;
-      options.beforeQuit();
-      autoUpdater.quitAndInstall();
-    },
-  };
+  Effect.runFork(Effect.repeat(Effect.promise(session.check), Schedule.spaced(CHECK_EVERY)));
+  return session;
 }
